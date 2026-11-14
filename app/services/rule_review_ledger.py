@@ -185,6 +185,13 @@ class RuleReviewLedger:
                     raise ValueError("候选规则内容已变化")
                 snapshot = RuleSnapshot(source["category"], source["content"], digest[:12])
             current_manifest = current_input_manifest(snapshot)
+        # 施工卡B：仅 approve 需要账本域（盖章+金标章核验）——事务外幂等构造
+        # （其初始化自持写锁，事务内构造会自锁；惰性导入避免模块级循环）。
+        # codex 三轮：reject 不构造验证服务——账本异常不得阻断退回路径
+        validation_service = None
+        if self.versioned and decision == "approve":
+            from app.services.rule_validation_service import RuleValidationService
+            validation_service = RuleValidationService(self.accounts)
         with closing(self.accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = self.accounts._session(conn, token, admin=True)
@@ -234,6 +241,12 @@ class RuleReviewLedger:
                     valid = False
                 if not valid:
                     raise ValueError("候选规则最新测试未通过或不完整")
+                # 施工卡B：恢复代次 > 0 时，被批准的金标证据必须已盖章且等于
+                # 当前代次——恢复前的旧金标不能配新审核（发布侧同样核验）
+                _recovery_generation = validation_service.unlock_generation(conn)
+                if _recovery_generation > 0 and validation_service.evidence_stamp(
+                        conn, validation["id"], "validation") != _recovery_generation:
+                    raise ValueError("候选规则金标证据未盖章或代次不符，须恢复后重新测试并重新审核")
                 if result.get("input_manifest_sha256") != current_manifest:
                     raise ValueError("测试环境已变化，请重新测试")
                 if expected_validation_id != validation["id"]:
@@ -251,12 +264,24 @@ class RuleReviewLedger:
                          "validation_id,created_at) VALUES (?,?,?,?,?,?,?,?,?)", (
                 review_id, candidate_id, actual, actor["id"], decision, reason.strip(), int(self_review), validation_id, now,
             ))
+            # 施工卡B：仅 **versioned+approve** 随审核行盖章（与上方构造条件
+            # 完全一致——非 versioned 的 approve 是「本机历史记录」路径，无代次
+            # 约束、不盖章；代次0也不盖章=当时合法证据）。codex 复核二轮：退回
+            # 路径不得依赖代次章——盖章机制故障不得连带退回失效，reject 不盖
+            # 章、不查章。管理员权限校验在上方事务内，与此无关。
+            if self.versioned and decision == "approve":
+                validation_service.stamp_evidence(conn, review_id, "review")
             return {"id": review_id, "candidate_id": candidate_id, "candidate_sha256": actual,
                     "reviewer_id": actor["id"], "decision": decision, "reason": reason.strip(),
                     "self_review": self_review, "validation_id": validation_id, "created_at": now}
 
     def get(self, token: str, candidate_id: str, *, verify_environment: bool = True) -> dict[str, Any]:
         environment_check = None
+        validation_service = None
+        if self.versioned:
+            # 施工卡B复核：详情代次核验需要账本域在场（事务外幂等构造）
+            from app.services.rule_validation_service import RuleValidationService
+            validation_service = RuleValidationService(self.accounts)
         with closing(self.accounts._connect()) as conn:
             conn.execute("BEGIN")
             actor = self.accounts._session(conn, token)
@@ -296,18 +321,30 @@ class RuleReviewLedger:
                             result["status"] = "测试未完成"
                         elif json.loads(validation["result_json"]).get("passed") is not True:
                             result["status"] = ("测试已中断，请检查后恢复" if json.loads(validation["result_json"]).get("exit_code") is None else "测试未通过")
-                        elif not verify_environment:
-                            result["status"] = "待核验测试环境"
                         else:
-                            environment_check = {
-                                "category": candidate["category"], "content": candidate["content"],
-                                "sha256": candidate["sha256"], "base_sha256": candidate["base_sha256"],
-                                "generation": generation, "manifest": json.loads(validation["result_json"]).get("input_manifest_sha256"),
-                                "job_id": job["id"], "validation_id": validation["id"],
-                                "review_id": row["id"] if row else None,
-                                "approved": bool(row and row["decision"] == "approve" and row["validation_id"] == validation["id"]),
-                            }
-                            result["status"] = "待核验测试环境"
+                            # 施工卡B复核：恢复代次>0 时旧金标/旧审核不得再显示为
+                            # 已通过（详情如实展示过期，历史记录本身保留可查）
+                            recovery_generation = validation_service.unlock_generation(conn)
+                            validation_stamped = (recovery_generation == 0 or
+                                                  validation_service.evidence_stamp(conn, validation["id"], "validation") == recovery_generation)
+                            review_stamped = (recovery_generation == 0 or
+                                              (row is not None and validation_service.evidence_stamp(conn, row["id"], "review") == recovery_generation))
+                            if not validation_stamped:
+                                result["status"] = "测试已过期（安全恢复后须重新测试并重新审核）"
+                            elif not verify_environment:
+                                result["status"] = "待核验测试环境"
+                            else:
+                                environment_check = {
+                                    "category": candidate["category"], "content": candidate["content"],
+                                    "sha256": candidate["sha256"], "base_sha256": candidate["base_sha256"],
+                                    "generation": generation, "manifest": json.loads(validation["result_json"]).get("input_manifest_sha256"),
+                                    "job_id": job["id"], "validation_id": validation["id"],
+                                    "review_id": row["id"] if row else None,
+                                    "recovery_generation": recovery_generation,
+                                    "approved": bool(row and row["decision"] == "approve" and row["validation_id"] == validation["id"]
+                                                     and review_stamped),
+                                }
+                                result["status"] = "待核验测试环境"
                 except (sqlite3.OperationalError, ValueError, TypeError, AttributeError, OSError):
                     result["status"] = "测试或基线不可用"
             else:
@@ -330,10 +367,14 @@ class RuleReviewLedger:
                 latest_validation = conn.execute("SELECT id FROM rule_validation_results WHERE candidate_id=? ORDER BY rowid DESC LIMIT 1", (candidate_id,)).fetchone()
                 latest_review = conn.execute("SELECT id FROM rule_candidate_reviews WHERE candidate_id=? ORDER BY rowid DESC LIMIT 1", (candidate_id,)).fetchone()
                 baseline, generation = self._baseline(conn, environment_check["category"])
+                # 施工卡B复核：外部计算（current_input_manifest）期间可能发生
+                # 离线恢复——第二次读取必须同时复查恢复代次未变
+                recovery_generation_now = validation_service.unlock_generation(conn)
                 unchanged = (current_candidate["sha256"] == environment_check["sha256"]
                              and hashlib.sha256(current_candidate["content"]).hexdigest() == environment_check["sha256"]
                              and generation == environment_check["generation"]
                              and hashlib.sha256(baseline).hexdigest() == environment_check["base_sha256"]
+                             and recovery_generation_now == environment_check["recovery_generation"]
                              and latest_job is not None and latest_job["id"] == environment_check["job_id"]
                              and latest_job["status"] == "completed"
                              and latest_job["result_id"] == environment_check["validation_id"]

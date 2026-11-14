@@ -280,6 +280,57 @@ def test_migration_rejects_marker_without_ledger(tmp_path):
                              maintenance_confirmed=True)
 
 
+def test_marker_duplicate_insert_rejected_by_pk(accounts):
+    """重复标记行由主键约束拦截。诚实边界（codex 三轮）：no_replace 触发器
+    已撤下——直接 SQL 的 INSERT OR REPLACE（recursive_triggers=OFF 下隐式
+    删除绕过 DELETE 触发器）不在普通应用权限防护范围，本批不声称已解决。"""
+    RuleValidationService(accounts)
+    with sqlite3.connect(accounts.path) as conn:
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("INSERT INTO rule_validation_recovery_marker "
+                         "(id,initialized_at) VALUES (1, 456.0)")
+        assert conn.execute("SELECT initialized_at FROM rule_validation_recovery_marker "
+                            "WHERE id=1").fetchone()[0] > 0
+
+
+def test_7490240_schema_compatible_and_preserves_data(accounts):
+    """codex 三轮：当前账本域 DDL 与 7490240 建库**完全一致**（本批未新增
+    任何触发器作为运行前置）——7490240 初始化的合法库可直接启动，代次与
+    数据原样保留；恢复域缺失原有保护触发器的损坏库仍 fail-closed。"""
+    RuleValidationService(accounts)
+    _insert_unlock_row(accounts)
+    # 当前建库结果 = 7490240 建库结果（8 支触发器，无新增）
+    with sqlite3.connect(accounts.path) as conn:
+        triggers = {n for k, n in conn.execute(
+            "SELECT type,name FROM sqlite_master WHERE type='trigger' AND tbl_name IN "
+            "('rule_validation_recovery_log','rule_evidence_generations',"
+            "'rule_validation_recovery_marker')")}
+    assert triggers == set(_RECOVERY_TRIGGERS) and len(triggers) == 8
+    RuleValidationService(AccountStore(accounts.path))  # 直接启动
+    with sqlite3.connect(accounts.path) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM rule_validation_recovery_log "
+                            "WHERE action='unlock'").fetchone()[0] == 1
+
+
+def test_damaged_layout_still_rejected(accounts):
+    """缺**原有**保护触发器 = 损坏，如实拒绝，不自动修复损坏库。"""
+    RuleValidationService(accounts)
+    with sqlite3.connect(accounts.path) as conn:
+        conn.execute("DROP TRIGGER recovery_marker_no_update")
+    with pytest.raises(RuntimeError, match="恢复账本触发器缺失"):
+        RuleValidationService(AccountStore(accounts.path))
+
+
+def test_unknown_extra_trigger_rejected(accounts):
+    """账本域出现未知触发器 = 结构被篡改，拒绝。"""
+    RuleValidationService(accounts)
+    with sqlite3.connect(accounts.path) as conn:
+        conn.execute("CREATE TRIGGER rogue_recover_trigger AFTER INSERT ON rule_validation_recovery_log "
+                     "BEGIN SELECT RAISE(ABORT, 'rogue'); END")
+    with pytest.raises(RuntimeError, match="未知触发器"):
+        RuleValidationService(AccountStore(accounts.path))
+
+
 def test_migration_rejects_recovery_log_without_validation_tables(tmp_path):
     from app.services.store import ReviewStore
 

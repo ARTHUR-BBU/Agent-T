@@ -109,7 +109,7 @@ def current_full_manifest() -> str:
 class RuleReleaseService:
     def __init__(self, accounts: AccountStore) -> None:
         self.accounts = accounts
-        RuleValidationService(accounts)
+        self.validation = RuleValidationService(accounts)
         with closing(accounts._connect()) as conn, conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS rule_full_regression_results (
@@ -215,6 +215,19 @@ class RuleReleaseService:
                 gold_ok = False
             if not gold_ok:
                 raise ValueError("规则金标测试已失效")
+            # 施工卡B：恢复代次核验。代次 0（从未离线恢复）放行未盖章存量
+            # 证据；代次 > 0 时金标、审核、完整回归三份证据的盖章必须存在且
+            # 等于当前代次——错类型/缺失/代次不符一律拒绝（恢复后重新测试/
+            # 回归/审核才可发布）。诚实约束：完整回归尚无真实生产写入路径，
+            # 恢复后无人能为其盖章，发布事实性关闭直至可信生产者接入。
+            recovery_generation = self.validation.unlock_generation(conn)
+            if recovery_generation > 0:
+                for evidence_id, evidence_kind in ((validation_id, "validation"),
+                                                   (review_id, "review"),
+                                                   (full_result_id, "full_regression")):
+                    if self.validation.evidence_stamp(conn, evidence_id, evidence_kind) != recovery_generation:
+                        raise ValueError("证据未盖章或代次不符，不能用于发布"
+                                         "（该候选须在恢复后重新测试、完整回归并重新审核）")
             full = conn.execute("SELECT * FROM rule_full_regression_results WHERE candidate_id=? ORDER BY rowid DESC LIMIT 1", (candidate_id,)).fetchone()
             if (full is None or full["id"] != full_result_id or full["candidate_sha256"] != digest or
                     full["base_generation"] != expected_generation or full["input_manifest_sha256"] != full_manifest or

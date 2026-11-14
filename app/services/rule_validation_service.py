@@ -133,6 +133,15 @@ _RECOVERY_SCHEMA_SQL = """
                 CREATE TRIGGER IF NOT EXISTS recovery_marker_no_update BEFORE UPDATE ON rule_validation_recovery_marker
                 BEGIN SELECT RAISE(ABORT, 'recovery marker is retained'); END;
             """
+# 诚实边界（codex 三轮 2026-11-15）：标记表仅由 no_update/no_delete 保护。
+# 本批曾试装 recovery_marker_no_replace 拦截 INSERT OR REPLACE——但它的存在
+# 会使 7490240 已初始化的合法库无法启动（触发器集合校验失败），而专门离线
+# 升级工具（施工卡C）尚未实现，直接妨碍本机演示，故撤下。**直接 SQL 的
+# INSERT OR REPLACE（recursive_triggers=OFF 默认下隐式删除不触发 DELETE
+# 触发器）不在普通应用权限防护范围，本批不声称已解决**——能改库的人
+# 本就拥有绕过应用层的权限，此类彻底改写属于离线处置边界。
+# 账本域缺失**原有**保护触发器（no_update/no_delete/no_replace 三类）仍是
+# fail-closed 拒绝，不自动修复损坏库。
 # 账本域触发器 → 所属表（初始化一致性检查用；触发器被删时拒绝而非静默重建）
 _RECOVERY_EXPECTED_TRIGGERS = {
     "recovery_log_no_update": "rule_validation_recovery_log",
@@ -220,10 +229,23 @@ class RuleValidationService:
                     raise RuntimeError("恢复初始化标记行缺失，需要离线核查")
                 _existing_triggers = {row[0]: row[1] for row in conn.execute(
                     "SELECT name,tbl_name FROM sqlite_master WHERE type='trigger'")}
-                _missing = sorted(name for name, table in _RECOVERY_EXPECTED_TRIGGERS.items()
-                                  if _existing_triggers.get(name) != table)
-                if _missing:
-                    # 触发器被删：如实拒绝，不自动补齐（补齐会被当成「历史未被修改」）
+                _expected = frozenset(_RECOVERY_EXPECTED_TRIGGERS)
+                _present = frozenset(name for name, table in _RECOVERY_EXPECTED_TRIGGERS.items()
+                                     if _existing_triggers.get(name) == table)
+                # 账本域内出现未知触发器 = 结构被篡改，无论其余多完整都拒绝
+                _unknown = [row[0] for row in conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN "
+                    "('rule_validation_recovery_log','rule_evidence_generations',"
+                    "'rule_validation_recovery_marker')") if row[0] not in _expected]
+                if _unknown:
+                    raise RuntimeError("恢复账本存在未知触发器（%s），需要离线核查" % ",".join(sorted(_unknown)))
+                if _present != _expected:
+                    # codex 复核 2026-11-15：被删触发器无法与损坏区分，自动补装
+                    # 会掩盖保护丢失——已启用账本缺任何触发器一律 fail-closed。
+                    # （三轮后 7490240 建库结果与当前 DDL **完全一致**，该版本
+                    # 库可直接启动，无需任何迁移；此处的缺失必为损坏。）
+                    # （保留数据与代次，明确标注为迁移，不声称在线安全升级）。
+                    _missing = sorted(_expected - _present)
                     raise RuntimeError("恢复账本触发器缺失（%s），需要离线核查" % ",".join(_missing))
             else:
                 # 全新库或未升级旧库：同一写事务内建账本两表+标记表并落标记行；
@@ -240,6 +262,25 @@ class RuleValidationService:
         此时未盖章的存量证据即当前代次证据。"""
         return conn.execute(
             "SELECT COUNT(*) FROM rule_validation_recovery_log WHERE action='unlock'").fetchone()[0]
+
+    def stamp_evidence(self, conn: sqlite3.Connection, evidence_id: str, evidence_kind: str) -> int:
+        """随证据行在同一写事务内盖章（施工卡B）。
+
+        代次 0（从未恢复）不盖章——未盖章存量证据即当时合法证据；
+        代次 > 0 必须盖章，发布侧凭章判定。返回盖章所用代次。"""
+        generation = self.unlock_generation(conn)
+        if generation > 0:
+            conn.execute("INSERT INTO rule_evidence_generations "
+                         "(evidence_id,evidence_kind,recovery_generation,created_at) VALUES (?,?,?,?)",
+                         (evidence_id, evidence_kind, generation, time.time()))
+        return generation
+
+    def evidence_stamp(self, conn: sqlite3.Connection, evidence_id: str, evidence_kind: str) -> int | None:
+        """查某证据在指定类型下的盖章代次；无章返回 None。"""
+        row = conn.execute(
+            "SELECT recovery_generation FROM rule_evidence_generations "
+            "WHERE evidence_id=? AND evidence_kind=?", (evidence_id, evidence_kind)).fetchone()
+        return row[0] if row else None
 
     def _candidate(self, conn: sqlite3.Connection, token: str, candidate_id: str, *, current: bool) -> tuple[sqlite3.Row, sqlite3.Row]:
         actor = self.accounts._session(conn, token)
@@ -308,6 +349,8 @@ class RuleValidationService:
                                  "VALUES (?,?,?,?,?,?,?)", (
                         job_id, candidate_id, actor_id, "running", now, now + 600, None,
                     ))
+                    # 施工卡B：任务开始时绑定恢复代次（完成事务再核验）
+                    start_generation = self.unlock_generation(conn)
             if recovery_needed:
                 raise RuntimeError("上次测试任务已中断，请检查进程与工作区后再恢复")
             result = run_gold_checks(snapshot)
@@ -340,6 +383,10 @@ class RuleValidationService:
                     self._arm_control(conn, "expired_job", str(job_id), now)
                     conn.execute("UPDATE rule_validation_jobs SET status='abandoned' WHERE id=? AND status='running'", (job_id,))
                     lease_expired = True
+                elif self.unlock_generation(conn) != start_generation:
+                    # 施工卡B：运行期间发生过安全恢复 → 证据作废（不是合法的
+                    # 当代证据），异常走统一收尾把任务置 failed，不落结果不盖章
+                    raise ValueError("测试运行期间发生过安全恢复，测试结果作废")
                 else:
                     result_id = uuid.uuid4().hex
                     conn.execute("INSERT INTO rule_validation_results "
@@ -349,6 +396,7 @@ class RuleValidationService:
                         json.dumps(asdict(result), ensure_ascii=False, sort_keys=True),
                     ))
                     conn.execute("UPDATE rule_validation_jobs SET status='completed', result_id=? WHERE id=?", (result_id, job_id))
+                    self.stamp_evidence(conn, result_id, "validation")
                     self.accounts._audit(conn, actor_id, "validate_rule_candidate", candidate_id)
                     completed = {"id": result_id, "candidate_id": candidate_id, "candidate_sha256": digest,
                                  "base_generation": generation, "actor_id": actor_id, "created_at": now,

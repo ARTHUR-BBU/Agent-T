@@ -200,6 +200,10 @@ def create_migrated_copy(account_path: Path, review_path: Path, target_path: Pat
                 raise ValueError("恢复账本不完整（两表中缺一），源库需离线迁移")
             if _marker_present != bool(_recovery_tables):
                 raise ValueError("恢复账本与初始化标记不一致，源库需离线迁移")
+            # codex 复核：标记表在而标记行（id=1）缺失 = 与运行时同口径的坏状态
+            if _marker_present and ac.execute(
+                "SELECT 1 FROM rule_validation_recovery_marker WHERE id=1").fetchone() is None:
+                raise ValueError("恢复初始化标记行缺失，源库需离线迁移")
             if _recovery_tables and len(_validation_tables) < 3:
                 raise ValueError("恢复账本缺少规则验证三表，源库需离线迁移")
             if "rule_validation_control" in _validation_tables:
