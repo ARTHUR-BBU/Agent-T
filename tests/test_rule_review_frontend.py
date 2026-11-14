@@ -586,3 +586,252 @@ def test_real_local_candidate_gold_and_named_self_review(pw_browser, tmp_path): 
         context.close()
         proc.terminate()
         proc.wait(timeout=10)
+
+
+def test_admin_init_categories_come_from_trusted_catalog_not_trial_list(desktop_page, base_url):  # noqa: F811
+    """codex R4：试验模式新库 /api/categories 为空，初始化下拉必须改用
+    可信清单端点——此处 /api/categories 返回空、initializable-categories
+    返回 lease，断言下拉出现 lease（来源已切换）。"""
+    page = desktop_page
+    version = {"category": "procurement", "label": "采购合同", "generation": 1, "sha256": "b" * 64,
+               "items": [], "segments": []}
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": {"id": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}}
+        elif path == "/rules/versions":
+            body = {"versions": [version], "validation_blocked": False, "validation_state": "ready", "release_trial_available": False}
+        elif path == "/rules/initializable-categories":
+            body = {"categories": [{"id": "lease", "label": "租赁合同（可信清单）"}]}
+        elif path == "/rules/candidates":
+            body = {"candidates": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    # 试验模式真实行为：/api/categories 空列表（新库无数据库版本）
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"categories": []})))
+    page.route("**/api/local-accounts/**", respond)
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("管理员 · 管理员").wait_for()
+    page.locator("#account-close").click()
+    page.locator("#btn-rule-review").click()
+    # 初始化下拉出现可信清单选项（来源不再是空试验列表）；option 不可见，
+    # 须用 attached 而非默认 visible（codex 复跑 R6）
+    page.locator("#rule-review-init-category option[value='lease']").wait_for(
+        state="attached", timeout=15000)
+    assert page.locator("#rule-review-init-category option[value='lease']").inner_text() == "租赁合同（可信清单）"
+
+
+def test_non_admin_init_form_hidden_and_catalog_not_fetched(desktop_page, base_url):  # noqa: F811
+    page = desktop_page
+    catalog_calls = []
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": {"id": "u1", "display_name": "用户", "role": "user", "must_change_password": False}}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False, "validation_state": "ready", "release_trial_available": False}
+        elif path == "/rules/initializable-categories":
+            catalog_calls.append(route)
+            route.fulfill(status=403, content_type="application/json", body=json.dumps({"detail": "无权限"}))
+            return
+        elif path == "/rules/candidates":
+            body = {"candidates": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", respond)
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("用户 · 普通用户").wait_for()
+    page.locator("#account-close").click()
+    page.locator("#btn-rule-review").click()
+    page.get_by_text("暂无候选").wait_for()
+    assert page.locator("#rule-review-init").is_hidden()
+    assert not catalog_calls  # 普通用户不请求管理员专用清单端点
+
+
+def test_init_categories_delayed_failure_and_recovery(pw_browser, base_url):  # noqa: F811
+    """codex R5/R6：清单加载期间下拉/按钮禁用且无旧值；失败给可理解提示并
+    保持禁用；恢复后重开对话框启用。
+
+    用自有 page 而非 desktop_page：500 失败响应会在浏览器 console 产生一条
+    **预期内**的资源加载错误，desktop_page 夹具 teardown 断言全部 console
+    error 为空会误报。这里自行收集并**只过滤该预期资源错误**，其余任何
+    错误（真实 JS 错误、其他资源错误）仍一律断言失败——不掩盖真实问题。"""
+    context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
+    page = context.new_page()
+    console_errors = []
+    page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: console_errors.append("pageerror: " + str(e)))
+    state = {"fail": True}
+    delayed = []
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": {"id": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False, "validation_state": "ready", "release_trial_available": False}
+        elif path == "/rules/initializable-categories":
+            if state["fail"]:
+                delayed.append(route)
+                return  # 挂起不答复：观察加载期间状态
+            body = {"categories": [{"id": "lease", "label": "租赁合同"}]}
+        elif path == "/rules/candidates":
+            body = {"candidates": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", respond)
+    try:
+        page.goto(base_url, wait_until="domcontentloaded")
+        page.locator("#btn-local-accounts").click()
+        page.get_by_text("管理员 · 管理员").wait_for()
+        page.locator("#account-close").click()
+        page.locator("#btn-rule-review").click()
+        # 加载期间：下拉清空+禁用、按钮禁用（旧值不可操作）
+        page.wait_for_function("document.querySelector('#rule-review-init-category').disabled")
+        assert page.locator("#rule-review-init-category option").count() == 0
+        assert page.locator("#rule-review-init button[type=submit]").is_disabled()
+        # 失败：可理解提示，保持禁用
+        state["fail"] = False
+        delayed[0].fulfill(status=500, content_type="application/json", body=json.dumps({"detail": "清单服务暂不可用"}))
+        page.get_by_text("初始化品类清单加载失败", exact=False).wait_for()
+        assert page.locator("#rule-review-init-category").is_disabled()
+        assert page.locator("#rule-review-init button[type=submit]").is_disabled()
+        # 恢复：重开对话框 → 成功 → 启用（option 不可见，用 attached 等待）
+        page.locator("#rule-review-close").click()
+        page.locator("#btn-rule-review").click()
+        page.locator("#rule-review-init-category option[value='lease']").wait_for(
+            state="attached", timeout=15000)
+        assert not page.locator("#rule-review-init-category").is_disabled()
+        assert not page.locator("#rule-review-init button[type=submit]").is_disabled()
+    finally:
+        context.close()
+    # 只过滤这一场的**预期固定错误**（500 资源加载提示，codex 复跑实测其
+    # 文本为通用句、不含 URL）；其余任何 JS/资源错误仍一律断言失败
+    expected_error = "Failed to load resource: the server responded with a status of 500"
+    unexpected = [text for text in console_errors if expected_error not in text]
+    assert unexpected == [], f"出现预期外的前端错误：{unexpected}"
+    assert any(expected_error in text for text in console_errors), \
+        "应存在预期的 500 资源加载错误"
+
+
+def test_account_switch_closes_dialog_without_stale_init_state(desktop_page, base_url):  # noqa: F811
+    """codex R5：清单请求挂起时切换账号 → 对话框关闭；迟到的旧清单答复
+    不得恢复旧状态（空选项/禁用保持）。"""
+    page = desktop_page
+    pending = []
+    session_user = {"id": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": session_user}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False, "validation_state": "ready", "release_trial_available": False}
+        elif path == "/rules/initializable-categories":
+            pending.append(route)
+            return  # 挂起
+        elif path == "/rules/candidates":
+            body = {"candidates": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", respond)
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("管理员 · 管理员").wait_for()
+    page.locator("#account-close").click()
+    page.locator("#btn-rule-review").click()
+    page.wait_for_function("document.querySelector('#rule-review-init-category').disabled")
+    # 另一标签页账号变更：会话切到普通用户并广播
+    page.evaluate("""() => {
+      window.AgentLocalAccounts.user = () => ({id: 'u2', display_name: '用户', role: 'user', must_change_password: false});
+      window.dispatchEvent(new CustomEvent('agent-local-account'));
+    }""")
+    page.wait_for_function("!document.querySelector('#rule-review-dialog').open")
+    # 迟到的旧清单答复：不得恢复旧状态
+    pending[0].fulfill(status=200, content_type="application/json", body=json.dumps(
+        {"categories": [{"id": "lease", "label": "租赁合同"}]}))
+    page.wait_for_timeout(200)
+    assert page.locator("#rule-review-init-category option").count() == 0
+    assert page.locator("#rule-review-init-category").is_disabled()
+    # 新用户（非管理员）重开：初始化表单隐藏
+    page.locator("#btn-rule-review").click()
+    assert page.locator("#rule-review-init").is_hidden()
+
+
+def test_late_stale_catalog_response_does_not_pollute_new_round(desktop_page, base_url):  # noqa: F811
+    """codex R6：明确等待旧清单响应**晚于**新一轮请求到达——迟到的旧答复
+    不得污染新一轮（不恢复旧选项、不提前启用）；新一轮答复正常启用。
+    两轮请求都挂起、由测试按序手动放行（先重开、再旧答复、最后新答复）。"""
+    page = desktop_page
+    pending = []
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": {"id": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False, "validation_state": "ready", "release_trial_available": False}
+        elif path == "/rules/initializable-categories":
+            pending.append(route)
+            return  # 每轮都挂起，由测试按序放行（R6：避免回调自动 fulfill
+            # 与手动 fulfill 打架）
+        elif path == "/rules/candidates":
+            body = {"candidates": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", respond)
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("管理员 · 管理员").wait_for()
+    page.locator("#account-close").click()
+    # 第一轮打开：清单请求挂起（下拉禁用且无选项）
+    page.locator("#btn-rule-review").click()
+    page.wait_for_function("document.querySelector('#rule-review-init-category').disabled")
+    assert page.locator("#rule-review-init-category option").count() == 0
+    # 关闭（旧请求作废）后立即重开：新一轮请求挂起，同样禁用且无选项
+    # ——「新打开」先于「旧答复」的实际顺序在此确立
+    page.locator("#rule-review-close").click()
+    page.locator("#btn-rule-review").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#rule-review-init-category option').length === 0"
+        " && document.querySelector('#rule-review-init-category').disabled")
+    assert len(pending) == 2
+    # 旧响应**晚于**新请求打开与挂起：不得污染新一轮
+    pending[0].fulfill(status=200, content_type="application/json", body=json.dumps(
+        {"categories": [{"id": "lease", "label": "旧迟到的租赁清单"}]}))
+    page.wait_for_timeout(300)
+    assert page.locator("#rule-review-init-category option").count() == 0
+    assert page.locator("#rule-review-init-category").is_disabled()
+    assert page.locator("#rule-review-init button[type=submit]").is_disabled()
+    # 新一轮响应到达 → 正常启用并显示新一轮清单（option 用 attached 等待）
+    pending[1].fulfill(status=200, content_type="application/json", body=json.dumps(
+        {"categories": [{"id": "nda", "label": "NDA（新一轮清单）"}]}))
+    page.locator("#rule-review-init-category option[value='nda']").wait_for(
+        state="attached", timeout=15000)
+    assert not page.locator("#rule-review-init-category").is_disabled()
+    assert not page.locator("#rule-review-init button[type=submit]").is_disabled()

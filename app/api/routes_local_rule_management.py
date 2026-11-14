@@ -149,6 +149,25 @@ def rollback(body: RollbackInput, request: Request):
         raise _failure(exc) from exc
 
 
+@router.get("/initializable-categories")
+def initializable_categories(request: Request):
+    """管理员初始化基线的可选品类：可信本机规则文件清单（codex R4）。
+
+    试验模式（RULE_EXECUTION_DB_TRIAL=1）下 /api/categories 按**数据库试验
+    版本**过滤——全新库尚无版本时为空，若用它填初始化下拉会构成「先有基线
+    才能初始化基线」的死锁。本端点与 /initialize 同源校验（list_categories），
+    仅含公开的品类 id/label，无敏感数据；管理员会话必需。"""
+    accounts, token = _accounts(request)
+    try:
+        accounts.authenticate(token, admin=True)
+        return _response({"categories": [{"id": item["id"], "label": item.get("label", item["id"])}
+                                         for item in list_categories()]})
+    except (AuthenticationError, AuthorizationError, ValueError) as exc:
+        raise _error(exc) from exc
+    except (RuntimeError, OSError, sqlite3.Error, yaml.YAMLError) as exc:
+        raise _failure(exc) from exc
+
+
 @router.post("/initialize")
 def initialize(body: Initialize, request: Request):
     accounts, token = _accounts(request, write=True)

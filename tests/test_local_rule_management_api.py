@@ -9,6 +9,13 @@ from app.services.rule_candidate_validation import GoldCheckResult
 from tests.helpers import create_active_account
 
 
+def _login_client(client, name, password):
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    response = client.post("/api/local-accounts/login", json={"username": name, "password": password}, headers=origin)
+    assert response.status_code == 200
+    return {**origin, "X-CSRF-Token": response.json()["csrf_token"]}
+
+
 def _client():
     return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 12345))
 
@@ -93,3 +100,91 @@ def test_account_bound_candidate_and_review_flow(tmp_path, monkeypatch):
         assert reviewed["status"] == "已审核"
         assert reviewed["submitted_by_display_name"] == "甲"
         assert reviewed["review"]["reviewer_display_name"] == "管理员"
+
+
+def test_initializable_categories_empty_db_permissions_invalid_type_and_refresh(tmp_path, monkeypatch):
+    """codex R4：管理员初始化可选品类来自可信本机规则文件清单——空库
+    （无数据库试验版本）也必须有值；仅管理员可见；非法类型在服务端拒绝；
+    初始化后清单不随数据库版本变化（刷新语义）。"""
+    from app.services.checklist import list_categories
+
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(tmp_path / "accounts.sqlite"))
+    store = AccountStore(tmp_path / "accounts.sqlite")
+    store.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = store.login("admin", "testing-password-123")
+    create_active_account(store, admin_token, "alice", "甲", "alice-password-123", "user")
+
+    with _client() as admin, _client() as user:
+        ah = _login_client(admin, "admin", "testing-password-123")
+        uh = _login_client(user, "alice", "alice-password-123")
+        url = "/api/local-accounts/rules"
+        # 空库：无任何数据库试验版本，初始化清单仍有值（来自可信文件清单）
+        response = admin.get(url + "/initializable-categories", headers=ah)
+        assert response.status_code == 200
+        categories = response.json()["categories"]
+        file_ids = {item["id"] for item in list_categories()}
+        assert {item["id"] for item in categories} == file_ids
+        assert all(set(item) == {"id", "label"} for item in categories)
+        # 无权限：未登录、普通用户均拒绝（管理员会话必需）
+        assert admin.get(url + "/initializable-categories").status_code in (401, 403)
+        assert user.get(url + "/initializable-categories", headers=uh).status_code == 403
+        # 非法类型：不在可信文件清单的品类初始化被拒（服务端权威校验，
+        # 不信任前端下拉来源）
+        assert admin.post(url + "/initialize", json={"category": "not_a_catalog_id"},
+                          headers=ah).status_code == 422
+        # 初始化后刷新：versions 出现该品类；清单仍为文件清单（不受影响）
+        target = sorted(file_ids)[0]
+        assert admin.post(url + "/initialize", json={"category": target}, headers=ah).status_code == 200
+        versions = admin.get(url + "/versions", headers=ah).json()["versions"]
+        assert {version["category"] for version in versions} == {target}
+        again = admin.get(url + "/initializable-categories", headers=ah)
+        assert again.status_code == 200
+        assert {item["id"] for item in again.json()["categories"]} == file_ids
+
+
+def test_real_trial_mode_gate_before_and_after_initialize(tmp_path, monkeypatch):
+    """codex R6：真实试验模式（RULE_EXECUTION_DB_TRIAL=1）门禁次序——零基线
+    时 /api/categories 原样 **503**（「请先初始化试验规则基线」= 拒绝审查，
+    生产门禁不放松、不伪造空列表）；普通账户不能调管理员清单端点、不能
+    初始化；管理员经可信清单端点初始化后才 200 并出现该品类。
+
+    库准备：仅建立 RuleVersionStore 空表结构（read_trial_versions 需要），
+    不初始化任何基线。"""
+    from app.services.rule_versions import RuleVersionStore
+
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(tmp_path / "accounts.sqlite"))
+    monkeypatch.setenv("RULE_EXECUTION_DB_TRIAL", "1")
+    store = AccountStore(tmp_path / "accounts.sqlite")
+    store.bootstrap_admin("admin", "管理员", "testing-password-123")
+    RuleVersionStore(store)  # 仅空表结构；不初始化任何基线
+    admin_token = store.login("admin", "testing-password-123")
+    create_active_account(store, admin_token, "alice", "甲", "alice-password-123", "user")
+
+    with _client() as admin, _client() as user:
+        ah = _login_client(admin, "admin", "testing-password-123")
+        uh = _login_client(user, "alice", "alice-password-123")
+        url = "/api/local-accounts/rules"
+        # 初始化前：零基线 → /api/categories 原样 503（拒绝审查，门禁不放松）
+        assert admin.get("/api/categories", headers=ah).status_code == 503
+        assert user.get("/api/categories", headers=uh).status_code == 503
+        # 普通账户：不能调管理员专用清单端点，也不能初始化基线
+        assert user.get(url + "/initializable-categories", headers=uh).status_code == 403
+        assert user.post(url + "/initialize", json={"category": "procurement"},
+                         headers=uh).status_code == 403
+        # 尝试后仍然 503（普通账户的尝试不改变门禁状态）
+        assert admin.get("/api/categories", headers=ah).status_code == 503
+        assert user.get("/api/categories", headers=uh).status_code == 503
+        # 管理员经可信清单端点拿到品类并初始化（清单端点不依赖试验版本）
+        catalog = admin.get(url + "/initializable-categories", headers=ah)
+        assert catalog.status_code == 200
+        assert "procurement" in {item["id"] for item in catalog.json()["categories"]}
+        assert admin.post(url + "/initialize", json={"category": "procurement"},
+                          headers=ah).status_code == 200
+        # 初始化后 /api/categories 才 200 并出现该品类（先基线后可见）
+        after = admin.get("/api/categories", headers=ah)
+        assert after.status_code == 200
+        items = after.json()["categories"]
+        assert "procurement" in {item["id"] for item in items}
+        assert all(item["id"] == "procurement" for item in items)

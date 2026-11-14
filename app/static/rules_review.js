@@ -2,7 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   const accounts = window.AgentLocalAccounts;
-  let versions = [], selected = null, detailSeq = 0, listSeq = 0, listLoading = false, nextBefore = null, pendingSubmission = null, previousUser = null, decisionPending = false;
+  let versions = [], selected = null, detailSeq = 0, listSeq = 0, catalogSeq = 0, listLoading = false, nextBefore = null, pendingSubmission = null, previousUser = null, decisionPending = false;
   let releaseEnabled = false, releaseTargets = [], pendingRollback = null, validationBlocked = true, validationRunning = false;
   const show = (id, visible) => $(id).classList.toggle("hidden", !visible);
   function setValidationBlocked(value, reason = "unknown") {
@@ -35,6 +35,7 @@
     show("btn-rule-review", allowed);
     if (!allowed || user !== previousUser) {
       if ($("rule-review-dialog").open) $("rule-review-dialog").close();
+      catalogSeq++;  // 账号切换使在途清单请求失效（codex R5：不得污染新一轮）
       $("rule-review-form").reset(); $("rule-review-decision").reset(); $("rule-review-list").replaceChildren();
       $("rule-review-detail-body").replaceChildren(); versions = []; selected = null; pendingSubmission = null; detailSeq++; listSeq++; listLoading = false; nextBefore = null;
       show("rule-review-more", false);
@@ -182,13 +183,46 @@
     const user = currentUser();
     if (!user || user.must_change_password) return;
     setValidationBlocked(true); message(""); $("rule-review-dialog").showModal(); show("rule-review-detail", false);
-    show("rule-review-init", currentUser().role === "admin");
+    const isAdmin = currentUser().role === "admin";
+    show("rule-review-init", isAdmin);
+    const initSelect = $("rule-review-init-category");
+    const initButton = $("rule-review-init").querySelector("button[type=submit]");
+    // codex R5/R6：每次打开独立序号——关闭、重开、切换账号都会使在途清单
+    // 请求失效，迟到的旧答复不得污染新一轮（不得恢复旧选项或提前启用）
+    const seq = ++catalogSeq;
+    if (isAdmin) {
+      // codex R5：打开即清空并禁用——旧选项/按钮在新请求结束前不可操作
+      initSelect.replaceChildren(); initSelect.disabled = true; initButton.disabled = true;
+    }
     try {
-      const response = await fetch("/api/categories", {cache: "no-store"});
-      const data = await response.json();
-      if (currentUser() !== user || !$("rule-review-dialog").open) return;
-      const select = $("rule-review-init-category"); select.replaceChildren();
-      for (const category of data.categories || []) option(select, category.id, category.label);
+      if (isAdmin) {
+        // codex R4：初始化可选品类来自**可信本机规则文件清单**——试验模式
+        // （RULE_EXECUTION_DB_TRIAL=1）下 /api/categories 按数据库试验版本
+        // 过滤，新库尚无版本时为空，不能作为初始化来源（否则构成「先有
+        // 基线才能初始化基线」死锁）。服务端与 /initialize 同源校验。
+        let categories = [], loadFailed = false;
+        try {
+          const catalog = await req("/initializable-categories");
+          if (seq !== catalogSeq || currentUser() !== user || !$("rule-review-dialog").open) return;
+          categories = catalog.categories || [];
+          for (const category of categories) option(initSelect, category.id, category.label);
+        } catch (error) {
+          loadFailed = true;
+          if (!error.stale && seq === catalogSeq && currentUser() === user && $("rule-review-dialog").open) {
+            message("初始化品类清单加载失败，请重新打开规则管理重试。");
+          }
+        }
+        if (seq !== catalogSeq || currentUser() !== user || !$("rule-review-dialog").open) return;
+        // codex R6：失败与合法空清单是两回事——失败保持禁用并报「加载失败」，
+        // 空清单才报「清单为空」；不得互相覆盖
+        if (loadFailed) {
+          initSelect.disabled = true; initButton.disabled = true;
+        } else if (categories.length) {
+          initSelect.disabled = false; initButton.disabled = false;
+        } else {
+          message("暂无可初始化的合同类型：本机规则文件清单为空，请联系管理员检查规则文件。");
+        }
+      }
       await Promise.all([loadVersions(), loadCandidates()]);
       await loadReleaseHistory();
     } catch (error) { reportError(error); }
@@ -197,7 +231,7 @@
   window.addEventListener("agent-local-account", syncAccount);
   $("btn-rule-review").addEventListener("click", openRules);
   $("rule-review-close").addEventListener("click", () => $("rule-review-dialog").close());
-  $("rule-review-dialog").addEventListener("close", () => { detailSeq++; selected = null; $("rule-review-detail-body").replaceChildren(); });
+  $("rule-review-dialog").addEventListener("close", () => { detailSeq++; catalogSeq++; selected = null; $("rule-review-detail-body").replaceChildren(); });
   $("rule-review-operation").addEventListener("change", () => { syncForm(); fillEditedItem(); });
   $("rule-review-version").addEventListener("change", () => { syncForm(); fillEditedItem(); });
   $("rule-review-target").addEventListener("change", fillEditedItem);
@@ -223,7 +257,10 @@
   });
   $("rule-review-init").addEventListener("submit", async (event) => {
     event.preventDefault(); const button = event.submitter; button.disabled = true;
-    try { await req("/initialize", "POST", {category: $("rule-review-init-category").value}); message("试用基线已初始化，尚未发布"); await loadVersions(); }
+    // codex R5：清单未加载完成（空值/禁用）时不发起初始化
+    const category = $("rule-review-init-category").value;
+    if (!category) { button.disabled = false; return; }
+    try { await req("/initialize", "POST", {category}); message("试用基线已初始化，尚未发布"); await loadVersions(); }
     catch (error) { reportError(error); } finally { button.disabled = false; }
   });
   $("rule-review-form").addEventListener("submit", async (event) => {
