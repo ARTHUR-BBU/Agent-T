@@ -4,8 +4,10 @@ Gold checks are a partial local verification, not a publication authorization.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -15,11 +17,15 @@ from dataclasses import asdict
 from typing import Any
 
 from app.services.account_store import AccountStore, AuthorizationError
+from app.services.gate_lock import acquire_gate_lock
 from app.services.rule_candidate_validation import GoldCheckResult, process_control_uncertain, run_gold_checks
 from app.services.rule_snapshot import RuleSnapshot
 from app.services.rule_submission import RuleSubmissionService
 
 _VALIDATION_SLOTS = threading.BoundedSemaphore(1)
+# 安全恢复 v4：跨进程闸锁试验开关（显式默认关闭；缺失/其他值=原行为零变化）
+_GATE_LOCK_ENV = "RULE_VALIDATION_GATE_LOCK"
+_GATE_LOCK_TIMEOUT_SECONDS = 10.0
 
 
 # codex 五轮 P1：保留 3a57bad 已验证的历史建库文本**逐字原文**——
@@ -172,6 +178,25 @@ def _split_sqlite_script(script: str) -> list[str]:
     return statements
 
 
+def _acquire_optional_gate(service: "RuleValidationService") -> Any | None:
+    """试验开关（RULE_VALIDATION_GATE_LOCK=1）开启时持有账户库实体域的
+    跨进程闸锁（ExitStack，由 validate 的 finally 统一关闭）；默认关闭返回
+    None——原行为零变化。
+
+    GateLockBusy（另一遵守协议的进程持锁）/平台不支持/资源失败按原样抛出
+    ——validate 的 except 语义：此时 job 尚未创建，异常收尾自然跳过，
+    槽位正常归还。**不声称阻止旧版/未参与进程**（诚实边界随锁对象交付）。"""
+    if os.getenv(_GATE_LOCK_ENV) != "1":
+        return None
+    stack = contextlib.ExitStack()
+    try:
+        stack.enter_context(acquire_gate_lock(service.accounts.path,
+                                              timeout_seconds=_GATE_LOCK_TIMEOUT_SECONDS))
+    except BaseException:
+        stack.close()
+        raise
+    return stack
+
 
 class RuleValidationService:
     def __init__(self, accounts: AccountStore) -> None:
@@ -323,7 +348,15 @@ class RuleValidationService:
             raise RuntimeError("已有候选规则正在测试，请稍后重试")
         job_id = None
         unsafe = False
+        gate_ctx = None
         try:
+            # 安全恢复 v4：试验开关（RULE_VALIDATION_GATE_LOCK=1，默认关闭）
+            # 开启时以账户库实体为域持有跨进程闸锁——贯穿启动事务、金标
+            # runner、收尾事务与异常收尾（互斥覆盖到闸状态完全落定）；
+            # GateLockBusy/平台拒绝时 job 未创建、槽位正常归还；非 Windows
+            # 开启 → GateLockPlatformUnsupported 明确拒绝。默认路径零变化；
+            # 不声称阻止旧版/未参与进程（诚实边界随锁对象交付）。
+            gate_ctx = _acquire_optional_gate(self)
             recovery_needed = False
             with closing(self.accounts._connect()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -420,7 +453,13 @@ class RuleValidationService:
                         conn.execute("UPDATE rule_validation_jobs SET status='failed' WHERE id=? AND status='running'", (job_id,))
             raise
         finally:
-            _VALIDATION_SLOTS.release()
+            # codex 回归修复 2026-11-15：嵌套 try/finally——闸锁释放自身
+            # 失败也不能跳过槽位归还（close 异常原样上抛，槽位保证已释放）
+            try:
+                if gate_ctx is not None:
+                    gate_ctx.close()  # 闸锁最后释放：异常收尾事务仍在锁内
+            finally:
+                _VALIDATION_SLOTS.release()
 
     def list_results(self, token: str, candidate_id: str) -> list[dict[str, Any]]:
         with closing(self.accounts._connect()) as conn:
