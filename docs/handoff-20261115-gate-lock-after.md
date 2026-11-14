@@ -5,7 +5,11 @@
 修订：R8 按 codex 实跑（7 passed 但 Ruff 2 错）与独立安全审核四点重写；
 R9 按 codex 复跑（9 passed）后的独立安全复核三点收口；R10 按 codex 真
 Windows 实跑（10 failed / 1 passed）修正 FOLDERID_Profile GUID 错误并补
-子进程失败诊断。
+子进程失败诊断；R11 补并发持锁 SQLite 兼容用例（见下），codex 实跑
+**13 passed in 22.48s，Ruff 通过**；独立审核确认新测试确实在另一进程
+持锁时完成 SQLite DELETE/WAL 读写，且确认**未参与协调者仍可正常写入**
+（组件只约束遵守协议的进程，**不能、也不声称阻止全部写入**）；仅修
+清理健壮性一处（R12：释放信号写入失败不再掩盖原异常/跳过回收）。
 
 ## ✅ 最终测试结果（codex 真 Windows 实跑，R10 修正版）
 
@@ -23,15 +27,22 @@ Windows 实跑（10 failed / 1 passed）修正 FOLDERID_Profile GUID 错误并�
 
 ### 测试范围与不证明事项（如实声明）
 
-- **不证明**：另一进程**同时持锁**时，SQLite 事务（含 BEGIN IMMEDIATE
-  写事务）与闸锁的**兼容性**——本套件只验证了持锁期间的正常读/写/提交
-  （DELETE/WAL 两模式），未构造「他进程持锁 + 本进程开事务」的并发组合
+- **部分不证明**：他进程持锁时本进程**读写提交**兼容已被 R11 用例证明
+  （DELETE/WAL 两模式）；但「本进程**开启写事务期间**他进程抢锁/冲突获取」
+  等更复杂交织仍**未证明**（留待接线后按真实流程设计）
 - **锁尚未接业务**：validate/initialize/publish/维护循环/启动流程零变化；
   接线属后续独立评审
 - **不控制**：旧版本服务、不认识本锁的程序、其他主机、跨用户场景
 - **不代表可解锁**：解锁受控流程未实现；持锁不构成进程清场证明
 - **Linux 未验证**：真实 Linux 未验收（组件 Windows 专用，非 Windows
   调用时抛明确平台异常；测试模块非 Windows 整体跳过）
+
+## R12 清理健壮性修正（codex 实跑 13 passed 后唯一小问题）
+
+`test_sqlite_rw_commit_while_another_real_process_holds_lock` 的 finally：
+`release.write_text` 自身失败会让 wait/kill 被跳过、并**掩盖原测试异常**
+——已改为信号写入包 try/except（失败走兜底强杀路径），`proc.wait` +
+`kill` 兜底无条件执行。
 
 ## R10 修正（codex 真 Windows 实跑 10 failed / 1 passed 后）
 
@@ -46,6 +57,20 @@ Windows 实跑（10 failed / 1 passed）修正 FOLDERID_Profile GUID 错误并�
    内容为合成路径下的脚本诊断，无敏感信息。
 3. 其余实现（锁目录令牌 API、句柄穿透持锁期、复核身份、延迟导入）经
    核对符合既定目标，未改动。
+
+## R11 补测（codex 指出：SQLite 兼容验证覆盖不足）
+
+新增 `test_sqlite_rw_commit_while_another_real_process_holds_lock`
+（DELETE/WAL 参数化，共 2 项）：
+- 进程 A 文件握手真实持锁并**持续持有**（轮询 release 信号文件才退出）；
+  进程 B 在 A 持锁期间连接同一合成库完成写+提交+读
+- 严格验证：每阶段断言 A 存活（`proc.poll() is None`）；B 的写事务提交
+  结束后冲突获取仍被拒——**busy 来自协调锁而非 B 的 SQLite 锁**（两类
+  锁可区分）
+- 失败清理：finally 写释放信号 → wait(10s) → 兜底强杀；只用临时库
+**范围声明更新**：此前「不证明他进程持锁时 SQLite 兼容」一项**已被本
+用例覆盖**（他进程持锁 + 本进程读写提交）；仍不证明：本进程**开启写
+事务期间**他进程抢锁等更复杂交织。
 
 ## R9 安全复核收口（codex 9 passed 后三点）
 

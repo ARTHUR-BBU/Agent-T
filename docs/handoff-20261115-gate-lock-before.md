@@ -3,6 +3,22 @@
 日期：2026-11-15　基线：`d2ec754`（只读诊断 17 passed 已固定提交，未推送）
 执行：Claude Code　测试执行：Codex（本会话无法运行命令）
 
+## R11 追加（codex 指出：SQLite 兼容验证覆盖不足）
+
+现有 DELETE/WAL 写入用例**先等持锁进程退出**再验证——未证明「另一真实
+进程**持续持锁**时」SQLite 读写提交兼容。补针对性用例
+`test_sqlite_rw_commit_while_another_real_process_holds_lock`：
+- 进程 A 经**文件握手**（held 信号）真实持锁并**持续持有**（轮询 release
+  信号文件，收到才退出）；进程 B 在 A 持锁期间连接同一合成库完成
+  写+提交+读（DELETE/WAL 参数化）
+- 严格验证：**每个断言阶段检查 A 存活**（`proc.poll() is None`）且冲突
+  获取仍被拒——B 的 SQLite 写事务已提交结束，busy 只能来自协调锁，
+  **区分 SQLite 写锁与协调锁**
+- 失败清理：finally 写释放信号 → wait(10s) → 兜底强杀——回收 A 及全部
+  子进程；仅临时库
+本阶段只改测试与前后交接：不改业务逻辑、不接入业务、不执行恢复、
+不碰真实库密钥。
+
 ## 现有实现审读（真实流程与 Windows 部分）
 
 - **现有协调 = 每事务 SQLite 写锁**：`validate()/initialize()/publish()` 等

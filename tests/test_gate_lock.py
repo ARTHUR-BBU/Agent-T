@@ -39,6 +39,24 @@ with acquire_gate_lock(db_path, timeout_seconds=5.0):
     time.sleep(hold_seconds)
 """
 
+# R11 持锁-until-释放脚本：获取锁 → 写 held → 轮询等待释放信号文件 → 退出
+_HOLD_RELEASE_TEMPLATE = """
+import sys, time
+from pathlib import Path
+sys.path.insert(0, r"{root}")
+from app.services.gate_lock import acquire_gate_lock
+held_path = Path(sys.argv[1])
+release_path = Path(sys.argv[2])
+db_path = Path(sys.argv[3])
+with acquire_gate_lock(db_path, timeout_seconds=5.0):
+    held_path.write_text("held", encoding="utf-8")
+    deadline = time.time() + 120
+    while not release_path.exists():
+        if time.time() > deadline:
+            raise SystemExit("release signal never arrived")
+        time.sleep(0.05)
+"""
+
 
 @pytest.fixture
 def demo_db(tmp_path):
@@ -226,3 +244,64 @@ def test_invalid_paths_rejected(demo_db):
         acquire_gate_lock(demo_db.parent / "nope.sqlite", timeout_seconds=1.0).__enter__()
     with pytest.raises(ValueError, match="超时参数无效"):
         acquire_gate_lock(demo_db, timeout_seconds=0).__enter__()
+
+
+@pytest.mark.parametrize("journal_mode", ["DELETE", "WAL"])
+def test_sqlite_rw_commit_while_another_real_process_holds_lock(demo_db, tmp_path,
+                                                                journal_mode):
+    """codex R11 独立审核补测：进程 A **真实持锁且持续持有**（事件/文件握手、
+    直到收到释放信号才退出）时，进程 B 真实连接同一合成库完成读、写、提交
+    ——证明 SQLite 事务与协调锁**在并发持锁场景下兼容**（此前用例是等持有
+    者退出后单进程验证，覆盖不足）。并严格验证：每个断言阶段 A 仍存活；
+    B 的写事务提交结束后，冲突获取仍被拒（busy 来自协调锁而非 B 的 SQLite
+    锁——两类锁可区分）。失败时 finally 回收 A 及全部子进程；只用临时库。"""
+    held = tmp_path / "held.signal"
+    release = tmp_path / "release.signal"
+    # 日志模式在持锁开始前设定（A 只持字节锁、无 sqlite 连接，无交叠）
+    with sqlite3.connect(demo_db) as conn:
+        conn.execute(f"PRAGMA journal_mode={journal_mode}")
+        conn.execute("CREATE TABLE IF NOT EXISTS probe (k TEXT PRIMARY KEY, v TEXT)")
+    holder = tmp_path / "hold_release.py"
+    holder.write_text(_HOLD_RELEASE_TEMPLATE.format(root=str(_ROOT)), encoding="utf-8")
+    proc = subprocess.Popen(
+        [sys.executable, str(holder), str(held), str(release), str(demo_db)],
+        cwd=str(_ROOT), env=dict(os.environ),
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        # 握手①：A 已实际持锁
+        deadline = time.time() + 20
+        while not held.exists():
+            if proc.poll() is not None:
+                pytest.fail(f"进程 A 提前退出（code={proc.returncode}）")
+            if time.time() > deadline:
+                pytest.fail("进程 A 未在 20 秒内持锁")
+            time.sleep(0.05)
+        assert proc.poll() is None  # A 存活持锁（阶段0）
+
+        # B 在 A 仍持锁时：真实连接同一库 → 写+提交 → 读验证
+        with sqlite3.connect(demo_db) as conn:
+            conn.execute("INSERT OR REPLACE INTO probe VALUES ('k', 'written-under-lock')")
+        assert proc.poll() is None  # A 存活持锁（阶段1：写+提交后）
+        with sqlite3.connect(demo_db) as reader:
+            assert reader.execute(
+                "SELECT v FROM probe WHERE k='k'").fetchone()[0] == "written-under-lock"
+        assert proc.poll() is None  # A 存活持锁（阶段2：读后）
+
+        # 冲突获取仍被拒：B 的 SQLite 写事务**已提交结束**（无残留 SQLite 锁），
+        # 此刻 busy 只能来自 A 持有的**协调锁**——两类锁可区分
+        with pytest.raises(GateLockBusy):
+            acquire_gate_lock(demo_db, timeout_seconds=0.8).__enter__()
+        assert proc.poll() is None  # A 存活持锁（阶段3：冲突获取被拒后）
+    finally:
+        # codex R12：回收 A 必须无条件执行——写释放信号自身失败不能掩盖
+        # 原测试异常，也不能跳过 wait/kill
+        try:
+            if not release.exists():
+                release.write_text("release", encoding="utf-8")
+        except OSError:
+            pass  # 信号写不进去就走兜底强杀路径
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=10)
