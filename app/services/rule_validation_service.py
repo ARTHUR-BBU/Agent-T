@@ -18,7 +18,9 @@ from typing import Any
 
 from app.services.account_store import AccountStore, AuthorizationError
 from app.services.gate_lock import acquire_gate_lock
+from app.services import rule_job_mutex
 from app.services.rule_candidate_validation import GoldCheckResult, process_control_uncertain, run_gold_checks
+from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_snapshot import RuleSnapshot
 from app.services.rule_submission import RuleSubmissionService
 
@@ -358,32 +360,52 @@ class RuleValidationService:
             # 不声称阻止旧版/未参与进程（诚实边界随锁对象交付）。
             gate_ctx = _acquire_optional_gate(self)
             recovery_needed = False
+            regression_block: dict[str, Any] | None = None
             with closing(self.accounts._connect()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
+                # 双审②：会话/候选权限重验（_candidate 内含鉴权与权限）
+                # **先于**回归仓库迁移与状态处理——撤销/无权用户不得
+                # 触发迁移或过期标记
                 actor, candidate = self._candidate(conn, token, candidate_id, current=True)
                 actor_id, digest, generation = actor["id"], candidate["sha256"], candidate["base_generation"]
                 snapshot = RuleSnapshot(candidate["category"], candidate["content"], digest[:12])
                 now = time.time()
-                control = conn.execute("SELECT blocked FROM rule_validation_control WHERE id=1").fetchone()
-                if control is None or control["blocked"]:
-                    raise RuntimeError("测试进程状态待检查，暂不能启动新测试")
-                expired = conn.execute("SELECT id FROM rule_validation_jobs WHERE status='running' AND lease_until<=?", (now,)).fetchone()
-                if expired:
-                    conn.execute("UPDATE rule_validation_jobs SET status='abandoned' WHERE status='running' AND lease_until<=?", (now,))
-                    conn.execute("UPDATE rule_validation_control SET blocked=1,reason='expired_job',updated_at=?,last_job_id=? WHERE id=1", (now, expired["id"]))
-                    recovery_needed = True
-                elif conn.execute("SELECT 1 FROM rule_validation_jobs WHERE status='running'").fetchone():
-                    raise RuntimeError("已有候选规则正在测试，请稍后重试")
-                else:
-                    job_id = uuid.uuid4().hex
-                    # 施工卡-20261114-2：INSERT 一律写明确列名，不再依赖列序
-                    conn.execute("INSERT INTO rule_validation_jobs "
-                                 "(id,candidate_id,actor_id,status,started_at,lease_until,result_id) "
-                                 "VALUES (?,?,?,?,?,?,?)", (
-                        job_id, candidate_id, actor_id, "running", now, now + 600, None,
-                    ))
-                    # 施工卡B：任务开始时绑定恢复代次（完成事务再核验）
-                    start_generation = self.unlock_generation(conn)
+                # M1 双向互斥（同事务：检查+迁移+创建各自任务）：
+                # ① 回归任务仓库迁移（旧库幂等建库；恰缺其一/标记缺失/
+                #    定义篡改 fail-closed）与未完成/未处置回归任务检查；
+                # ② 被阻断时不创建金标 job，事务提交（过期 abandoned
+                #    标记持久化）后才报拒绝——标记不回滚
+                RegressionJobRepository.ensure_repository(conn)
+                regression_block = rule_job_mutex.regression_block_state(conn, now)
+                if regression_block is None:
+                    control = conn.execute("SELECT blocked FROM rule_validation_control WHERE id=1").fetchone()
+                    if control is None or control["blocked"]:
+                        raise RuntimeError("测试进程状态待检查，暂不能启动新测试")
+                    expired = conn.execute("SELECT id FROM rule_validation_jobs WHERE status='running' AND lease_until<=?", (now,)).fetchone()
+                    if expired:
+                        conn.execute("UPDATE rule_validation_jobs SET status='abandoned' WHERE status='running' AND lease_until<=?", (now,))
+                        conn.execute("UPDATE rule_validation_control SET blocked=1,reason='expired_job',updated_at=?,last_job_id=? WHERE id=1", (now, expired["id"]))
+                        recovery_needed = True
+                    elif conn.execute("SELECT 1 FROM rule_validation_jobs WHERE status='running'").fetchone():
+                        raise RuntimeError("已有候选规则正在测试，请稍后重试")
+                    else:
+                        job_id = uuid.uuid4().hex
+                        # 施工卡-20261114-2：INSERT 一律写明确列名，不再依赖列序
+                        conn.execute("INSERT INTO rule_validation_jobs "
+                                     "(id,candidate_id,actor_id,status,started_at,lease_until,result_id) "
+                                     "VALUES (?,?,?,?,?,?,?)", (
+                            job_id, candidate_id, actor_id, "running", now, now + 600, None,
+                        ))
+                        # 施工卡B：任务开始时绑定恢复代次（完成事务再核验）
+                        start_generation = self.unlock_generation(conn)
+            if regression_block is not None:
+                # M1 双向互斥：回归侧阻断标记已随启动事务**提交**（过期
+                # abandoned 持久化），此后才报告拒绝——标记不回滚
+                if regression_block["kind"] == "running":
+                    raise RuntimeError("实验回归任务进行中，请稍后再试")
+                if regression_block["kind"] == "expired_abandoned":
+                    raise RuntimeError("过期的实验回归任务已标记废弃，处置后方可运行验证")
+                raise RuntimeError("存在未处置的实验回归任务，须离线处置后再运行验证")
             if recovery_needed:
                 raise RuntimeError("上次测试任务已中断，请检查进程与工作区后再恢复")
             result = run_gold_checks(snapshot)

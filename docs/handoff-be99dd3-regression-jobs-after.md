@@ -48,6 +48,11 @@
    `result_evidence_json` 列出现两次且值错位（json 值落到 status 列
    → CHECK failed）→ 列与值一一匹配重写（该列只在 actor_id 前出现
    一次，14 列 9 占位符逐一核对）。
+   **第八轮再修（Codex 指令：逐个数）**：第 486 行 VALUES 仍 15 项
+   10 占位符对 14 列——已删多余占位符（9 ?对 9 参数）；同查
+   DELETE/REPLACE 探针 INSERT 13 值对 12 列——已改显式 12 项 3 占位
+   符。全文件 INSERT 已逐个核对（j 行 14/7、k 行 14/9、REPLACE 探针
+   12/3、大写行 13/5、marker 2/2、控制行 5/5）。
    **再次复测 14 passed / 1 failed**：上述 VALUES 仍多一个占位符
    （15 项对 14 列）——已逐个数修正为 14 项 9 占位符（与参数个数
    一致），占位符与字面量位置逐一核对（col11='completed'，占位符

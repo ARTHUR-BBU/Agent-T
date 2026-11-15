@@ -21,6 +21,8 @@ _ACCOUNT_TABLES = {
     "rule_release_events", "rule_validation_control",
     # 施工卡-20261114-2：恢复代次账本两表+启用标记（追加式；见 rule_validation_service）
     "rule_validation_recovery_log", "rule_evidence_generations", "rule_validation_recovery_marker",
+    # M1：实验性持久回归任务仓库两表（成对；见 rule_regression_jobs）
+    "rule_regression_jobs", "rule_regression_jobs_marker",
 }
 _REVIEW_TABLES = {
     "reviews", "revision_budget", "revision_drafts", "selected_drafts", "impact_reports",
@@ -70,6 +72,15 @@ def _inspect(path: Path, *, account: bool, deadline: float) -> dict[str, Any]:
             if "rule_validation_jobs" in tables:
                 result["running_rule_jobs"] = conn.execute(
                     "SELECT COUNT(*) FROM rule_validation_jobs WHERE status='running'"
+                ).fetchone()[0]
+            # M1：实验回归任务仓库状态如实入报告（运行中/未处置 abandoned）
+            if "rule_regression_jobs" in tables:
+                result["running_regression_jobs"] = conn.execute(
+                    "SELECT COUNT(*) FROM rule_regression_jobs WHERE status='running'"
+                ).fetchone()[0]
+                result["pending_disposal_regression_jobs"] = conn.execute(
+                    "SELECT COUNT(*) FROM rule_regression_jobs "
+                    "WHERE status='abandoned' AND disposition IS NULL"
                 ).fetchone()[0]
         if not account and "reviews" in tables:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(reviews)")}

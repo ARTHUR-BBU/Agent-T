@@ -18,6 +18,7 @@ from app.services.rule_regression_jobs import (
     RegressionJobBusy,
     RegressionJobRepository,
 )
+from app.services.rule_validation_service import _VALIDATION_SCHEMA_SQL
 
 _NOW = 1_000_000.0
 _LEASE = 600.0
@@ -33,9 +34,22 @@ _BINDING = {
 
 
 def _repo(db_path: Path) -> sqlite3.Connection:
+    """M1 双审④修正：用**真实金标 schema**（导入 _VALIDATION_SCHEMA_SQL
+    逐字建库 + 闸控制行）初始化——start 的金标联动检查依赖金标任务/闸
+    表，缺表即 OperationalError；不得把缺表视为安全。合成 actor/
+    candidate 不建主档，故不启用外键强制。"""
     conn = sqlite3.connect(db_path)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys=ON")
+    conn.executescript(_VALIDATION_SCHEMA_SQL)
+    # 幂等初始化（复测修正：同一库文件二次 _repo 时控制行已存在，无条件
+    # INSERT 触发 UNIQUE constraint failed）——INSERT OR IGNORE 仅在缺行
+    # 时补初始行；已存在的控制行（含 blocked=1 落闸状态）**原样保留**，
+    # 不得被夹具重置。表结构已对照 _VALIDATION_SCHEMA_SQL 核实：
+    # rule_validation_control(id CHECK(id=1), blocked IN (0,1),
+    # reason, updated_at, last_job_id)。
+    conn.execute("INSERT OR IGNORE INTO rule_validation_control "
+                 "(id,blocked,reason,updated_at,last_job_id) VALUES (1,0,'',0,NULL)")
+    conn.commit()
     conn.execute("BEGIN IMMEDIATE")
     RegressionJobRepository.ensure_repository(conn)
     return conn
@@ -308,26 +322,42 @@ def test_finish_rejects_empty_result_evidence(tmp_path):
 
 
 def test_no_app_module_imports_repository():
-    """零挂接反向检查（AST）：app 包内任何模块不得导入实验仓库——
-    边界如实：覆盖仓库内 app 包的静态 import/from-import；动态导入
-    （importlib/字符串拼接）不在覆盖范围（零挂接原则下亦无理由使用，
-    交 codex 交叉验证）。"""
+    """零挂接反向检查（AST）：app 包内**除 M1 金标接入点
+    rule_validation_service 外**任何模块不得导入实验仓库——守卫不删，
+    白名单精确到唯一接入点：该模块的导入必须有且仅有已知的一处
+    from-import（RegressionJobRepository）；路由/发布/审核等其他模块
+    一律不得出现（防意外接线）。边界如实：覆盖仓库内 app 包的静态
+    import/from-import；动态导入（importlib/字符串拼接）不在覆盖范围
+    （零挂接原则下亦无理由使用，交 codex 交叉验证）。"""
     repo_root = Path(__file__).resolve().parents[1]
+    allowed_importer = "rule_validation_service.py"  # M1 唯一接入点
     offenders: list[str] = []
+    allowed_hits: list[str] = []
     for path in sorted((repo_root / "app").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
         for node in ast.walk(tree):
+            hits: list[str] = []
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     if alias.name.endswith("rule_regression_jobs"):
-                        offenders.append(
+                        hits.append(
                             f"{path.relative_to(repo_root)}:{node.lineno} import")
             elif isinstance(node, ast.ImportFrom):
                 module = node.module or ""
                 if module.split(".")[-1] == "rule_regression_jobs":
-                    offenders.append(
+                    hits.append(
                         f"{path.relative_to(repo_root)}:{node.lineno} from-import")
-    assert not offenders, f"app 包内模块不得导入实验仓库：{offenders}"
+            if not hits:
+                continue
+            if path.name == allowed_importer:
+                allowed_hits += hits
+            else:
+                offenders += hits
+    # 白名单自身核验：接入点漂移（导入被移除/改名/换模块/多处导入）
+    # 时立即报错——不得静默放宽或留下空挂白名单
+    assert len(allowed_hits) == 1 and allowed_hits[0].endswith("from-import"), \
+        f"金标接入点漂移，白名单需随实际接线复核：{allowed_hits}"
+    assert not offenders, f"app 包内其他模块不得导入实验仓库：{offenders}"
 
 
 def test_start_validates_before_any_write(tmp_path):
@@ -558,8 +588,8 @@ def test_delete_replace_and_marker_triggers_reject(tmp_path):
                          "candidate_sha256,base_generation,recovery_generation,"
                          "input_manifest_sha256,excluded_json,evidence_json,"
                          "actor_id,status,started_at,lease_until) "
-                         "VALUES (?,?,'a',1,0,'b','[]','{}','x',"
-                         "'running',1.0,2.0)", (job_id, _BINDING["candidate_id"]))
+                         "VALUES (?,?,?,'a',1,0,'b','[]','{}','x',"
+                         "'running',1.0)", (job_id, "c" * 8, "a" * 64))
         with pytest.raises(sqlite3.IntegrityError, match="marker is retained"):
             conn.execute("DELETE FROM rule_regression_jobs_marker WHERE id=1")
         with pytest.raises(sqlite3.IntegrityError, match="marker is retained"):
@@ -572,14 +602,127 @@ def test_delete_replace_and_marker_triggers_reject(tmp_path):
 
 
 def test_repository_wired_to_nothing():
-    """零挂接断言：模块源码不得引用发布/安全闸/正式成绩符号。"""
+    """挂接边界断言（M1 后演进）：模块源码仍不得引用发布/服务层符号
+    （金标任务表的直接 SQL 联动属 M1 设计范围，经 rule_job_mutex
+    实现，不在本模块内）。"""
     source = Path(__file__).resolve().parents[1].joinpath(
         "app", "services", "rule_regression_jobs.py").read_text(encoding="utf-8")
     for forbidden in ("complete_candidate_regression",
-                      "rule_validation_control",
                       "rule_full_regression_results",
                       "require_validation_ready",
                       "RuleReleaseService",
                       "RuleValidationService",
-                      "arm_control", "APIRouter", "publish"):
+                      "arm_control", "APIRouter", "publish",
+                      "rule_validation_control", "rule_validation_jobs"):
         assert forbidden not in source, f"仓库模块不得引用 {forbidden}"
+
+
+def test_gold_control_blocked_blocks_regression_with_retry(tmp_path):
+    """双审①：金标闸已落（历史过期/异常）→ 回归阻断（闸未恢复前不放
+    行）；第二连接确认提交后状态可见、重试仍阻断（闸须离线恢复）。"""
+    db_path = tmp_path / "jobs.sqlite"
+    with _repo(db_path) as conn:
+        _seed_gold(conn, status="abandoned")  # 闸因历史过期而落
+        # 第七轮修正：模拟历史落闸也用真实可产生的已知值 expired_job
+        # （mutex 现复用诊断词表既有原因，不再写入 gold_expired_job）
+        conn.execute("UPDATE rule_validation_control SET blocked=1, "
+                     "reason='expired_job', updated_at=?, last_job_id=? "
+                     "WHERE id=1", (_NOW, "g" * 32))
+        blocked = _start(conn, actor="actor-reg", now=_NOW + 10)
+        assert blocked["started"] is False
+        assert blocked["outcome"] == "gold_control_blocked"
+        # KeyError 回归防护：control_blocked 无金标 job 可引用
+        assert "gold_job_id" not in blocked
+        assert conn.execute("SELECT COUNT(*) FROM rule_regression_jobs"
+                            ).fetchone()[0] == 0
+        conn.commit()
+    # 第二连接：提交后可见，且重试仍阻断（闸未离线恢复）
+    with _repo(db_path) as conn:
+        control = conn.execute("SELECT blocked,reason FROM rule_validation_control "
+                               "WHERE id=1").fetchone()
+        assert control[0] == 1 and control[1] == "expired_job"
+        blocked = _start(conn, actor="actor-reg", now=_NOW + 20)
+        assert blocked["started"] is False
+        assert blocked["outcome"] == "gold_control_blocked"
+        conn.commit()
+
+
+def test_gold_control_missing_fails_closed(tmp_path):
+    """双审①：闸控制行缺失（模拟损坏：先卸防护触发器再删行）→
+    fail-closed RuntimeError，不得视为安全。"""
+    with _repo(tmp_path / "jobs.sqlite") as conn:
+        conn.execute("DROP TRIGGER validation_control_no_delete")
+        conn.execute("DELETE FROM rule_validation_control WHERE id=1")
+        with pytest.raises(RuntimeError, match="控制行缺失"):
+            _start(conn, actor="actor-reg", now=_NOW)
+        conn.rollback()  # 不固化破坏
+        conn.commit()
+
+
+def test_gold_tables_missing_fails_closed(tmp_path):
+    """双审④：金标表缺失 → fail-closed（不得视为安全/不阻断）。"""
+    db_path = tmp_path / "jobs.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("BEGIN IMMEDIATE")
+    RegressionJobRepository.ensure_repository(conn)
+    from app.services.rule_job_mutex import gold_block_state_and_cleanup
+    with pytest.raises(RuntimeError, match="金标任务表缺失"):
+        gold_block_state_and_cleanup(conn, _NOW)
+    conn.rollback()
+    conn.close()
+
+
+def _seed_gold(conn: sqlite3.Connection, *, job_id: str = "g" * 32,
+               status: str = "running", started: float = _NOW,
+               lease: float = _NOW + 600.0) -> None:
+    """金标 schema 已由 _repo 的真实 DDL 建立；此处只播种任务行。
+    复测修正：状态机插入触发器 validation_job_valid_insert 只放行
+    running 且 result_id 为空的新行——非 running 终态直插被拒。因此
+    请求非 running 状态时：先插 running，再按真实状态机合法转移
+    （UPDATE 仅改 status，其余字段原样，通过 validation_job_transition）；
+    不改被测代码、不卸触发器。"""
+    conn.execute("INSERT INTO rule_validation_jobs (id,candidate_id,actor_id,"
+                 "status,started_at,lease_until) VALUES (?,?,?,?,?,?)",
+                 (job_id, "c" * 8, "actor-gold", "running", started, lease))
+    if status != "running":
+        conn.execute("UPDATE rule_validation_jobs SET status=? WHERE id=?",
+                     (status, job_id))
+
+
+def test_gold_running_unexpired_blocks_regression(tmp_path):
+    """M1 双向互斥（金标→回归）：未过期金标运行中 → RegressionJobBusy、
+    无回归任务创建、金标行不被触碰。"""
+    with _repo(tmp_path / "jobs.sqlite") as conn:
+        _seed_gold(conn)
+        with pytest.raises(RegressionJobBusy, match="金标验证任务"):
+            _start(conn, actor="actor-reg", now=_NOW + 10)
+        assert conn.execute("SELECT COUNT(*) FROM rule_regression_jobs"
+                            ).fetchone()[0] == 0
+        gold = conn.execute("SELECT status FROM rule_validation_jobs "
+                            "WHERE id=?", ("g" * 32,)).fetchone()
+        assert gold[0] == "running"
+        conn.commit()
+
+
+def test_gold_expired_cleaned_then_blocked_with_control(tmp_path):
+    """M1 双向互斥：过期金标 → 本事务内按金标域语义清理（abandoned +
+    control 落闸，last_job_id=金标 id、回归 id 绝不入 control）→ 回归
+    按「标记后只返回」协议阻断（不创建回归任务）。"""
+    with _repo(tmp_path / "jobs.sqlite") as conn:
+        _seed_gold(conn, lease=_NOW + 100.0)  # 已过期
+        result = _start(conn, actor="actor-reg", now=_NOW + 200.0)
+        assert result["started"] is False
+        assert result["outcome"] == "gold_expired_blocked"
+        assert result["gold_job_id"] == "g" * 32
+        assert conn.execute("SELECT COUNT(*) FROM rule_regression_jobs"
+                            ).fetchone()[0] == 0
+        gold = conn.execute("SELECT status FROM rule_validation_jobs "
+                            "WHERE id=?", ("g" * 32,)).fetchone()
+        assert gold[0] == "abandoned"
+        control = conn.execute("SELECT blocked,reason,last_job_id "
+                               "FROM rule_validation_control WHERE id=1").fetchone()
+        assert control[0] == 1
+        assert control[1] == "expired_job"  # 第七轮：复用诊断词表既有已知值
+        assert control[2] == "g" * 32  # control 只含金标 id
+        conn.commit()

@@ -50,6 +50,8 @@ import time
 import uuid
 from typing import Any
 
+from app.services.rule_job_mutex import gold_block_state_and_cleanup
+
 _JOBS_TABLE = "rule_regression_jobs"
 _MARKER_TABLE = "rule_regression_jobs_marker"
 _UNIQUE_INDEX = "one_running_regression"
@@ -390,10 +392,15 @@ class RegressionJobRepository:
         """启动回归任务。返回：
         - {"started": True, "job_id", "lease_until", "expire_alerts": []}
         - {"started": False, "outcome": "expired_blocked", "job_id",
-           "expire_alerts": [...]}——发现过期 running 行：仅置 abandoned
-          （持久标记）并阻断，不创建新任务；
+           "expire_alerts": [...]}——发现过期回归 running 行：仅置
+          abandoned（持久标记）并阻断，不创建新任务；
         - {"started": False, "outcome": "abandoned_pending_disposal",
-           "job_ids": [...]}——存在**未处置 abandoned 行**：持续阻断。
+           "job_ids": [...]}——存在**未处置 abandoned 行**：持续阻断；
+        - {"started": False, "outcome": "gold_expired_blocked",
+           "gold_job_id", "alerts"}——M1 双向互斥：发现**过期金标任务**，
+          已在本事务内按金标域语义清理（abandoned + control 落闸，
+          last_job_id=金标 id），提交后须处置；不创建回归任务。
+          未过期金标运行中 → RegressionJobBusy（无写入）。
           **提交不是处置**：模块不提供任何自动解除、没有任何写入
           disposition 的方法（恢复途径属未来离线工具，未实现）；
           abandoned 不证明旧进程已结束、非清场证明。
@@ -436,6 +443,22 @@ class RegressionJobRepository:
         if pending:
             return {"started": False, "outcome": "abandoned_pending_disposal",
                     "job_ids": pending, "expire_alerts": []}
+        # M1 双向互斥（同 BEGIN IMMEDIATE 事务）：未完成金标任务阻断——
+        # 未过期运行中 → busy（无写入）；过期金标 → 本事务内按金标域
+        # 语义清理（abandoned + control 落闸，last_job_id=金标 id），
+        # 按仓库「标记写入后只返回」协议阻断（调用方提交后处置），
+        # 不创建回归任务
+        gold_block = gold_block_state_and_cleanup(conn, now_f)
+        if gold_block is not None:
+            if gold_block["kind"] == "running":
+                raise RegressionJobBusy("已有金标验证任务在运行")
+            if gold_block["kind"] == "control_blocked":
+                # 金标闸已落（历史过期/异常）：无 job 可引用，拒绝即可
+                return {"started": False, "outcome": "gold_control_blocked",
+                        "alerts": [], "expire_alerts": []}
+            return {"started": False, "outcome": "gold_expired_blocked",
+                    "gold_job_id": gold_block["job_id"],
+                    "alerts": gold_block["alerts"], "expire_alerts": []}
         job_id = uuid.uuid4().hex
         lease_until = now_f + lease
         try:

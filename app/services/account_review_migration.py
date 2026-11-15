@@ -34,10 +34,18 @@ sys.path[:0] = json.loads(sys.argv[2])
 from app.services.account_store import AccountStore
 from app.services.rule_release import RuleReleaseService
 from app.services.rule_validation_service import RuleValidationService
+from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services import ai_findings, impact, llm_call_log, remediation_budget, revision
 accounts = AccountStore(Path(sys.argv[1]))
 RuleReleaseService(accounts)
 RuleValidationService(accounts)
+# M1：回归任务仓库纳入可信参考结构（成对建库与运行时同口径）
+conn = sqlite3.connect(sys.argv[1])
+conn.row_factory = sqlite3.Row
+conn.execute("BEGIN IMMEDIATE")
+RegressionJobRepository.ensure_repository(conn)
+conn.commit()
+conn.close()
 with revision._connect() as conn:
     conn.execute(impact._SELECTED_DDL)
     conn.execute(impact._IMPACT_REPORTS_DDL)
@@ -206,6 +214,22 @@ def create_migrated_copy(account_path: Path, review_path: Path, target_path: Pat
                 raise ValueError("恢复初始化标记行缺失，源库需离线迁移")
             if _recovery_tables and len(_validation_tables) < 3:
                 raise ValueError("恢复账本缺少规则验证三表，源库需离线迁移")
+            # M1：回归任务仓库两表**成对** + 初始化标记行 + 运行中拒绝
+            # （与运行时 ensure/start 同口径）；结构逐字比对已由
+            # _check_schema 覆盖（参考库含仓库对象），此处补成对与数据
+            # 状态——坏库不得复制并报告成功。未处置 abandoned
+            # （disposition IS NULL）**随副本完整保留**（迁移不等于处置）
+            _regression_tables = {"rule_regression_jobs",
+                                  "rule_regression_jobs_marker"} & _account_table_names
+            if len(_regression_tables) == 1:
+                raise ValueError("回归任务仓库不完整（任务表/标记恰缺其一），源库需离线迁移")
+            if _regression_tables:
+                if ac.execute("SELECT 1 FROM rule_regression_jobs_marker "
+                              "WHERE id=1").fetchone() is None:
+                    raise ValueError("回归任务初始化标记行缺失，源库需离线迁移")
+                if ac.execute("SELECT 1 FROM rule_regression_jobs "
+                              "WHERE status='running' LIMIT 1").fetchone():
+                    raise ValueError("存在进行中的实验回归任务")
             if "rule_validation_control" in _validation_tables:
                 # codex 三轮 P1-2：三表齐全但控制行（id=1）丢失同样拒绝——
                 # 目标库初始化会补出默认未阻断行，等同复活安全闸
