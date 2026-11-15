@@ -26,12 +26,18 @@
   与清场类失败严格区分；本服务不把这些失败当作「通过」；
 - 进程崩溃 → running 行留存 → 后续启动按租约过期标 abandoned（持久
   阻断链）；进程内不确定事件不跨重启，持久化由该链承担（如实）。
-- **输入清单口径如实**（独立审核）：开始事务记录的
-  start_input_manifest_sha256 为**金标口径**输入清单
-  （current_input_manifest）；执行器结果内含的是**完整回归口径**清
-  单（app/config/tests 全集）。两口径不同、采样时点不同——本服务
-  **不声称**从任务开始到成绩落库全程输入一致；**正式回归不得使用本
-  试验结果**。
+- **完整输入证据绑定（M1 第四块）**：开始前（**写锁外**——指纹计算
+  遍历全仓耗时，不得占用 BEGIN IMMEDIATE 写锁）获取完整输入指纹
+  `current_full_manifest()`（与发布校验同源函数；执行器经
+  candidate_workspace 导入同一实现，生产中两者同指仓库根，指纹精确
+  可比），绑定进任务 evidence；结束前（写锁外）重算，结束事务内纯
+  比较：`结束指纹 == 开始指纹 == 执行器输入指纹` 且执行器完整性核
+  验通过才可 completed——任一漂移/读取失败/不一致 → abandoned（不
+  得标记成功）。
+- **诚实声明（ABA/沙箱/凭据）**：前后摘要**无法证明中途 ABA**（改
+  后还原不可检）；开始指纹是开始事务**前**的快照（与事务间存在窗口
+  ）；指纹计算非沙箱、实验成绩非正式回归凭据；**正式回归不得使用本
+  试验结果**；不接正式发布、不自动解锁。
 """
 from __future__ import annotations
 
@@ -53,6 +59,7 @@ from app.services.rule_candidate_validation import (
 )
 from app.services.rule_job_mutex import regression_block_message, regression_block_state
 from app.services.rule_regression_jobs import RegressionJobRepository
+from app.services.rule_release import current_full_manifest
 from app.services.rule_snapshot import RuleSnapshot
 
 _LEASE_MARGIN_SECONDS = 900
@@ -111,6 +118,15 @@ class RegressionExperimentService:
             raise RuntimeError("已有候选回归实验在运行，请稍后再试")
         job_id: str | None = None
         try:
+            # 只读管理员身份预校验（独立审核修正）：耗时全仓指纹扫描前
+            # 先做廉价只读校验——无效/无权身份不做秒级 IO；写事务内继续
+            # 重验（防预校验与加锁之间的 TOCTOU）
+            self.accounts.authenticate(token, admin=True)
+            # —— 完整输入指纹（写锁外：耗时遍历不得占用 BEGIN IMMEDIATE
+            # 写锁；位于 try/finally 内——读取抛错也保证槽位归还，不会
+            # 泄漏槽造成后续永久拒绝）；计算失败干净中止，任务未创建、
+            # 无阻断泄露 ——
+            full_start_manifest = current_full_manifest()
             # —— 开始事务：管理员认证 + 绑定 + 互斥 + 任务创建 ——
             with closing(self.accounts._connect()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -142,6 +158,7 @@ class RegressionExperimentService:
                     "targets": list(rule_candidate_validation._FULL_REGRESSION_TARGETS),
                     "excluded": list(rule_candidate_validation._FULL_REGRESSION_EXCLUDED),
                     "start_input_manifest_sha256": current_input_manifest(snapshot),
+                    "full_input_manifest_sha256": full_start_manifest,
                 }
                 started = RegressionJobRepository.start_job(
                     conn, candidate_id=candidate_id, candidate_sha256=digest,
@@ -167,6 +184,13 @@ class RegressionExperimentService:
                 raise RuntimeError("实验任务标识无效，实验回归拒绝（fail-closed）")
             # —— 真实执行（槽内、无锁；崩溃/异常即保持 running）——
             result = run_full_regression(snapshot, timeout_seconds=timeout_seconds)
+            # —— 结束前重算完整输入指纹（写锁外；读取失败=不可核验）——
+            full_end_manifest: str | None = None
+            fingerprint_error: Exception | None = None
+            try:
+                full_end_manifest = current_full_manifest()
+            except Exception as exc:  # 读取失败按不可核验处理（不标记成功）
+                fingerprint_error = exc
             # —— 结束事务：严格复验 + 仓库契约收尾 ——
             with closing(self.accounts._connect()) as conn, conn:
                 conn.execute("BEGIN IMMEDIATE")
@@ -191,12 +215,22 @@ class RegressionExperimentService:
                     raise RuntimeError("实验任务状态已变化")
                 if job["recovery_generation"] != start_generation:
                     raise RuntimeError("实验任务恢复代次绑定不一致")
+                # 完整输入证据核验（结束事务内纯比较，计算已在锁外）：
+                # 结束指纹 == 开始指纹 == 执行器输入指纹 + 执行器完整性
+                # 通过——任一漂移/读取失败/不一致不得标记成功
+                input_evidence_ok = (
+                    fingerprint_error is None
+                    and full_end_manifest == full_start_manifest
+                    and result.input_manifest_sha256 == full_start_manifest
+                    and bool(result.input_integrity_checked)
+                    and bool(result.input_integrity_ok))
                 if result.run_state != "completed" or \
-                        rule_candidate_validation.process_control_uncertain():
-                    # 进程清理不确定/超时/中断：受控废弃持久阻断（提交不
-                    # 是处置；无自动处置，解除途径不存在）——finish_job
-                    # 不接受 abandoned，废弃走仓库唯一显式 abandon_job
-                    # API（原发起账户、不写处置字段）
+                        rule_candidate_validation.process_control_uncertain() \
+                        or not input_evidence_ok:
+                    # 进程清理不确定/超时/中断/输入证据不可信：受控废弃
+                    # 持久阻断（提交不是处置；无自动处置，解除途径不存
+                    # 在）——finish_job 不接受 abandoned，废弃走仓库唯
+                    # 一显式 abandon_job API（原发起账户、不写处置字段）
                     finished = RegressionJobRepository.abandon_job(
                         conn, job_id=job_id, actor_id=actor["id"],
                         now=self._now())
@@ -213,7 +247,8 @@ class RegressionExperimentService:
             if finished["outcome"] == "expired":
                 raise RuntimeError("实验任务租约在运行期间过期：已标记废弃（持久阻断）")
             if finished["outcome"] == "abandoned":
-                raise RuntimeError("实验回归进程清理不确定或超时：任务已标记废弃（持久阻断）")
+                raise RuntimeError("实验回归进程清理不确定或输入证据核验未通过："
+                                   "任务已标记废弃（持久阻断）")
             return {"job_id": job_id, "outcome": "completed", "passed": result.passed,
                     "run_state": result.run_state,
                     "not_passed_reasons": list(result.not_passed_reasons)}

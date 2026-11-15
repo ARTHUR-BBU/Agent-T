@@ -41,12 +41,16 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
-def experiment_env(tmp_path):
+def experiment_env(tmp_path, monkeypatch):
     """合成账户库 + 金标基础设施（闸/恢复账本，互斥与代次依赖）+ 真
     实 procurement 品类版本 + 直插候选（基线+注释变体；append-only 表
-    ，FK 用真实 admin user id）+ 实验服务。仓库表预先幂等初始化。"""
+    ，FK 用真实 admin user id）+ 实验服务。仓库表预先幂等初始化；完整
+    输入指纹以常量桩替换（真实链路夹具再覆写为迷你仓真实指纹）。"""
     from app.services.rule_regression_experiment import RegressionExperimentService
 
+    # 完整输入指纹常量桩（写锁外计算真实实现耗秒级；桩用例确定性秒级）
+    monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
+                        lambda: "f" * 64)
     accounts = AccountStore(tmp_path / "accounts.sqlite")
     accounts.bootstrap_admin("admin", "管理员", _PASSWORD)
     admin_token = accounts.login("admin", _PASSWORD)
@@ -97,12 +101,14 @@ def _job(env, job_id: str) -> sqlite3.Row | None:
 
 def _fake_result(sha: str, *, passed: bool = True, run_state: str = "completed",
                  timed_out: bool = False, exit_code: int | None = 0,
-                 reasons: tuple[str, ...] = ()) -> FullRegressionResult:
+                 reasons: tuple[str, ...] = (),
+                 input_manifest: str = "f" * 64,
+                 integrity_ok: bool = True) -> FullRegressionResult:
     return FullRegressionResult(
         category="procurement", candidate_sha256=sha,
         injected_candidate_sha256=sha, injection_verified=True,
-        probe_differs=True, input_manifest_sha256="b" * 64,
-        input_integrity_checked=True, input_integrity_ok=True,
+        probe_differs=True, input_manifest_sha256=input_manifest,
+        input_integrity_checked=True, input_integrity_ok=integrity_ok,
         config_manifest_sha256="c" * 64, config_manifest_after="c" * 64,
         targets=("tests",), excluded=(), passed=passed,
         not_passed_reasons=tuple(reasons), passed_tests=3, collected_tests=3,
@@ -140,6 +146,7 @@ def test_experiment_requires_admin_and_binds_evidence(experiment_env,
     assert params["candidate_sha256"] == env["digest"]
     assert params["base_generation"] == 1
     assert params["category"] == "procurement"
+    assert params["full_input_manifest_sha256"] == "f" * 64  # 完整输入指纹绑定
     with closing(env["accounts"]._connect()) as conn:
         audit = conn.execute("SELECT COUNT(*) FROM account_audit "
                              "WHERE action='run_regression_experiment'").fetchone()[0]
@@ -152,8 +159,10 @@ def test_experiment_requires_admin_and_binds_evidence(experiment_env,
 def real_chain_env(experiment_env, tmp_path, monkeypatch):
     """迷你合成仓：拷贝真实 app/config（排除缓存/密钥文件）+ 单个必过
     mini 测试；执行器 _ROOT/目标集合/排除与 checklist.CONFIG_DIR 指向
-    迷你仓——清单、注入校验、完整性核验、子进程链路全真实。"""
-    from app.services import checklist
+    迷你仓——清单、注入校验、完整性核验、子进程链路全真实。服务的完
+    整输入指纹同样指向迷你仓（rule_release._ROOT 与执行器 _ROOT 同根
+    同函数 → 开始/结束/执行器三方指纹真实相等）。"""
+    from app.services import checklist, rule_release
 
     root = tmp_path / "mini-root"
     (root / "tests").mkdir(parents=True)
@@ -189,6 +198,10 @@ def real_chain_env(experiment_env, tmp_path, monkeypatch):
                         ("tests/test_mini.py",))
     monkeypatch.setattr(rule_candidate_validation, "_FULL_REGRESSION_EXCLUDED", ())
     monkeypatch.setattr(checklist, "CONFIG_DIR", root / "config")
+    # 服务侧完整输入指纹：恢复真实实现并指向迷你仓（覆盖夹具常量桩）
+    monkeypatch.setattr(rule_release, "_ROOT", root)
+    monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
+                        rule_release.current_full_manifest)
     return experiment_env
 
 
@@ -363,6 +376,145 @@ def test_experiment_baseline_drift_detected_keeps_running(experiment_env,
                                       timeout_seconds=60)
     rows = _regression_rows(env)
     assert len(rows) == 1 and rows[0]["status"] == "running"  # 漂移不放行
+
+
+# —— M1 第四块：完整输入证据核验（开始→执行→结束各阶段漂移）——
+
+def test_input_drift_start_vs_executor_abandons(experiment_env, monkeypatch):
+    """开始→执行阶段漂移：执行器输入清单 ≠ 开始指纹 → 不得标记成功
+    → abandoned 持久阻断。"""
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True,
+                            input_manifest="e" * 64)  # 与开始指纹不一致
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert rows[0]["status"] == "abandoned" and rows[0]["disposition"] is None
+
+
+def test_input_drift_before_finish_abandons(experiment_env, monkeypatch):
+    """执行→结束阶段漂移：结束重算指纹 ≠ 开始指纹（首次调用后环境变
+    化）→ 不得标记成功 → abandoned 持久阻断。"""
+    env = experiment_env
+    calls = {"n": 0}
+
+    def drifting_manifest():
+        calls["n"] += 1
+        return "f" * 64 if calls["n"] == 1 else "e" * 64
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)  # 清单与开始一致
+
+    monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
+                        drifting_manifest)
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert rows[0]["status"] == "abandoned" and rows[0]["disposition"] is None
+
+
+def test_input_integrity_failure_abandons(experiment_env, monkeypatch):
+    """执行器完整性核验未通过（input_integrity_ok=False）→ 不得标记
+    成功 → abandoned 持久阻断（即使清单三方一致）。"""
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True,
+                            integrity_ok=False)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert rows[0]["status"] == "abandoned" and rows[0]["disposition"] is None
+
+
+def test_fingerprint_read_failure_abandons(experiment_env, monkeypatch):
+    """结束指纹读取失败（不可核验）→ 不得标记成功 → abandoned 持久
+    阻断。"""
+    env = experiment_env
+    calls = {"n": 0}
+
+    def failing_manifest():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return "f" * 64  # 开始指纹正常
+        raise OSError("输入清单读取失败（模拟）")
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
+                        failing_manifest)
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert rows[0]["status"] == "abandoned" and rows[0]["disposition"] is None
+
+
+def test_start_fingerprint_failure_releases_slot(experiment_env, monkeypatch):
+    """独立审核修正（槽位泄漏）：**开始**指纹读取抛错发生在 try/finally
+    内——槽位保证归还，后续启动不被永久拒绝；任务行零产生（干净中止
+    ）。恢复后（第二次读取成功）实验可正常完成。"""
+    env = experiment_env
+    calls = {"n": 0}
+
+    def failing_manifest():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise OSError("开始指纹读取失败（模拟）")
+        return "f" * 64  # 恢复后正常
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
+                        failing_manifest)
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(OSError):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    assert _regression_rows(env) == []  # 干净中止：无任务行
+    # 槽位已归还（finally）：恢复后再次启动正常完成——不被永久拒绝
+    outcome = env["service"].run_experiment(env["admin_token"],
+                                            env["candidate_id"],
+                                            timeout_seconds=60)
+    assert outcome["outcome"] == "completed" and outcome["passed"] is True
+    assert calls["n"] == 3  # 第二次运行：开始+结束各读一次指纹
+
+
+def test_unauthorized_identity_skips_expensive_scan(experiment_env, monkeypatch):
+    """只读管理员预校验：无效/无权身份在耗时全仓扫描**之前**被拒——
+    指纹函数不被调用；写事务内重验维持（既有撤权用例覆盖）。"""
+    from app.services.account_store import AuthenticationError
+
+    env = experiment_env
+    scanned = {"n": 0}
+
+    def counting_manifest():
+        scanned["n"] += 1
+        return "f" * 64
+
+    monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
+                        counting_manifest)
+    with pytest.raises(AuthorizationError):
+        env["service"].run_experiment(env["user_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    with pytest.raises(AuthenticationError):
+        env["service"].run_experiment("invalid-token-" + "x" * 16,
+                                      env["candidate_id"], timeout_seconds=60)
+    assert scanned["n"] == 0  # 无效身份不做耗时扫描
+    assert _regression_rows(env) == []
 
 
 # —— 第二轮验收补充：真实恢复代次绑定 / 损坏账本 fail-closed ——
