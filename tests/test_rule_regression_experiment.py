@@ -1,0 +1,482 @@
+"""M1 第三块：最小真实回归实验接线（服务级真实路径测试，临时合成库）。
+
+覆盖 boss 清单：启动（管理员认证+绑定证据+非管理员拒绝）/成功（真实
+执行器链路：迷你合成仓+真实 app/config 拷贝+单 mini 测试）/非零（安
+全完成如实记录失败证据，允许重试——与清场类失败严格区分）/过期（确
+定性假时钟→租约过期→abandoned 持久阻断）/崩溃（uncertain 事件→保
+持 running→租约过期→abandoned→持续阻断）/撤权（运行中撤销会话→结
+束重验拒绝→保持 running）/漂移（基线代次中途变化→结束复验拒绝→保
+持 running）/不确定（incomplete_preserved→abandoned 持久阻断→重试
+持续被拒）。
+
+边界如实：本服务的成功/失败证据全部为实验任务仓库内证据，不写正式
+完整回归结果表、不产发布凭据、不接发布；测试中完整回归证据均为合成
+装配或迷你合成仓真实链路，不构成生产发布能力。"""
+from __future__ import annotations
+
+import hashlib
+import json
+import shutil
+import sqlite3
+import time
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+import pytest
+
+from app.services.account_store import AccountStore, AuthorizationError
+from app.services import rule_candidate_validation
+from app.services import rule_regression_experiment
+from app.services.rule_candidate_validation import FullRegressionResult
+from app.services.rule_regression_jobs import RegressionJobRepository
+from app.services.rule_snapshot import capture_rule_snapshot
+from app.services.rule_validation_service import RuleValidationService
+from app.services.rule_versions import RuleVersionStore
+from tests.helpers import create_active_account
+
+_PASSWORD = "testing-password-123"
+_USER_PASSWORD = "alice-password-123"
+_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture
+def experiment_env(tmp_path):
+    """合成账户库 + 金标基础设施（闸/恢复账本，互斥与代次依赖）+ 真
+    实 procurement 品类版本 + 直插候选（基线+注释变体；append-only 表
+    ，FK 用真实 admin user id）+ 实验服务。仓库表预先幂等初始化。"""
+    from app.services.rule_regression_experiment import RegressionExperimentService
+
+    accounts = AccountStore(tmp_path / "accounts.sqlite")
+    accounts.bootstrap_admin("admin", "管理员", _PASSWORD)
+    admin_token = accounts.login("admin", _PASSWORD)
+    create_active_account(accounts, admin_token, "alice", "用户",
+                          _USER_PASSWORD, "user")
+    user_token = accounts.login("alice", _USER_PASSWORD)
+    RuleValidationService(accounts)  # 金标三表+闸控制行+恢复账本
+    snapshot = capture_rule_snapshot("procurement")
+    baseline = snapshot.config_bytes
+    # 真实初始化（首轮实测修正：fixture 缺基线版本致 _baseline 全挂）：
+    # initialize 校验内容与当前文件一致，管理员权限正确
+    RuleVersionStore(accounts).initialize(admin_token, "procurement", baseline)
+    content = baseline + b"\n# experiment-variant\n"
+    candidate_id = uuid.uuid4().hex
+    service = RegressionExperimentService(accounts)
+    with closing(accounts._connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        actor_id = conn.execute("SELECT id FROM account_users "
+                                "WHERE username='admin'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO rule_candidates (id,category,content,sha256,base_sha256,"
+            "baseline,base_generation,submitted_by,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (candidate_id, "procurement", content,
+             hashlib.sha256(content).hexdigest(),
+             hashlib.sha256(baseline).hexdigest(), baseline, 1,
+             actor_id, time.time()))
+        RegressionJobRepository.ensure_repository(conn)
+    return {"accounts": accounts, "db_path": tmp_path / "accounts.sqlite",
+            "admin_token": admin_token, "user_token": user_token,
+            "candidate_id": candidate_id, "content": content,
+            "digest": hashlib.sha256(content).hexdigest(),
+            "service": service}
+
+
+def _regression_rows(env) -> list:
+    with closing(env["accounts"]._connect()) as conn:
+        return conn.execute(
+            "SELECT id,status,disposition FROM rule_regression_jobs "
+            "ORDER BY started_at").fetchall()
+
+
+def _job(env, job_id: str) -> sqlite3.Row | None:
+    with closing(env["accounts"]._connect()) as conn:
+        return conn.execute("SELECT * FROM rule_regression_jobs "
+                            "WHERE id=?", (job_id,)).fetchone()
+
+
+def _fake_result(sha: str, *, passed: bool = True, run_state: str = "completed",
+                 timed_out: bool = False, exit_code: int | None = 0,
+                 reasons: tuple[str, ...] = ()) -> FullRegressionResult:
+    return FullRegressionResult(
+        category="procurement", candidate_sha256=sha,
+        injected_candidate_sha256=sha, injection_verified=True,
+        probe_differs=True, input_manifest_sha256="b" * 64,
+        input_integrity_checked=True, input_integrity_ok=True,
+        config_manifest_sha256="c" * 64, config_manifest_after="c" * 64,
+        targets=("tests",), excluded=(), passed=passed,
+        not_passed_reasons=tuple(reasons), passed_tests=3, collected_tests=3,
+        skipped_tests=0, xfail_tests=0, xpass_tests=0, failed_test_ids=(),
+        skipped_test_ids=(), exit_code=exit_code, timed_out=timed_out,
+        interrupted_descendants=False, duration_seconds=1.0, run_state=run_state)
+
+
+# —— 启动：管理员认证、绑定证据、非管理员拒绝 ——
+
+def test_experiment_requires_admin_and_binds_evidence(experiment_env,
+                                                      monkeypatch):
+    env = experiment_env
+    with pytest.raises(AuthorizationError):
+        env["service"].run_experiment(env["user_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    assert _regression_rows(env) == []  # 非管理员零写入
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    outcome = env["service"].run_experiment(env["admin_token"],
+                                            env["candidate_id"],
+                                            timeout_seconds=60)
+    assert outcome["outcome"] == "completed" and outcome["passed"] is True
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "completed"
+    job = _job(env, outcome["job_id"])
+    assert job is not None and job["result_id"] is not None
+    evidence = json.loads(job["result_evidence_json"])
+    assert evidence["run_state"] == "completed"
+    assert evidence["injection_verified"] is True
+    params = json.loads(job["evidence_json"])
+    assert params["candidate_sha256"] == env["digest"]
+    assert params["base_generation"] == 1
+    assert params["category"] == "procurement"
+    with closing(env["accounts"]._connect()) as conn:
+        audit = conn.execute("SELECT COUNT(*) FROM account_audit "
+                             "WHERE action='run_regression_experiment'").fetchone()[0]
+    assert audit == 1
+
+
+# —— 成功：真实执行器链路（迷你合成仓） ——
+
+@pytest.fixture
+def real_chain_env(experiment_env, tmp_path, monkeypatch):
+    """迷你合成仓：拷贝真实 app/config（排除缓存/密钥文件）+ 单个必过
+    mini 测试；执行器 _ROOT/目标集合/排除与 checklist.CONFIG_DIR 指向
+    迷你仓——清单、注入校验、完整性核验、子进程链路全真实。"""
+    from app.services import checklist
+
+    root = tmp_path / "mini-root"
+    (root / "tests").mkdir(parents=True)
+    shutil.copytree(_ROOT / "app", root / "app",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(_ROOT / "config", root / "config",
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc",
+                                                  ".env", ".env.*"))
+    # 真实 gold 清单（current_input_manifest → _manifest）会读取下列路
+    # 径（复测修正）：套件文件、conftest、helpers、fixtures——全部以**
+    # 合成文件**满足（不改生产清单/生产 fixture）：
+    # - suite/conftest/helpers 仅入清单哈希；子进程实际只运行 mini 目标
+    #   （targets 已收窄），空 conftest 不影响收集
+    (root / "tests" / "test_procurement_gold.py").write_text(
+        "# 合成套件桩：仅满足清单读取；mini 目标不收集本文件\n",
+        encoding="utf-8")
+    (root / "tests" / "conftest.py").write_text("", encoding="utf-8")
+    (root / "tests" / "helpers.py").write_text("", encoding="utf-8")
+    fixtures_dir = root / "fixtures"
+    fixtures_dir.mkdir()
+    (fixtures_dir / "procurement_sample.txt").write_text(
+        "合成采购样例文本（仅满足清单读取）\n", encoding="utf-8")
+    # 复测修正（完整核对 _manifest 无条件读取清单）：pyproject.toml 是
+    # 最后一个缺失项——合成最小内容，**不含 pytest 配置节**（避免改变
+    # 子进程 rootdir/配置发现）
+    (root / "pyproject.toml").write_text(
+        '[project]\nname = "mini-root"\nversion = "0.0.0"\n',
+        encoding="utf-8")
+    (root / "tests" / "test_mini.py").write_text(
+        "def test_mini():\n    assert True\n", encoding="utf-8")
+    monkeypatch.setattr(rule_candidate_validation, "_ROOT", root)
+    monkeypatch.setattr(rule_candidate_validation, "_FULL_REGRESSION_TARGETS",
+                        ("tests/test_mini.py",))
+    monkeypatch.setattr(rule_candidate_validation, "_FULL_REGRESSION_EXCLUDED", ())
+    monkeypatch.setattr(checklist, "CONFIG_DIR", root / "config")
+    return experiment_env
+
+
+def test_experiment_success_real_executor_chain(real_chain_env):
+    env = real_chain_env
+    outcome = env["service"].run_experiment(env["admin_token"],
+                                            env["candidate_id"],
+                                            timeout_seconds=120)
+    assert outcome["outcome"] == "completed"
+    assert outcome["passed"] is True and outcome["run_state"] == "completed"
+    assert outcome["not_passed_reasons"] == []
+    job = _job(env, outcome["job_id"])
+    assert job is not None and job["status"] == "completed"
+    evidence = json.loads(job["result_evidence_json"])
+    assert evidence["exit_code"] == 0
+    assert evidence["injection_verified"] is True
+    assert evidence["input_integrity_ok"] is True
+    assert evidence["collected_tests"] == 1 and evidence["passed_tests"] == 1
+
+
+# —— 非零：安全完成的失败如实记录（允许重试；与清场类失败严格区分）——
+
+def test_experiment_safe_failure_records_honest_evidence(experiment_env,
+                                                         monkeypatch):
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=False, exit_code=1,
+                            reasons=("exit_code_nonzero",))
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    outcome = env["service"].run_experiment(env["admin_token"],
+                                            env["candidate_id"],
+                                            timeout_seconds=60)
+    assert outcome["passed"] is False
+    assert outcome["not_passed_reasons"] == ["exit_code_nonzero"]
+    job = _job(env, outcome["job_id"])
+    assert job is not None and job["status"] == "completed"  # 安全完成≠清场类失败
+    evidence = json.loads(job["result_evidence_json"])
+    assert evidence["passed"] is False
+    assert "exit_code_nonzero" in evidence["not_passed_reasons"]
+
+
+# —— 不确定：incomplete_preserved → abandoned 持久阻断 ——
+
+def test_experiment_uncertain_run_persists_abandoned_block(experiment_env,
+                                                           monkeypatch):
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=False, run_state="incomplete_preserved",
+                            timed_out=True, exit_code=None,
+                            reasons=("timed_out", "exit_code_unknown"))
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    assert rows[0]["disposition"] is None  # 提交不是处置；解除途径不存在
+    with pytest.raises(RuntimeError, match="未处置"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)  # 重试持续被拒
+
+
+# —— 过期：确定性假时钟 → 租约过期 → abandoned 持久阻断 ——
+
+def test_experiment_lease_expiry_marks_abandoned(experiment_env, monkeypatch):
+    from app.services.rule_regression_experiment import RegressionExperimentService
+
+    env = experiment_env
+    started_at = time.time()
+    calls = {"n": 0}
+
+    def fake_now() -> float:
+        calls["n"] += 1
+        return started_at if calls["n"] == 1 else started_at + 100000.0
+
+    monkeypatch.setattr(RegressionExperimentService, "_now",
+                        staticmethod(fake_now))
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="租约.*过期"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    assert rows[0]["disposition"] is None
+    with pytest.raises(RuntimeError, match="未处置"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+
+
+# —— 崩溃：uncertain 事件 → 保持 running → 租约过期 → 持续阻断 ——
+
+def test_experiment_crash_keeps_running_then_persists_block(experiment_env,
+                                                            monkeypatch):
+    from app.services import rule_regression_experiment as module
+
+    env = experiment_env
+
+    def crashing_executor(snapshot, *, timeout_seconds):
+        # 模拟执行器进程树控制失败路径：置进程内不确定事件并抛出
+        rule_candidate_validation._PROCESS_CONTROL_UNCERTAIN.set()
+        raise RuntimeError("回归进程树未能及时关闭")
+
+    monkeypatch.setattr(module, "run_full_regression", crashing_executor)
+    try:
+        with pytest.raises(RuntimeError, match="进程树"):
+            env["service"].run_experiment(env["admin_token"],
+                                          env["candidate_id"],
+                                          timeout_seconds=60)
+    finally:
+        # 测试内模拟「服务重启」：进程内事件清零（持久阻断由租约链承担）
+        rule_candidate_validation._PROCESS_CONTROL_UNCERTAIN.clear()
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "running"  # 崩溃不收尾
+    # 租约过期：后续启动按仓库过期语义标记 abandoned（持久阻断）
+    with closing(env["accounts"]._connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        RegressionJobRepository.expire_stale_jobs(conn, now=time.time() + 100000.0)
+    rows = _regression_rows(env)
+    assert rows[0]["status"] == "abandoned" and rows[0]["disposition"] is None
+    with pytest.raises(RuntimeError, match="未处置"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+
+
+# —— 撤权：运行中撤销会话 → 结束重验拒绝 → 保持 running ——
+
+def test_experiment_session_revoked_midrun_keeps_running(experiment_env,
+                                                         monkeypatch):
+    env = experiment_env
+
+    def revoking_executor(snapshot, *, timeout_seconds):
+        # 执行期间管理员会话被撤销（确定性：桩内直接撤）
+        with closing(env["accounts"]._connect()) as conn, conn:
+            conn.execute("DELETE FROM account_sessions")
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression",
+                        revoking_executor)
+    from app.services.account_store import AuthenticationError
+    with pytest.raises(AuthenticationError):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "running"  # 撤权不收尾不放行
+
+
+# —— 漂移：基线代次中途变化 → 结束复验拒绝 → 保持 running ——
+
+def test_experiment_baseline_drift_detected_keeps_running(experiment_env,
+                                                          monkeypatch):
+    env = experiment_env
+
+    def drifting_executor(snapshot, *, timeout_seconds):
+        with closing(env["accounts"]._connect()) as conn, conn:
+            # 触发器只允许 generation=OLD+1 的推进——即真实漂移形态
+            conn.execute("UPDATE rule_active_versions SET generation=generation+1 "
+                         "WHERE category='procurement'")
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression",
+                        drifting_executor)
+    with pytest.raises(ValueError, match="基线在实验期间已变化"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "running"  # 漂移不放行
+
+
+# —— 第二轮验收补充：真实恢复代次绑定 / 损坏账本 fail-closed ——
+
+def _insert_unlock_row(env, *, actor_id: str) -> None:
+    """测试专用：受控写入一条 unlock 行（代次 +1；append-only 触发器
+    只禁 UPDATE/DELETE/REPLACE，INSERT 合法；生产写入器属被否决的恢
+    复工具，不存在）。"""
+    with closing(env["accounts"]._connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO rule_validation_recovery_log "
+            "(id,action,actor_id,incident_reason,last_job_id,evidence_json,"
+            "db_file_identity,created_at) VALUES (?,?,?,?,?,?,?,?)",
+            (uuid.uuid4().hex, "unlock", actor_id, "experiment-test", None,
+             "{}", "test-identity", time.time()))
+
+
+def test_experiment_binds_real_recovery_generation(experiment_env, monkeypatch):
+    """非零代次绑定：开始事务先读真实代次并写入任务行（不再写死 0）；
+    运行期间代次推进 → 结束复验拒绝、任务保持 running（不放行）。"""
+    env = experiment_env
+    with closing(env["accounts"]._connect()) as conn:
+        admin_id = conn.execute("SELECT id FROM account_users "
+                                "WHERE username='admin'").fetchone()[0]
+    _insert_unlock_row(env, actor_id=admin_id)  # 代次 → 1
+
+    def advancing_executor(snapshot, *, timeout_seconds):
+        # 运行中途又发生一次恢复（代次 1 → 2）
+        _insert_unlock_row(env, actor_id=admin_id)
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression",
+                        advancing_executor)
+    with pytest.raises(RuntimeError, match="安全恢复"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "running"  # 不放行
+    job = _job(env, rows[0]["id"])
+    assert job is not None
+    assert job["recovery_generation"] == 1  # 开始时真实代次绑定
+    params = json.loads(job["evidence_json"])
+    assert params["recovery_generation"] == 1
+
+
+def test_experiment_fails_closed_on_corrupt_recovery_ledger(experiment_env):
+    """损坏账本（卸保护触发器=触发器缺失损坏形态）→ 开始事务严格一致
+    性核验 fail-closed（复用验证服务构造器同一检查；不自动修复、不在
+    事务内重入构造器），零任务行产生。"""
+    env = experiment_env
+    with closing(env["accounts"]._connect()) as conn, conn:
+        conn.execute("DROP TRIGGER recovery_log_no_update")
+    with pytest.raises(RuntimeError, match="恢复账本触发器缺失"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    assert _regression_rows(env) == []
+
+
+# —— 仓库 abandon_job 契约（本轮新增的唯一显式废弃 API）——
+
+def test_abandon_job_contract(experiment_env, monkeypatch):
+    """abandon_job：仅原发起账户、仅 running（含租约已过）、不写处置
+    三字段；abandoned 后未处置持续阻断。顺序如实：契约直调**先于**服
+    务不确定路径——未处置 abandoned 会阻断后续 start_job，故先在干净
+    库上直调（回滚不留痕），再做服务路径，最后断言持续阻断。"""
+    env = experiment_env
+    service = env["service"]
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=False,
+                            run_state="incomplete_preserved",
+                            timed_out=True, exit_code=None,
+                            reasons=("timed_out",))
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    # ① 仓库契约直调（干净库新 running 行）：启动结果先检查（不得假设
+    # started）+ 合法构造前置核验（闸未落、无未处置行、时钟未越租约）
+    with closing(env["accounts"]._connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        RegressionJobRepository.ensure_repository(conn)
+        assert conn.execute("SELECT blocked FROM rule_validation_control "
+                            "WHERE id=1").fetchone()[0] == 0
+        assert RegressionJobRepository.list_pending_disposal(conn) == []
+        now = time.time()
+        started = RegressionJobRepository.start_job(
+            conn, candidate_id=env["candidate_id"],
+            candidate_sha256=env["digest"], base_generation=1,
+            recovery_generation=0, input_manifest_sha256="b" * 64,
+            excluded=[], evidence={}, actor_id="actor-ab",
+            now=now, lease_seconds=600)
+        assert started["started"] is True, f"启动被阻断：{started}"
+        job_id = started["job_id"]
+        with pytest.raises(ValueError, match="只允许原发起账户"):
+            RegressionJobRepository.abandon_job(
+                conn, job_id=job_id, actor_id="actor-other", now=now + 1)
+        done = RegressionJobRepository.abandon_job(
+            conn, job_id=job_id, actor_id="actor-ab", now=now + 1)
+        assert done["outcome"] == "abandoned"
+        with pytest.raises(ValueError, match="不在运行态"):
+            RegressionJobRepository.abandon_job(
+                conn, job_id=job_id, actor_id="actor-ab", now=now + 2)
+        conn.rollback()  # 直调行不留痕（回滚到事务前）
+    assert _regression_rows(env) == []
+    # ② 服务不确定路径经 abandon_job 持久废弃
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        service.run_experiment(env["admin_token"], env["candidate_id"],
+                               timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    job = _job(env, rows[0]["id"])
+    assert job is not None
+    assert job["disposition"] is None and job["disposed_at"] is None \
+        and job["disposed_by"] is None  # 处置字段零写入
+    # ③ 未处置 abandoned 持续阻断后续实验（其他连接同理——既有守卫）
+    with pytest.raises(RuntimeError, match="未处置"):
+        service.run_experiment(env["admin_token"], env["candidate_id"],
+                               timeout_seconds=60)

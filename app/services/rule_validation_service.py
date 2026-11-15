@@ -180,6 +180,49 @@ def _split_sqlite_script(script: str) -> list[str]:
     return statements
 
 
+def _verify_recovery_ledger(conn: sqlite3.Connection) -> bool:
+    """恢复账本严格一致性检查（构造器与受控实验接线共用；**只核验，
+    不自动修复**——损坏库 fail-closed 拒绝，需要离线核查）。
+
+    返回 True=账本已启用且结构完好；False=全新库/未升级旧库（调用方
+    负责同一事务内建立）；损坏一律抛 RuntimeError。"""
+    _recovery_tables_present = {row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
+        "('rule_validation_recovery_log','rule_evidence_generations',"
+        "'rule_validation_recovery_marker')")}
+    _ledger_present = _recovery_tables_present & {"rule_validation_recovery_log", "rule_evidence_generations"}
+    _marker_present = "rule_validation_recovery_marker" in _recovery_tables_present
+    if len(_ledger_present) == 1:
+        raise RuntimeError("恢复账本不完整（两表中缺一），需要离线核查")
+    if _marker_present != bool(_ledger_present):
+        # 标记在而账本丢 = 启用后结构丢失；账本在而标记丢 = 结构不可信
+        raise RuntimeError("恢复账本与初始化标记不一致，需要离线核查")
+    if not _ledger_present:
+        return False
+    _marker_row = conn.execute(
+        "SELECT initialized_at FROM rule_validation_recovery_marker WHERE id=1").fetchone()
+    if _marker_row is None:
+        raise RuntimeError("恢复初始化标记行缺失，需要离线核查")
+    _existing_triggers = {row[0]: row[1] for row in conn.execute(
+        "SELECT name,tbl_name FROM sqlite_master WHERE type='trigger'")}
+    _expected = frozenset(_RECOVERY_EXPECTED_TRIGGERS)
+    _present = frozenset(name for name, table in _RECOVERY_EXPECTED_TRIGGERS.items()
+                         if _existing_triggers.get(name) == table)
+    # 账本域内出现未知触发器 = 结构被篡改，无论其余多完整都拒绝
+    _unknown = [row[0] for row in conn.execute(
+        "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN "
+        "('rule_validation_recovery_log','rule_evidence_generations',"
+        "'rule_validation_recovery_marker')") if row[0] not in _expected]
+    if _unknown:
+        raise RuntimeError("恢复账本存在未知触发器（%s），需要离线核查" % ",".join(sorted(_unknown)))
+    if _present != _expected:
+        # codex 复核 2026-11-15：被删触发器无法与损坏区分，自动补装
+        # 会掩盖保护丢失——已启用账本缺任何触发器一律 fail-closed。
+        _missing = sorted(_expected - _present)
+        raise RuntimeError("恢复账本触发器缺失（%s），需要离线核查" % ",".join(_missing))
+    return True
+
+
 def _acquire_optional_gate(service: "RuleValidationService") -> Any | None:
     """试验开关（RULE_VALIDATION_GATE_LOCK=1）开启时持有账户库实体域的
     跨进程闸锁（ExitStack，由 validate 的 finally 统一关闭）；默认关闭返回
@@ -237,44 +280,10 @@ class RuleValidationService:
                              "VALUES (1,0,'',0)")
             # 恢复账本（施工卡-20261114-2 + codex P1-20261115）：fail-closed
             # 一致性检查——账本缺失/不完整/与标记不一致时拒绝初始化，绝不静默
-            # 补空（补空 = 代次归零 = 未盖章旧证据被误当恢复前证据）
-            _recovery_tables_present = {row[0] for row in conn.execute(
-                "SELECT name FROM sqlite_master WHERE type='table' AND name IN "
-                "('rule_validation_recovery_log','rule_evidence_generations',"
-                "'rule_validation_recovery_marker')")}
-            _ledger_present = _recovery_tables_present & {"rule_validation_recovery_log", "rule_evidence_generations"}
-            _marker_present = "rule_validation_recovery_marker" in _recovery_tables_present
-            if len(_ledger_present) == 1:
-                raise RuntimeError("恢复账本不完整（两表中缺一），需要离线核查")
-            if _marker_present != bool(_ledger_present):
-                # 标记在而账本丢 = 启用后结构丢失；账本在而标记丢 = 结构不可信
-                raise RuntimeError("恢复账本与初始化标记不一致，需要离线核查")
-            if _ledger_present:
-                _marker_row = conn.execute(
-                    "SELECT initialized_at FROM rule_validation_recovery_marker WHERE id=1").fetchone()
-                if _marker_row is None:
-                    raise RuntimeError("恢复初始化标记行缺失，需要离线核查")
-                _existing_triggers = {row[0]: row[1] for row in conn.execute(
-                    "SELECT name,tbl_name FROM sqlite_master WHERE type='trigger'")}
-                _expected = frozenset(_RECOVERY_EXPECTED_TRIGGERS)
-                _present = frozenset(name for name, table in _RECOVERY_EXPECTED_TRIGGERS.items()
-                                     if _existing_triggers.get(name) == table)
-                # 账本域内出现未知触发器 = 结构被篡改，无论其余多完整都拒绝
-                _unknown = [row[0] for row in conn.execute(
-                    "SELECT name FROM sqlite_master WHERE type='trigger' AND tbl_name IN "
-                    "('rule_validation_recovery_log','rule_evidence_generations',"
-                    "'rule_validation_recovery_marker')") if row[0] not in _expected]
-                if _unknown:
-                    raise RuntimeError("恢复账本存在未知触发器（%s），需要离线核查" % ",".join(sorted(_unknown)))
-                if _present != _expected:
-                    # codex 复核 2026-11-15：被删触发器无法与损坏区分，自动补装
-                    # 会掩盖保护丢失——已启用账本缺任何触发器一律 fail-closed。
-                    # （三轮后 7490240 建库结果与当前 DDL **完全一致**，该版本
-                    # 库可直接启动，无需任何迁移；此处的缺失必为损坏。）
-                    # （保留数据与代次，明确标注为迁移，不声称在线安全升级）。
-                    _missing = sorted(_expected - _present)
-                    raise RuntimeError("恢复账本触发器缺失（%s），需要离线核查" % ",".join(_missing))
-            else:
+            # 补空（补空 = 代次归零 = 未盖章旧证据被误当恢复前证据）。
+            # 严格检查提取为模块函数（M1 实验接线复用：只核验不修复、
+            # 不在事务内重入构造器）。
+            if not _verify_recovery_ledger(conn):
                 # 全新库或未升级旧库：同一写事务内建账本两表+标记表并落标记行；
                 # 既有对象逐字节不动
                 for _ddl in _split_sqlite_script(_RECOVERY_SCHEMA_SQL):

@@ -322,19 +322,21 @@ def test_finish_rejects_empty_result_evidence(tmp_path):
 
 
 def test_no_app_module_imports_repository():
-    """零挂接反向检查（AST）：app 包内仅**三个受控接入点**可导入实验
+    """零挂接反向检查（AST）：app 包内仅**四个受控接入点**可导入实验
     仓库——M1 金标 validate 启动事务 / M1 第二块审核 approve 守卫 /
-    M1 第二块发布 publish 守卫；其余任何模块（路由/迁移/诊断等）一律
-    不得导入。白名单自身核验：每个接入点有且仅有已知的一处
-    from-import（RegressionJobRepository），接入点漂移（移除/改名/换
-    模块/多处导入）立即报错——不静默放宽或留空挂白名单。边界如实：
-    覆盖静态 import/from-import（含函数级导入）；动态导入
+    M1 第二块发布 publish 守卫 / M1 第三块实验接线服务（本次明确授权
+    ）；其余任何模块（API、路由、发布路径、迁移、诊断等）一律不得导
+    入。白名单自身核验：每个接入点有且仅有已知的一处 from-import
+    （RegressionJobRepository），接入点漂移（移除/改名/换模块/多处导
+    入）立即报错——不静默放宽或留空挂白名单。边界如实：覆盖仓库内
+    app 包的静态 import/from-import（含函数级导入）；动态导入
     （importlib/字符串拼接）不在覆盖范围（交 codex 交叉验证）。"""
     repo_root = Path(__file__).resolve().parents[1]
     allowed_importers = {
-        "rule_validation_service.py",  # M1：validate 启动事务互斥检查
-        "rule_review_ledger.py",       # M1 第二块：审核 approve 执行守卫
-        "rule_release.py",             # M1 第二块：发布 publish 执行守卫
+        "rule_validation_service.py",     # M1：validate 启动事务互斥检查
+        "rule_review_ledger.py",          # M1 第二块：审核 approve 执行守卫
+        "rule_release.py",                # M1 第二块：发布 publish 执行守卫
+        "rule_regression_experiment.py",  # M1 第三块：实验接线服务
     }
     offenders: list[str] = []
     allowed_hits: list[str] = []
@@ -350,7 +352,13 @@ def test_no_app_module_imports_repository():
                             f"{path.relative_to(repo_root)}:{node.lineno} import")
             elif isinstance(node, ast.ImportFrom):
                 module = node.module or ""
-                if module.split(".")[-1] == "rule_regression_jobs":
+                names = [alias.name for alias in node.names]
+                # 尾部匹配覆盖完整路径 from-import；包路径（app /
+                # app.services）+ 导入名匹配覆盖「from 包 import 模块」
+                # 形式（守卫盲区加固）
+                if module.split(".")[-1] == "rule_regression_jobs" or (
+                        module in {"app", "app.services"}
+                        and "rule_regression_jobs" in names):
                     hits.append(
                         f"{path.relative_to(repo_root)}:{node.lineno} from-import")
             if not hits:
@@ -361,10 +369,39 @@ def test_no_app_module_imports_repository():
             else:
                 offenders += hits
     # 白名单自身核验：接入点集合精确、每处恰一个 from-import
-    assert allowed_modules == allowed_importers and len(allowed_hits) == 3 \
+    assert allowed_modules == allowed_importers and len(allowed_hits) == 4 \
         and all(hit.endswith("from-import") for hit in allowed_hits), \
         f"金标接入点漂移，白名单需随实际接线复核：{allowed_hits}"
     assert not offenders, f"app 包内其他模块不得导入实验仓库：{offenders}"
+
+
+def test_no_app_module_imports_experiment_service():
+    """实验服务零生产调用（逆向守卫）：app 包内任何模块不得导入
+    rule_regression_experiment——实验服务当前**仅测试调用**（无 HTTP
+    路由、无发布/API 接线）；任何生产接入（路由/发布/正式回归链）属
+    未来独立审核范围，出现导入即本守卫报错。边界如实：覆盖静态
+    import/from-import（含函数级导入）；动态导入不在覆盖范围（交
+    codex 交叉验证）。"""
+    repo_root = Path(__file__).resolve().parents[1]
+    offenders: list[str] = []
+    for path in sorted((repo_root / "app").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name.endswith("rule_regression_experiment"):
+                        offenders.append(
+                            f"{path.relative_to(repo_root)}:{node.lineno} import")
+            elif isinstance(node, ast.ImportFrom):
+                module = node.module or ""
+                names = [alias.name for alias in node.names]
+                if module.split(".")[-1] == "rule_regression_experiment" or (
+                        module in {"app", "app.services"}
+                        and "rule_regression_experiment" in names):
+                    offenders.append(
+                        f"{path.relative_to(repo_root)}:{node.lineno} from-import")
+    assert not offenders, \
+        f"实验服务不得被其他生产模块导入（零生产调用）：{offenders}"
 
 
 def test_start_validates_before_any_write(tmp_path):

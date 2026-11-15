@@ -1,0 +1,227 @@
+"""Admin-only candidate regression experiment wiring; experiment evidence only.
+
+最小真实回归实验接线（基线 2c07562 后续块）：把已实现的持久实验任务
+仓库、候选回归实验执行器与同库双向互斥接成一条受控生命周期。
+
+诚实边界（逐条，不做冒充）：
+- **仅管理员**可发起；开始与结束事务内各做一次会话认证（撤销的会话
+  在结束重验被拒）；
+- 成绩只写实验任务仓库自身的 result_evidence_json——**不写**
+  `rule_full_regression_results`、**不产发布凭据、不接发布**；本服务
+  产物一律是「实验成绩」，不称为完整发布回归；
+- 复用 `rule_job_mutex` 同库互斥：实验运行中/未处置 abandoned 自动
+  阻断 validate/approve/publish（既有守卫消费），反向被金标 running
+  或已落闸阻断（仓库 start 的金标联动）；
+- 开始绑定：候选完整性 + 基线绑定（content/sha/generation 对照
+  active version）+ 运行参数证据；结束严格复验同一绑定 + 会话重验 +
+  恢复代次未变 + 租约（仓库 finish 契约内判过期）；
+- **没有 failed 出路**：结束复验任何失败（撤权/漂移/代次变化/异常）→
+  事务回滚、任务**保持 running**（直至租约过期被任意后续启动标记
+  abandoned）——不存在「失败即放行」；
+- 进程清理不确定/超时/中断（executor run_state != completed 或进程
+  内不确定事件置位）→ finish 为 **abandoned**（持久阻断，提交不是
+  处置；无自动处置，解除途径不存在）；
+- 安全完成但测试失败（exit 非零/用例失败/完整性变化）→ completed +
+  如实证据（passed=False + not_passed_reasons）——允许修复后重试，
+  与清场类失败严格区分；本服务不把这些失败当作「通过」；
+- 进程崩溃 → running 行留存 → 后续启动按租约过期标 abandoned（持久
+  阻断链）；进程内不确定事件不跨重启，持久化由该链承担（如实）。
+- **输入清单口径如实**（独立审核）：开始事务记录的
+  start_input_manifest_sha256 为**金标口径**输入清单
+  （current_input_manifest）；执行器结果内含的是**完整回归口径**清
+  单（app/config/tests 全集）。两口径不同、采样时点不同——本服务
+  **不声称**从任务开始到成绩落库全程输入一致；**正式回归不得使用本
+  试验结果**。
+"""
+from __future__ import annotations
+
+import hashlib
+import sqlite3
+import threading
+import time
+import uuid
+from contextlib import closing
+from dataclasses import asdict
+from typing import Any
+
+from app.services import rule_candidate_validation
+from app.services import rule_validation_service
+from app.services.account_store import AccountStore
+from app.services.rule_candidate_validation import (
+    current_input_manifest,
+    run_full_regression,
+)
+from app.services.rule_job_mutex import regression_block_message, regression_block_state
+from app.services.rule_regression_jobs import RegressionJobRepository
+from app.services.rule_snapshot import RuleSnapshot
+
+_LEASE_MARGIN_SECONDS = 900
+
+
+class RegressionExperimentService:
+    """管理员专用候选回归实验生命周期（无 HTTP 路由）。"""
+
+    _SLOT = threading.BoundedSemaphore(1)
+
+    def __init__(self, accounts: AccountStore) -> None:
+        self.accounts = accounts
+
+    @staticmethod
+    def _now() -> float:
+        return time.time()
+
+    @staticmethod
+    def _unlock_generation(conn: sqlite3.Connection) -> int:
+        """恢复代次（unlock 行计数）。前置：`_verify_recovery_ledger`
+        严格一致性核验（marker/成对账本/保护触发器，复用验证服务构造
+        器同一检查——只核验不修复，损坏库 fail-closed，不在事务内重入
+        构造器）。"""
+        rule_validation_service._verify_recovery_ledger(conn)
+        return conn.execute(
+            "SELECT COUNT(*) FROM rule_validation_recovery_log "
+            "WHERE action='unlock'").fetchone()[0]
+
+    def _baseline(self, conn: sqlite3.Connection, category: str) -> tuple[bytes, int]:
+        row = conn.execute(
+            "SELECT v.content, v.sha256, a.generation FROM rule_active_versions a "
+            "JOIN rule_versions v ON v.id=a.version_id "
+            "WHERE a.category=? AND v.category=a.category", (category,)).fetchone()
+        if row is None:
+            raise ValueError("品类规则版本未初始化")
+        raw = row["content"]
+        if hashlib.sha256(raw).hexdigest() != row["sha256"]:
+            raise ValueError("规则版本内容损坏")
+        return raw, row["generation"]
+
+    def _candidate(self, conn: sqlite3.Connection, candidate_id: str) -> sqlite3.Row:
+        row = conn.execute(
+            "SELECT * FROM rule_candidates WHERE id=?", (candidate_id,)).fetchone()
+        if row is None:
+            raise ValueError("候选规则不存在")
+        if hashlib.sha256(row["content"]).hexdigest() != row["sha256"]:
+            raise ValueError("候选规则内容损坏")
+        return row
+
+    def run_experiment(self, token: str, candidate_id: str, *,
+                       timeout_seconds: int = 1800) -> dict[str, Any]:
+        if (not isinstance(timeout_seconds, int) or isinstance(timeout_seconds, bool)
+                or not 60 <= timeout_seconds <= 3600):
+            raise ValueError("回归时限无效（60–3600 秒）")
+        if not self._SLOT.acquire(blocking=False):
+            raise RuntimeError("已有候选回归实验在运行，请稍后再试")
+        job_id: str | None = None
+        try:
+            # —— 开始事务：管理员认证 + 绑定 + 互斥 + 任务创建 ——
+            with closing(self.accounts._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                actor = self.accounts._session(conn, token, admin=True)
+                candidate = self._candidate(conn, candidate_id)
+                digest = candidate["sha256"]  # 完整性已在 _candidate 核验
+                baseline, generation = self._baseline(conn, candidate["category"])
+                if baseline != candidate["baseline"] or generation != candidate["base_generation"]:
+                    raise ValueError("规则基线已变化")
+                snapshot = RuleSnapshot(candidate["category"], candidate["content"],
+                                        digest[:12])
+                now = self._now()
+                RegressionJobRepository.ensure_repository(conn)
+                block = regression_block_state(conn, now)
+                if block is not None:
+                    # 过期 abandoned 标记随本事务持久化（提交不是处置）——
+                    # 先提交后拒绝，与 validate 同协议
+                    conn.commit()
+                    raise RuntimeError(regression_block_message(block))
+                # 恢复代次绑定：**同一开始事务内先读取真实代次再创建任务**
+                # （严格一致性核验在前——损坏账本 fail-closed，不自动修复）
+                start_generation = self._unlock_generation(conn)
+                run_params = {
+                    "category": candidate["category"],
+                    "candidate_sha256": digest,
+                    "base_generation": generation,
+                    "recovery_generation": start_generation,
+                    "timeout_seconds": timeout_seconds,
+                    "targets": list(rule_candidate_validation._FULL_REGRESSION_TARGETS),
+                    "excluded": list(rule_candidate_validation._FULL_REGRESSION_EXCLUDED),
+                    "start_input_manifest_sha256": current_input_manifest(snapshot),
+                }
+                started = RegressionJobRepository.start_job(
+                    conn, candidate_id=candidate_id, candidate_sha256=digest,
+                    base_generation=generation,
+                    recovery_generation=start_generation,
+                    input_manifest_sha256=run_params["start_input_manifest_sha256"],
+                    excluded=run_params["excluded"], evidence=run_params,
+                    actor_id=actor["id"], now=now,
+                    lease_seconds=timeout_seconds + _LEASE_MARGIN_SECONDS)
+                if not started["started"]:
+                    # 金标联动结果（金标清理/落闸已写入）：先提交后拒绝
+                    conn.commit()
+                    if started["outcome"] == "gold_expired_blocked":
+                        raise RuntimeError("过期金标验证任务已清理并落闸，实验回归拒绝")
+                    if started["outcome"] == "gold_control_blocked":
+                        raise RuntimeError("金标安全闸已落，实验回归拒绝")
+                    raise RuntimeError("实验回归启动被阻断")  # 防御（前置已查）
+                job_id = started["job_id"]
+            # 显式校验（pyright/独立审核）：开始事务必须产出合法 job_id
+            # ——非法值 fail-closed 拒绝（异常收尾无 running 行可泄露），
+            # 不忽略类型、不自动放行
+            if not isinstance(job_id, str) or not job_id:
+                raise RuntimeError("实验任务标识无效，实验回归拒绝（fail-closed）")
+            # —— 真实执行（槽内、无锁；崩溃/异常即保持 running）——
+            result = run_full_regression(snapshot, timeout_seconds=timeout_seconds)
+            # —— 结束事务：严格复验 + 仓库契约收尾 ——
+            with closing(self.accounts._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                actor2 = self.accounts._session(conn, token, admin=True)
+                if actor2["id"] != actor["id"]:
+                    raise RuntimeError("实验发起账户已变化")
+                candidate2 = self._candidate(conn, candidate_id)
+                if candidate2["content"] != candidate["content"]:
+                    raise ValueError("候选规则在实验期间已变化")
+                baseline2, generation2 = self._baseline(conn, candidate["category"])
+                if baseline2 != baseline or generation2 != generation:
+                    raise ValueError("规则基线在实验期间已变化")
+                if (result.category != candidate["category"]
+                        or result.candidate_sha256 != digest):
+                    raise ValueError("实验结果与候选规则不匹配")
+                if self._unlock_generation(conn) != start_generation:
+                    raise RuntimeError("实验运行期间发生过安全恢复，结果作废")
+                job = conn.execute("SELECT status,recovery_generation FROM "
+                                   "rule_regression_jobs WHERE id=?",
+                                   (job_id,)).fetchone()
+                if job is None or job["status"] != "running":
+                    raise RuntimeError("实验任务状态已变化")
+                if job["recovery_generation"] != start_generation:
+                    raise RuntimeError("实验任务恢复代次绑定不一致")
+                if result.run_state != "completed" or \
+                        rule_candidate_validation.process_control_uncertain():
+                    # 进程清理不确定/超时/中断：受控废弃持久阻断（提交不
+                    # 是处置；无自动处置，解除途径不存在）——finish_job
+                    # 不接受 abandoned，废弃走仓库唯一显式 abandon_job
+                    # API（原发起账户、不写处置字段）
+                    finished = RegressionJobRepository.abandon_job(
+                        conn, job_id=job_id, actor_id=actor["id"],
+                        now=self._now())
+                else:
+                    # 安全完成（含测试失败）：completed + 如实证据；
+                    # result_id 为实验成绩的本地不透明标识（无外部成绩表）
+                    finished = RegressionJobRepository.finish_job(
+                        conn, job_id=job_id, actor_id=actor["id"],
+                        now=self._now(), outcome="completed",
+                        result_id=uuid.uuid4().hex,
+                        result_evidence=asdict(result))
+                self.accounts._audit(conn, actor["id"],
+                                     "run_regression_experiment", candidate_id)
+            if finished["outcome"] == "expired":
+                raise RuntimeError("实验任务租约在运行期间过期：已标记废弃（持久阻断）")
+            if finished["outcome"] == "abandoned":
+                raise RuntimeError("实验回归进程清理不确定或超时：任务已标记废弃（持久阻断）")
+            return {"job_id": job_id, "outcome": "completed", "passed": result.passed,
+                    "run_state": result.run_state,
+                    "not_passed_reasons": list(result.not_passed_reasons)}
+        except Exception:
+            # 崩溃/复验失败/撤权/漂移：**不做任何收尾写**——任务保持
+            # running（持久阻断直至租约过期被标 abandoned）；执行器的
+            # 进程内不确定事件已在其内置位（跨重启由租约链接管）。
+            # 本服务不存在 failed 出路——不存在「失败即放行」。
+            raise
+        finally:
+            self._SLOT.release()

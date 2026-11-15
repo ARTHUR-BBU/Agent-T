@@ -530,6 +530,41 @@ class RegressionJobRepository:
         return {"job_id": job_id, "outcome": outcome, "expire_alerts": []}
 
     @staticmethod
+    def abandon_job(conn: sqlite3.Connection, *, job_id: str, actor_id: str,
+                    now: float) -> dict[str, Any]:
+        """受控废弃（独立小块新增，codex 复核裁定）：运行中任务在**进程
+        清理不确定/超时**时的持久阻断路径——finish_job 不接受 abandoned
+        （completed/failed 之外一律拒绝），本方法是唯一显式废弃 API。
+
+        契约（与 start/finish 同型）：
+        - 显式事务 + Row（_require_conn）；
+        - 仅原发起账户；仅 running 行（含租约已过期——与过期语义一致，
+          仍是 abandoned）；
+        - **不写 disposition/disposed_at/disposed_by**（处置通道不属于
+          本方法；未处置 abandoned 此后持续阻断，无自动解除）；
+        - running→abandoned 由状态机触发器放行（绑定列强制不变）；
+        - 标记写入后本方法自身不再抛业务异常（同 finish 协议）。
+        返回 {"job_id","outcome":"abandoned","alerts":[...]}。"""
+        RegressionJobRepository._require_conn(conn)
+        _bounded_text(job_id, "job_id")
+        _bounded_text(actor_id, "actor_id")
+        _finite_number(now, "now", maximum=_TIME_MAX)
+        RegressionJobRepository.ensure_repository(conn)
+        row = conn.execute(
+            f"SELECT id,actor_id,status FROM {_JOBS_TABLE} WHERE id=?",
+            (job_id,)).fetchone()
+        if row is None:
+            raise ValueError("回归任务不存在")
+        if row["status"] != "running":
+            raise ValueError("回归任务不在运行态")
+        if row["actor_id"] != actor_id:
+            raise ValueError("回归任务废弃只允许原发起账户提交")
+        conn.execute(f"UPDATE {_JOBS_TABLE} SET status='abandoned' "
+                     "WHERE id=? AND status='running'", (job_id,))
+        return {"job_id": job_id, "outcome": "abandoned",
+                "alerts": [{"kind": "experiment_abandoned", "job_id": job_id}]}
+
+    @staticmethod
     def expire_stale_jobs(conn: sqlite3.Connection, *, now: float) -> list[dict[str, Any]]:
         """显式过期清理：全部过期 running 行置 abandoned（未处置持久
         标记——此后持续阻断 start），返回告警列表（提交成功后才可消费）。"""
