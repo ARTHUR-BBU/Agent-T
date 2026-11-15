@@ -322,17 +322,23 @@ def test_finish_rejects_empty_result_evidence(tmp_path):
 
 
 def test_no_app_module_imports_repository():
-    """零挂接反向检查（AST）：app 包内**除 M1 金标接入点
-    rule_validation_service 外**任何模块不得导入实验仓库——守卫不删，
-    白名单精确到唯一接入点：该模块的导入必须有且仅有已知的一处
-    from-import（RegressionJobRepository）；路由/发布/审核等其他模块
-    一律不得出现（防意外接线）。边界如实：覆盖仓库内 app 包的静态
-    import/from-import；动态导入（importlib/字符串拼接）不在覆盖范围
-    （零挂接原则下亦无理由使用，交 codex 交叉验证）。"""
+    """零挂接反向检查（AST）：app 包内仅**三个受控接入点**可导入实验
+    仓库——M1 金标 validate 启动事务 / M1 第二块审核 approve 守卫 /
+    M1 第二块发布 publish 守卫；其余任何模块（路由/迁移/诊断等）一律
+    不得导入。白名单自身核验：每个接入点有且仅有已知的一处
+    from-import（RegressionJobRepository），接入点漂移（移除/改名/换
+    模块/多处导入）立即报错——不静默放宽或留空挂白名单。边界如实：
+    覆盖静态 import/from-import（含函数级导入）；动态导入
+    （importlib/字符串拼接）不在覆盖范围（交 codex 交叉验证）。"""
     repo_root = Path(__file__).resolve().parents[1]
-    allowed_importer = "rule_validation_service.py"  # M1 唯一接入点
+    allowed_importers = {
+        "rule_validation_service.py",  # M1：validate 启动事务互斥检查
+        "rule_review_ledger.py",       # M1 第二块：审核 approve 执行守卫
+        "rule_release.py",             # M1 第二块：发布 publish 执行守卫
+    }
     offenders: list[str] = []
     allowed_hits: list[str] = []
+    allowed_modules: set[str] = set()
     for path in sorted((repo_root / "app").rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8", errors="replace"))
         for node in ast.walk(tree):
@@ -349,13 +355,14 @@ def test_no_app_module_imports_repository():
                         f"{path.relative_to(repo_root)}:{node.lineno} from-import")
             if not hits:
                 continue
-            if path.name == allowed_importer:
+            if path.name in allowed_importers:
                 allowed_hits += hits
+                allowed_modules.add(path.name)
             else:
                 offenders += hits
-    # 白名单自身核验：接入点漂移（导入被移除/改名/换模块/多处导入）
-    # 时立即报错——不得静默放宽或留下空挂白名单
-    assert len(allowed_hits) == 1 and allowed_hits[0].endswith("from-import"), \
+    # 白名单自身核验：接入点集合精确、每处恰一个 from-import
+    assert allowed_modules == allowed_importers and len(allowed_hits) == 3 \
+        and all(hit.endswith("from-import") for hit in allowed_hits), \
         f"金标接入点漂移，白名单需随实际接线复核：{allowed_hits}"
     assert not offenders, f"app 包内其他模块不得导入实验仓库：{offenders}"
 

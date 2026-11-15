@@ -23,6 +23,8 @@ from app.services.account_store import AccountStore
 from app.services.rule_candidate_validation import current_input_manifest
 from app.services.rule_snapshot import RuleSnapshot
 from app.services.rule_validation_service import RuleValidationService
+from app.services.rule_job_mutex import regression_block_message, regression_block_state
+from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_validation_guard import require_validation_ready
 
 _ROOT = Path(__file__).resolve().parents[2]
@@ -189,6 +191,18 @@ class RuleReleaseService:
             if existing is not None:
                 return existing
             require_validation_ready(conn)
+            # M1 守卫接线（基线 5c2b9a4）：金标闸之后同事务检查回归侧
+            # ——ensure 同事务显式原子升级旧库（幂等；坏库 fail-closed
+            # 不静默创建）+ running/过期/未处置 abandoned 检查。阻断时
+            # 本事务**不得写版本切换/发布事件**：显式提交（过期标记持久
+            # 化——提交不是处置）后按文案拒绝。鉴权已先行（上方
+            # _session admin）；幂等回放早于本检查（回放无状态改变）。
+            # 过期标记不证明旧进程已结束。
+            RegressionJobRepository.ensure_repository(conn)
+            regression_block = regression_block_state(conn, time.time())
+            if regression_block is not None:
+                conn.commit()
+                raise RuntimeError(regression_block_message(regression_block))
             candidate = conn.execute("SELECT c.* FROM rule_candidates c JOIN rule_candidate_details d ON d.candidate_id=c.id WHERE c.id=?", (candidate_id,)).fetchone()
             if candidate is None or hashlib.sha256(candidate["content"]).hexdigest() != digest or candidate["sha256"] != digest:
                 raise ValueError("候选规则内容已变化")

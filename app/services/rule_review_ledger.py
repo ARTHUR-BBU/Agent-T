@@ -18,6 +18,8 @@ from app.services.account_store import AccountStore, AuthorizationError
 from app.services.rule_candidate_validation import current_input_manifest
 from app.services.rule_candidate_builder import validate_candidate_conflicts
 from app.services.rule_snapshot import RuleSnapshot, capture_rule_snapshot
+from app.services.rule_job_mutex import regression_block_message, regression_block_state
+from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_validation_guard import require_validation_ready
 
 
@@ -197,6 +199,18 @@ class RuleReviewLedger:
             actor = self.accounts._session(conn, token, admin=True)
             if self.versioned and decision == "approve":
                 require_validation_ready(conn)
+                # M1 守卫接线（基线 5c2b9a4）：金标闸之后同事务检查回归
+                # 侧——ensure 同事务**显式原子升级**旧库（幂等；恰缺其一/
+                # 标记行缺失/定义篡改 fail-closed，不静默创建）；阻断时本
+                # 事务**不得写审核行/盖章**：显式提交（过期 abandoned 标
+                # 记持久化——提交不是处置）后按文案拒绝。鉴权已先行：
+                # 无凭据/无权用户不会触发任何状态改变。过期标记不证明
+                # 旧进程已结束。
+                RegressionJobRepository.ensure_repository(conn)
+                regression_block = regression_block_state(conn, time.time())
+                if regression_block is not None:
+                    conn.commit()
+                    raise RuntimeError(regression_block_message(regression_block))
             candidate = conn.execute("SELECT * FROM rule_candidates WHERE id=?", (candidate_id,)).fetchone()
             if candidate is None:
                 raise ValueError("候选规则不存在")
@@ -243,6 +257,10 @@ class RuleReviewLedger:
                     raise ValueError("候选规则最新测试未通过或不完整")
                 # 施工卡B：恢复代次 > 0 时，被批准的金标证据必须已盖章且等于
                 # 当前代次——恢复前的旧金标不能配新审核（发布侧同样核验）
+                if validation_service is None:
+                    # 显式类型收窄（pyright）：versioned+approve 分支必然已
+                    # 构造；None 流入即分支漂移——fail-closed 拒绝，不静默放行
+                    raise RuntimeError("审核账本域服务不可用")
                 _recovery_generation = validation_service.unlock_generation(conn)
                 if _recovery_generation > 0 and validation_service.evidence_stamp(
                         conn, validation["id"], "validation") != _recovery_generation:
@@ -270,6 +288,9 @@ class RuleReviewLedger:
             # 路径不得依赖代次章——盖章机制故障不得连带退回失效，reject 不盖
             # 章、不查章。管理员权限校验在上方事务内，与此无关。
             if self.versioned and decision == "approve":
+                if validation_service is None:
+                    # 显式类型收窄（pyright）：同上——盖章路径不得收到 None
+                    raise RuntimeError("审核账本域服务不可用")
                 validation_service.stamp_evidence(conn, review_id, "review")
             return {"id": review_id, "candidate_id": candidate_id, "candidate_sha256": actual,
                     "reviewer_id": actor["id"], "decision": decision, "reason": reason.strip(),
@@ -304,6 +325,10 @@ class RuleReviewLedger:
             else:
                 result["review"] = None
             if self.versioned:
+                if validation_service is None:
+                    # 显式类型收窄（pyright）：versioned 详情必然已构造账本
+                    # 域服务；None 流入即漂移——fail-closed，不静默降级
+                    raise RuntimeError("候选详情账本域服务不可用")
                 try:
                     current, generation = self._baseline(conn, candidate["category"])
                     if generation != candidate["base_generation"] or hashlib.sha256(current).hexdigest() != candidate["base_sha256"]:
@@ -350,6 +375,10 @@ class RuleReviewLedger:
             else:
                 result["status"] = "本机历史记录"
         if environment_check is not None:
+            if validation_service is None:
+                # 显式类型收窄（pyright）：environment_check 仅在 versioned
+                # 分支产生（服务必然已构造）；None 流入即漂移——fail-closed
+                raise RuntimeError("候选详情账本域服务不可用")
             try:
                 snapshot = RuleSnapshot(environment_check["category"], environment_check["content"], environment_check["sha256"][:12])
                 manifest = current_input_manifest(snapshot)

@@ -115,3 +115,24 @@ def gold_block_state_and_cleanup(conn: sqlite3.Connection, now: float) -> dict[s
                 "alerts": [{"kind": "gold_expired_job_abandoned",
                             "job_id": running[0]}]}
     return None
+
+
+# —— M1 第二块：审核/发布守卫接线（拒绝文案单一来源）——
+
+_REGRESSION_BLOCK_MESSAGES = {
+    "running": "实验回归任务进行中，暂不能审核通过或发布",
+    "expired_abandoned": "过期实验回归任务已标记废弃（提交不是处置），"
+                         "须离线处置后重试",
+    "undisposed_abandoned": "存在未处置的实验回归任务，须先离线处置",
+}
+
+
+def regression_block_message(block: dict[str, Any]) -> str:
+    """审核/发布守卫接线的拒绝文案（与 validate 拒绝文案同一词根，
+    便于测试与运营口径一致；未知形态走兜底文案，不泄露内部细节）。"""
+    fallback = "实验回归任务状态异常，暂不能审核通过或发布"
+    kind = block.get("kind")
+    # 显式类型收窄（pyright）：非 str 的 kind 一律走兜底文案，不静默放行
+    if not isinstance(kind, str):
+        return fallback
+    return _REGRESSION_BLOCK_MESSAGES.get(kind, fallback)
