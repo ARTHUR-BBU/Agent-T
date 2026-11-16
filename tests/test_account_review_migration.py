@@ -533,6 +533,7 @@ def test_migration_preserves_nodeid_baseline_tables_rows_and_triggers(
     account_path, review_path, *_ = source_databases
     scope = "a" * 64
     manifest = "b" * 64
+    candidate = "c" + "0" * 63
     with closing(sqlite3.connect(account_path)) as conn, conn:
         conn.row_factory = sqlite3.Row
         conn.execute("BEGIN IMMEDIATE")
@@ -540,11 +541,12 @@ def test_migration_preserves_nodeid_baseline_tables_rows_and_triggers(
         rule_regression_baseline.ensure_tables(conn)
         rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=scope, input_manifest_sha256=manifest,
+            candidate_sha256=candidate,
             nodeids=["tests/test_a.py::test_one", "tests/test_a.py::test_two"],
             frozen_by="maintenance")
         rule_regression_baseline.record_collected_nodeids(
-            conn, result_id="c" * 32, scope_sha256=scope,
-            input_manifest_sha256=manifest,
+            conn, result_id="d" * 32, scope_sha256=scope,
+            input_manifest_sha256=manifest, candidate_sha256=candidate,
             nodeids=["tests/test_a.py::test_one"])
     expected_digest = rule_regression_baseline.nodeids_digest(
         ["tests/test_a.py::test_one", "tests/test_a.py::test_two"])
@@ -553,14 +555,16 @@ def test_migration_preserves_nodeid_baseline_tables_rows_and_triggers(
                                   maintenance_confirmed=True)
     assert result["created"] is True
     with closing(sqlite3.connect(target / "agent-t.sqlite")) as conn:
-        # 冻结行与落档行完整保留（数据逐表复制 + 哈希核对已在上游）
+        # 冻结行与落档行完整保留（数据逐表复制 + 哈希核对已在上游），
+        # 候选键列随行保留（逐候选键控不因迁移丢失）
         assert conn.execute(
-            "SELECT nodeids_sha256 FROM rule_regression_scope_baseline"
+            "SELECT nodeids_sha256 FROM rule_regression_scope_baseline "
+            "WHERE candidate_sha256=?", (candidate,)
         ).fetchone()[0] == expected_digest
         assert conn.execute(
-            "SELECT result_id,nodeids_sha256 FROM "
+            "SELECT result_id,candidate_sha256 FROM "
             "rule_regression_collected_nodeids WHERE result_id=?",
-            ("c" * 32,)).fetchone()[0] == "c" * 32
+            ("d" * 32,)).fetchone()[1] == candidate
         # 副本触发器生效：直改 UPDATE 被拒（追加防篡改随结构复制）
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("UPDATE rule_regression_scope_baseline "
@@ -575,9 +579,47 @@ def test_migration_preserves_nodeid_baseline_tables_rows_and_triggers(
             conn.execute(
                 "INSERT OR REPLACE INTO rule_regression_collected_nodeids "
                 "(result_id, scope_sha256, input_manifest_sha256, "
-                "nodeids_json, nodeids_sha256, recorded_at) "
-                "VALUES (?,?,?,?,?,?)",
-                ("c" * 32, scope, manifest, "[]",
+                "candidate_sha256, nodeids_json, nodeids_sha256, recorded_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                ("d" * 32, scope, manifest, candidate, "[]",
                  rule_regression_baseline.nodeids_digest([]), 0.0))
         # 运行时同口径核验在副本上通过（结构与触发器完整）
         rule_regression_baseline.ensure_tables(conn)
+
+
+def test_migration_rejects_legacy_baseline_schema(source_databases, tmp_path):
+    """存量库升级 fail-closed（键控变更）：源库用初版两列键基线 DDL +
+    一行存量数据 → 迁移结构核验拒绝（结构不受支持）；**源库字节原样**
+    、目标目录不产生——旧 schema 不自动升级、不破坏数据（离线重建/再
+    冻结流程挂账）。"""
+    import hashlib as _hashlib
+
+    from contextlib import closing
+
+    from app.services import rule_regression_baseline
+    from tests.test_rule_regression_baseline import _LEGACY_BASELINE_DDL
+
+    account_path, review_path, *_ = source_databases
+    legacy_rows = ('["legacy::t"]', rule_regression_baseline.nodeids_digest(
+        ["legacy::t"]))
+    with closing(sqlite3.connect(account_path)) as conn, conn:
+        conn.execute(rule_regression_baseline._COLLECTED_DDL)
+        conn.execute(_LEGACY_BASELINE_DDL)
+        conn.execute(
+            "INSERT INTO rule_regression_scope_baseline VALUES "
+            "(?,?,?,?,?,?)",
+            ("a" * 64, "b" * 64, legacy_rows[0], legacy_rows[1], 0.0,
+             "legacy"))
+    before = _hashlib.sha256(account_path.read_bytes()).hexdigest()
+    target = tmp_path / "new.sqlite"
+    with pytest.raises(ValueError, match="结构不受支持"):
+        create_migrated_copy(account_path, review_path, target,
+                             maintenance_confirmed=True)
+    assert not target.exists(), "拒绝迁移不得产生目标"
+    assert _hashlib.sha256(account_path.read_bytes()).hexdigest() == before, (
+        "源库字节原样（不破坏存量数据）")
+    with closing(sqlite3.connect(account_path)) as conn:
+        row = conn.execute(
+            "SELECT nodeids_json, frozen_by FROM "
+            "rule_regression_scope_baseline").fetchone()
+    assert row == (legacy_rows[0], "legacy"), "存量行原样保留"

@@ -95,13 +95,15 @@ def experiment_env(tmp_path, monkeypatch):
              hashlib.sha256(baseline).hexdigest(), baseline, 1,
              actor_id, time.time()))
         RegressionJobRepository.ensure_repository(conn)
-        # nodeid 冻结基线（清单比对组件）：按合成范围/指纹冻结合成清单
-        # ——服务的开始门与结束比对依赖该行（缺基线=实验拒绝）
+        # nodeid 冻结基线（清单比对组件）：按 (合成范围, 指纹, 候选摘要)
+        # 三元组冻结合成清单——服务的开始门与结束比对依赖该行（缺基线
+        # =实验拒绝；键含候选摘要=不同候选不共用基线）
         rule_regression_baseline.ensure_tables(conn)
         rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=full_regression_scope_digest(("tests",), ()),
-            input_manifest_sha256="f" * 64, nodeids=list(_FAKE_NODEIDS),
-            frozen_by="test")
+            input_manifest_sha256="f" * 64,
+            candidate_sha256=hashlib.sha256(content).hexdigest(),
+            nodeids=list(_FAKE_NODEIDS), frozen_by="test")
     return {"accounts": accounts, "db_path": tmp_path / "accounts.sqlite",
             "admin_token": admin_token, "user_token": user_token,
             "candidate_id": candidate_id, "content": content,
@@ -248,6 +250,7 @@ def test_experiment_success_real_executor_chain(real_chain_env):
             scope_sha256=full_regression_scope_digest(
                 ("tests/test_mini.py",), ()),
             input_manifest_sha256=manifest,
+            candidate_sha256=env["digest"],
             nodeids=["tests/test_mini.py::test_mini"], frozen_by="test")
     outcome = env["service"].run_experiment(env["admin_token"],
                                             env["candidate_id"],

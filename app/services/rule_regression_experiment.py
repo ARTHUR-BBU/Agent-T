@@ -60,7 +60,11 @@
   纹是**候选注入前的原工作树**状态（候选身份由 candidate_sha256 单独
   绑定，键值不可混淆）。开始事务把**基线清单摘要**绑进任务证据；结束
   事务复核摘要——基线中途被覆盖式再冻结（摘要不符）或缺失/损坏 →
-  abandoned（持久阻断）；比对执行器报告的**完整收集集合** vs 冻结清
+  abandoned（持久阻断）。**基线键含候选摘要（M1 键控缺口闭合）**：
+  开始事务以已核验候选行摘要作键查基线（键查得=冻结的候选字节==本次
+  实验候选字节，可验证输入绑定），不同候选不共用基线（候选改变收集
+  集合也必须逐一冻结；若不影响收集，逐候选冻结为安全方向冗余）；
+  结束事务以同三元组重查。比对执行器报告的**完整收集集合** vs 冻结清
   单，缺失/新增/重复任一非空 → 同样 abandoned。任务行只存三份列表与
   两份展示明细（failed/skipped_test_ids）的**有界前缀+摘要+计数+截断
   标记**（result_evidence_json 64KB 有界——完整列表不入任务行；展示
@@ -200,16 +204,21 @@ class RegressionExperimentService:
                 run_params["scope_sha256"] = full_regression_scope_digest(
                     run_params["targets"], run_params["excluded"])
                 # —— nodeid 冻结基线门（实验组件，fail-closed）：开始
-                # 事务内要求 (范围标识, 开始完整指纹) 的服务端**实验对
-                # 照清单**已存在——缺失即拒绝：任务不创建、无阻断泄露、
-                # 无成绩。冻结入口是服务端维护函数（无 HTTP 路由）；
-                # **基线来源审批未实现（挂账）**，冻结内容只能称实验对
-                # 照清单，不得称可信正式基线。键中的完整指纹是**候选注
-                # 入前的原工作树**状态（候选身份另由 candidate_sha256
-                # 绑定，键值不可混淆）。
+                # 事务内要求 (范围标识, 开始完整指纹, **候选摘要**) 三元
+                # 组的服务端**实验对照清单**已存在——缺失即拒绝：任务不
+                # 创建、无阻断泄露、无成绩。键含候选摘要（M1 键控缺口
+                # 闭合）：不同候选不共用基线；摘要来自事务内已核验的候
+                # 选行（_candidate 内容哈希校验），键查得即证明「冻结的
+                # 候选字节 == 本次实验候选字节」。冻结入口是服务端维护
+                # 函数（无 HTTP 路由）；**基线来源审批未实现（挂账）**，
+                # 冻结内容只能称实验对照清单，不得称可信正式基线。
                 rule_regression_baseline.ensure_tables(conn)
+                # 键含候选摘要（M1 键控缺口闭合）：用事务内已核验的候
+                # 选行摘要查基线——键查得即证明「冻结的候选字节 == 本次
+                # 实验候选字节」（可验证输入绑定）；不同候选不共用基线
                 frozen = rule_regression_baseline.get_expected_baseline(
-                    conn, run_params["scope_sha256"], full_start_manifest)
+                    conn, run_params["scope_sha256"], full_start_manifest,
+                    digest)
                 if frozen is None:
                     raise RuntimeError(
                         "范围基线未冻结：nodeid 清单比对无法进行，实验拒绝"
@@ -311,7 +320,8 @@ class RegressionExperimentService:
                 # 用另一份基线放行）。
                 frozen = (
                     rule_regression_baseline.get_expected_baseline(
-                        conn, bound.get("scope_sha256"), full_end_manifest)
+                        conn, bound.get("scope_sha256"), full_end_manifest,
+                        digest)
                     if isinstance(full_end_manifest, str) else None)
                 collected_nodeids = tuple(sorted(set(result.collected_nodeids)))
                 baseline_diff = rule_regression_baseline.compare_nodeids(
@@ -402,6 +412,7 @@ class RegressionExperimentService:
                             conn, result_id=result_id,
                             scope_sha256=str(bound.get("scope_sha256")),
                             input_manifest_sha256=full_end_manifest,
+                            candidate_sha256=digest,
                             nodeids=collected_nodeids)
                 self.accounts._audit(conn, actor["id"],
                                      "run_regression_experiment", candidate_id)

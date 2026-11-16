@@ -91,22 +91,41 @@ def test_freeze_get_roundtrip_and_rejections(experiment_env_fixture):
         rule_regression_baseline.ensure_tables(conn)
         digest = rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=scope, input_manifest_sha256="1" * 64,
+            candidate_sha256="d" * 64,
             nodeids=["b::t", "a::t", "a::t"], frozen_by="maintenance")
         assert digest == rule_regression_baseline.nodeids_digest(
             ["a::t", "b::t"]), "摘要=排序去重列表的 sha256"
         got = rule_regression_baseline.get_expected_nodeids(
-            conn, scope, "1" * 64)
+            conn, scope, "1" * 64, "d" * 64)
         assert got == ("a::t", "b::t"), "读取返回排序去重清单"
+        # 候选键控：错候选查得 None（不共用基线）；另一候选独立冻结
+        assert rule_regression_baseline.get_expected_nodeids(
+            conn, scope, "1" * 64, "e" * 64) is None, "错候选不共用基线"
+        rule_regression_baseline.freeze_expected_nodeids(
+            conn, scope_sha256=scope, input_manifest_sha256="1" * 64,
+            candidate_sha256="e" * 64, nodeids=["c::t"],
+            frozen_by="maintenance")
+        assert rule_regression_baseline.get_expected_nodeids(
+            conn, scope, "1" * 64, "e" * 64) == ("c::t",), "另一候选独立行"
+        assert rule_regression_baseline.get_expected_nodeids(
+            conn, scope, "1" * 64, "d" * 64) == ("a::t", "b::t"), (
+            "原候选基线不受另一候选影响")
         # 空清单拒绝冻结（冻结「什么都不跑」无意义）
         with pytest.raises(ValueError):
             rule_regression_baseline.freeze_expected_nodeids(
                 conn, scope_sha256=scope, input_manifest_sha256="2" * 64,
-                nodeids=[], frozen_by="maintenance")
-        # 非法范围键拒绝
+                candidate_sha256="d" * 64, nodeids=[], frozen_by="maintenance")
+        # 非法范围键/候选摘要拒绝
         with pytest.raises(ValueError):
             rule_regression_baseline.freeze_expected_nodeids(
                 conn, scope_sha256="short", input_manifest_sha256="2" * 64,
-                nodeids=["a::t"], frozen_by="maintenance")
+                candidate_sha256="d" * 64, nodeids=["a::t"],
+                frozen_by="maintenance")
+        with pytest.raises(ValueError):
+            rule_regression_baseline.freeze_expected_nodeids(
+                conn, scope_sha256=scope, input_manifest_sha256="2" * 64,
+                candidate_sha256="tooshort", nodeids=["a::t"],
+                frozen_by="maintenance")
 
 
 def test_corrupt_baseline_fails_closed(experiment_env_fixture):
@@ -122,7 +141,7 @@ def test_corrupt_baseline_fails_closed(experiment_env_fixture):
         rule_regression_baseline.ensure_tables(conn)
         rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=scope, input_manifest_sha256="3" * 64,
-            nodeids=["a::t"], frozen_by="maintenance")
+            candidate_sha256="d" * 64, nodeids=["a::t"], frozen_by="maintenance")
         # 未同步摘要的直改形态（检出上限=摘要未被同步改写；可同步改
         # 摘要的恶意改库不在检出范围，如实挂账外部锚定）
         conn.execute("DROP TRIGGER rule_regression_baseline_no_update")
@@ -133,9 +152,9 @@ def test_corrupt_baseline_fails_closed(experiment_env_fixture):
     with closing(env["accounts"]._connect()) as conn:
         with pytest.raises(RuntimeError, match="冻结清单损坏"):
             rule_regression_baseline.get_expected_nodeids(
-                conn, scope, "3" * 64)
+                conn, scope, "3" * 64, "d" * 64)
         missing = rule_regression_baseline.get_expected_nodeids(
-            conn, scope, "4" * 64)
+            conn, scope, "4" * 64, "d" * 64)
     assert missing is None, "未冻结=缺失（None），与损坏严格区分"
 
 
@@ -475,6 +494,7 @@ def test_large_suite_row_evidence_bounded_and_full_list_persisted(
     with closing(env["accounts"]._connect()) as conn, conn:
         rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=scope, input_manifest_sha256="f" * 64,
+            candidate_sha256=env["digest"],
             nodeids=list(big), frozen_by="test")
     result = dataclasses.replace(_fake_result(env["digest"], passed=True),
                                  collected_nodeids=big)
@@ -523,7 +543,8 @@ def test_triggers_block_update_delete_and_replace(experiment_env_fixture):
         rule_regression_baseline.ensure_tables(conn)
         rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=scope, input_manifest_sha256="5" * 64,
-            nodeids=["a::t"], frozen_by="maintenance")
+            candidate_sha256="d" * 64, nodeids=["a::t"],
+            frozen_by="maintenance")
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("UPDATE rule_regression_scope_baseline "
                          "SET frozen_by='tamper'")
@@ -531,7 +552,8 @@ def test_triggers_block_update_delete_and_replace(experiment_env_fixture):
             conn.execute("DELETE FROM rule_regression_scope_baseline")
         rule_regression_baseline.record_collected_nodeids(
             conn, result_id="r" * 32, scope_sha256=scope,
-            input_manifest_sha256="5" * 64, nodeids=["a::t"])
+            input_manifest_sha256="5" * 64, candidate_sha256="d" * 64,
+            nodeids=["a::t"])
         with pytest.raises(sqlite3.IntegrityError):
             conn.execute("UPDATE rule_regression_collected_nodeids "
                          "SET nodeids_json='[]'")
@@ -543,9 +565,9 @@ def test_triggers_block_update_delete_and_replace(experiment_env_fixture):
             conn.execute(
                 "INSERT OR REPLACE INTO rule_regression_collected_nodeids "
                 "(result_id, scope_sha256, input_manifest_sha256, "
-                "nodeids_json, nodeids_sha256, recorded_at) "
-                "VALUES (?,?,?,?,?,?)",
-                ("r" * 32, scope, "5" * 64,
+                "candidate_sha256, nodeids_json, nodeids_sha256, recorded_at) "
+                "VALUES (?,?,?,?,?,?,?)",
+                ("r" * 32, scope, "5" * 64, "d" * 64,
                  json.dumps(["a::t", "b::t"],
                             ensure_ascii=True, separators=(",", ":")),
                  rule_regression_baseline.nodeids_digest(["a::t", "b::t"]),
@@ -558,13 +580,15 @@ def test_triggers_block_update_delete_and_replace(experiment_env_fixture):
         # 不同 result_id 的追加仍可用
         rule_regression_baseline.record_collected_nodeids(
             conn, result_id="s" * 32, scope_sha256=scope,
-            input_manifest_sha256="5" * 64, nodeids=["a::t"])
+            input_manifest_sha256="5" * 64, candidate_sha256="d" * 64,
+            nodeids=["a::t"])
         # 覆盖式再冻结仍可用（维护语义）
         rule_regression_baseline.freeze_expected_nodeids(
             conn, scope_sha256=scope, input_manifest_sha256="5" * 64,
-            nodeids=["a::t", "b::t"], frozen_by="maintenance")
+            candidate_sha256="d" * 64, nodeids=["a::t", "b::t"],
+            frozen_by="maintenance")
         got = rule_regression_baseline.get_expected_nodeids(
-            conn, scope, "5" * 64)
+            conn, scope, "5" * 64, "d" * 64)
         assert got == ("a::t", "b::t")
 
 
@@ -613,6 +637,7 @@ def test_baseline_replaced_midrun_abandons(experiment_env_fixture,
             rule_regression_baseline.freeze_expected_nodeids(
                 conn, scope_sha256=full_regression_scope_digest(("tests",), ()),
                 input_manifest_sha256="f" * 64,
+                candidate_sha256=env["digest"],
                 nodeids=["tests::replaced-case"], frozen_by="maintenance")
         return _fake_result(env["digest"], passed=True)
 
@@ -627,3 +652,74 @@ def test_baseline_replaced_midrun_abandons(experiment_env_fixture,
         assert conn.execute("SELECT COUNT(*) FROM "
                             "rule_regression_collected_nodeids"
                             ).fetchone()[0] == 0, "废弃收口零收集证据写入"
+
+
+def test_wrong_candidate_baseline_abandons(experiment_env_fixture, monkeypatch):
+    """键控缺口闭合（服务级）：结束只能用**本次候选**的基线——运行中
+    正确候选行被删、只留另一候选（摘要 9*64）的基线（离线卸触发器形
+    态）→ 结束以同三元组（含真实候选摘要）重查得 None → 不得用另一候
+    选的基线放行 → abandoned 持久阻断；零收集证据写入。"""
+    env = experiment_env_fixture
+
+    def swapping_executor(snapshot, *, timeout_seconds):
+        with closing(env["accounts"]._connect()) as conn, conn:
+            conn.execute("DROP TRIGGER rule_regression_baseline_no_delete")
+            conn.execute("DELETE FROM rule_regression_scope_baseline")
+            rule_regression_baseline.freeze_expected_nodeids(
+                conn,
+                scope_sha256=full_regression_scope_digest(("tests",), ()),
+                input_manifest_sha256="f" * 64,
+                candidate_sha256="9" * 64,  # 另一候选的字节摘要
+                nodeids=list(_FAKE_NODEIDS), frozen_by="maintenance")
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression",
+                        swapping_executor)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    with closing(env["accounts"]._connect()) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM "
+                            "rule_regression_collected_nodeids"
+                            ).fetchone()[0] == 0, "废弃收口零收集证据写入"
+
+
+# —— 存量库升级 fail-closed（键控变更） ——
+
+# 初版（c6867ef 前身）基线表 DDL：两列主键、无 candidate_sha256
+_LEGACY_BASELINE_DDL = (
+    "CREATE TABLE rule_regression_scope_baseline ("
+    "scope_sha256 TEXT NOT NULL CHECK(length(scope_sha256)=64), "
+    "input_manifest_sha256 TEXT NOT NULL "
+    "CHECK(length(input_manifest_sha256)=64), "
+    "nodeids_json TEXT NOT NULL CHECK(length(nodeids_json) BETWEEN 2 AND "
+    "2097152), "
+    "nodeids_sha256 TEXT NOT NULL CHECK(length(nodeids_sha256)=64), "
+    "frozen_at REAL NOT NULL, "
+    "frozen_by TEXT NOT NULL CHECK(length(frozen_by) BETWEEN 1 AND 128), "
+    "PRIMARY KEY (scope_sha256, input_manifest_sha256))"
+)
+
+
+def test_legacy_baseline_schema_fails_closed(tmp_path):
+    """存量库（初版两列键 schema）fail-closed：ensure_tables 逐字比对
+    拒绝（需离线核查）——**任何写入前拒绝**；旧行原样保留（本块不自
+    动升级、不删除不改写存量数据；离线重建/再冻结流程挂账）。"""
+    with closing(sqlite3.connect(tmp_path / "legacy.sqlite")) as conn, conn:
+        conn.execute(_LEGACY_BASELINE_DDL)
+        conn.execute(rule_regression_baseline._COLLECTED_DDL)
+        conn.execute(
+            "INSERT INTO rule_regression_scope_baseline VALUES "
+            "(?, ?, ?, ?, ?, ?)",
+            ("a" * 64, "b" * 64, '["legacy::t"]',
+             rule_regression_baseline.nodeids_digest(["legacy::t"]),
+             0.0, "legacy"))
+        with pytest.raises(RuntimeError, match="定义不符或缺失"):
+            rule_regression_baseline.ensure_tables(conn)
+        # 旧行原样保留（零改写）
+        row = conn.execute(
+            "SELECT nodeids_json, frozen_by FROM "
+            "rule_regression_scope_baseline").fetchone()
+        assert row == ('["legacy::t"]', "legacy")

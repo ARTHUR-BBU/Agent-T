@@ -16,14 +16,16 @@
   交的锚定均不存在——本组件只提供存储 + 摘要 + 比对原语，冻结内容
   只能称「**实验对照清单**」，不得称「可信正式基线」，不得作为任何
   正式通过依据；组件整体为**实验性质**。
-- **键值口径与候选身份的真实关系（如实，独立审核修正）**：基线键中
-  的 input_manifest_sha256 是**候选注入前的原工作树完整指纹**，标识
-  「实验时的输入环境」；候选身份由任务行 candidate_sha256（append-
-  only 候选表摘要）**单独绑定**。基线锚定的是「该输入环境下应跑哪些
-  测试」，**不锚定候选本身**：同一工作树状态可被不同候选复用同一基
-  线（前提是候选不影响 pytest 收集集合——若候选会改变收集，此键设计
-  无法检出，**该情形未覆盖，挂账**）；不同工作树状态各自需要冻结。
-  两者不可混用（工作树指纹 ≠ 候选字节摘要）。
+- **键值口径（M1 键控缺口闭合）**：基线键 = (范围标识, **候选注入前
+  的原工作树完整指纹**, **候选摘要**) 三元组——锚定「该输入环境下、
+  该候选字节」的必跑集合。候选摘要入键（独立审核缺口修复）：不同候
+  选**不共用**基线——即使候选会改变 pytest 收集集合，也必须逐一冻结
+  才能开跑（无候选键冻结入口不存在）；冻结时的候选摘要由实验开始事
+  务用事务内已核验的候选行摘要作为键查询——键查得即证明「冻结的候选
+  字节 == 本次实验候选字节」（可验证输入绑定），结束事务以同三元组
+  重查+清单摘要复核。若候选不影响收集集合，逐候选冻结属**安全方向
+  的冗余**（如实记录）。工作树指纹与候选摘要语义不同（环境状态 vs
+  候选字节），列名已区分，不可混用。
 - **摘要核验只防偶然损坏，不防恶意改库（独立审核修正，更正此前声称
   ）**：行内摘要的检出能力限于摘要未被同步改写的损坏/误操作（位翻转
   /部分写入/改内容忘改摘要）；**离线直改者可同时改写内容与摘要并卸
@@ -37,6 +39,15 @@
   默认 recursive_triggers=0 下 REPLACE 内部删除不触发 DELETE 触发器
   ，故须 BEFORE INSERT 存在性检查补强）均被触发器拒绝。触发器同样可
   被离线卸除——防线口径同上，不声称防恶意改库。
+- **存量库升级/迁移 fail-closed（键控变更）**：本表结构较初版新增
+  candidate_sha256 键列——旧 schema 库在 `ensure_tables` 逐字比对处
+  RuntimeError（需离线核查），任何写入前拒绝，**旧行原样保留**（不
+  自动升级、不删除不改写存量数据；**旧结构迁移必须另行设计**——本
+  模块只有 fail-closed 拒绝，没有升级/转换代码）；迁移参考 DDL 与本
+  模块常量同源，旧 schema 源库被迁移结构核验拒绝（独立复核已用真实
+  初版代码创建旧表+历史行实证：运行时与迁移均拒绝、源库 SHA256 不
+  变、无目标产生）。**存量存在与否未经盘点**——不得断言旧结构库不
+  存在。
 - 结构防线（独立审核修正）：两表**成对**存在，表与触发器定义与可信
   DDL 逐字比对（折叠空白），未知触发器拒绝——结构损坏 fail-closed，
   不自动补装。
@@ -70,12 +81,13 @@ _BASELINE_DDL = (
     "scope_sha256 TEXT NOT NULL CHECK(length(scope_sha256)=64), "
     "input_manifest_sha256 TEXT NOT NULL "
     "CHECK(length(input_manifest_sha256)=64), "
+    "candidate_sha256 TEXT NOT NULL CHECK(length(candidate_sha256)=64), "
     "nodeids_json TEXT NOT NULL CHECK(length(nodeids_json) BETWEEN 2 AND "
     f"{_NODEIDS_JSON_MAX_BYTES}), "
     "nodeids_sha256 TEXT NOT NULL CHECK(length(nodeids_sha256)=64), "
     "frozen_at REAL NOT NULL, "
     "frozen_by TEXT NOT NULL CHECK(length(frozen_by) BETWEEN 1 AND 128), "
-    "PRIMARY KEY (scope_sha256, input_manifest_sha256))"
+    "PRIMARY KEY (scope_sha256, input_manifest_sha256, candidate_sha256))"
 )
 _COLLECTED_DDL = (
     f"CREATE TABLE IF NOT EXISTS {_COLLECTED_TABLE} ("
@@ -84,6 +96,7 @@ _COLLECTED_DDL = (
     "scope_sha256 TEXT NOT NULL CHECK(length(scope_sha256)=64), "
     "input_manifest_sha256 TEXT NOT NULL "
     "CHECK(length(input_manifest_sha256)=64), "
+    "candidate_sha256 TEXT NOT NULL CHECK(length(candidate_sha256)=64), "
     "nodeids_json TEXT NOT NULL CHECK(length(nodeids_json) BETWEEN 2 AND "
     f"{_NODEIDS_JSON_MAX_BYTES}), "
     "nodeids_sha256 TEXT NOT NULL CHECK(length(nodeids_sha256)=64), "
@@ -268,26 +281,31 @@ def _validate_nodeids(nodeids: Sequence[Any]) -> list[str]:
     return sorted(set(nodeids))
 
 
-def _validate_keys(scope_sha256: Any, input_manifest_sha256: Any) -> None:
+def _validate_keys(scope_sha256: Any, input_manifest_sha256: Any,
+                   candidate_sha256: Any) -> None:
     if not isinstance(scope_sha256, str) or len(scope_sha256) != 64:
         raise ValueError("范围标识无效")
     if (not isinstance(input_manifest_sha256, str)
             or len(input_manifest_sha256) != 64):
         raise ValueError("输入指纹无效（须为候选注入前的原工作树完整指纹，"
                          "不可用候选字节摘要替代）")
+    if not isinstance(candidate_sha256, str) or len(candidate_sha256) != 64:
+        raise ValueError("候选摘要无效（逐候选键控必填，无缺省入口）")
 
 
 def freeze_expected_nodeids(conn: sqlite3.Connection, *,
                             scope_sha256: str,
                             input_manifest_sha256: str,
+                            candidate_sha256: str,
                             nodeids: Sequence[Any],
                             frozen_by: str) -> str:
     """服务端维护入口（无 HTTP 路由；**来源审批未实现**——冻结内容只
-    能称实验对照清单，挂账）：冻结预期必跑清单。INSERT OR REPLACE 覆
-    盖旧冻结（覆盖行为本身无审批，挂账；实验服务以开始绑定摘要+结束
-    复核拦截中途覆盖）；摘要由本模块服务端计算，调用方无法注入摘要；
-    空清单拒绝（冻结「什么都不跑」无意义）。"""
-    _validate_keys(scope_sha256, input_manifest_sha256)
+    能称实验对照清单，挂账）：冻结预期必跑清单。**候选摘要必填**（键
+    控缺口闭合：不同候选不共用基线，无缺省入口）。INSERT OR REPLACE
+    覆盖同键旧冻结（覆盖行为本身无审批，挂账；实验服务以开始绑定摘要
+    +结束复核拦截中途覆盖）；摘要由本模块服务端计算，调用方无法注入
+    摘要；空清单拒绝（冻结「什么都不跑」无意义）。"""
+    _validate_keys(scope_sha256, input_manifest_sha256, candidate_sha256)
     if not isinstance(frozen_by, str) or not 1 <= len(frozen_by) <= 128:
         raise ValueError("冻结人无效")
     cleaned = _validate_nodeids(nodeids)
@@ -297,25 +315,28 @@ def freeze_expected_nodeids(conn: sqlite3.Connection, *,
     digest = nodeids_digest(cleaned)
     conn.execute(
         f"INSERT OR REPLACE INTO {_BASELINE_TABLE} "
-        "(scope_sha256, input_manifest_sha256, nodeids_json, nodeids_sha256, "
-        "frozen_at, frozen_by) VALUES (?,?,?,?,?,?)",
-        (scope_sha256, input_manifest_sha256, payload, digest, time.time(),
-         frozen_by))
+        "(scope_sha256, input_manifest_sha256, candidate_sha256, "
+        "nodeids_json, nodeids_sha256, frozen_at, frozen_by) "
+        "VALUES (?,?,?,?,?,?,?)",
+        (scope_sha256, input_manifest_sha256, candidate_sha256, payload,
+         digest, time.time(), frozen_by))
     return digest
 
 
 def get_expected_baseline(conn: sqlite3.Connection, scope_sha256: str,
-                          input_manifest_sha256: str
+                          input_manifest_sha256: str,
+                          candidate_sha256: str
                           ) -> dict[str, Any] | None:
-    """读取冻结基线：{"nodeids": 排序去重元组, "nodeids_sha256": 摘要}；
-    不存在返回 None；行损坏（摘要不符/结构无效）fail-closed 抛
-    RuntimeError——不静默当缺失（缺失=未冻结，损坏=库被绕开本模块改
-    动）。"""
-    _validate_keys(scope_sha256, input_manifest_sha256)
+    """读取冻结基线（键含候选摘要——**错候选查得 None，不共用基线**）：
+    返回 {"nodeids": 排序去重元组, "nodeids_sha256": 摘要}；不存在返
+    回 None；行损坏（摘要不符/结构无效）fail-closed 抛 RuntimeError——
+    不静默当缺失（缺失=未冻结，损坏=库被绕开本模块改动）。"""
+    _validate_keys(scope_sha256, input_manifest_sha256, candidate_sha256)
     row = conn.execute(
         f"SELECT nodeids_json, nodeids_sha256 FROM {_BASELINE_TABLE} "
-        "WHERE scope_sha256=? AND input_manifest_sha256=?",
-        (scope_sha256, input_manifest_sha256)).fetchone()
+        "WHERE scope_sha256=? AND input_manifest_sha256=? "
+        "AND candidate_sha256=?",
+        (scope_sha256, input_manifest_sha256, candidate_sha256)).fetchone()
     if row is None:
         return None
     try:
@@ -332,33 +353,36 @@ def get_expected_baseline(conn: sqlite3.Connection, scope_sha256: str,
 
 
 def get_expected_nodeids(conn: sqlite3.Connection, scope_sha256: str,
-                         input_manifest_sha256: str) -> tuple[str, ...] | None:
+                         input_manifest_sha256: str,
+                         candidate_sha256: str) -> tuple[str, ...] | None:
     """兼容入口：仅返回冻结清单（摘要见 get_expected_baseline）。"""
-    baseline = get_expected_baseline(conn, scope_sha256, input_manifest_sha256)
+    baseline = get_expected_baseline(conn, scope_sha256, input_manifest_sha256,
+                                     candidate_sha256)
     return None if baseline is None else baseline["nodeids"]
 
 
 def record_collected_nodeids(conn: sqlite3.Connection, *, result_id: str,
                              scope_sha256: str,
                              input_manifest_sha256: str,
+                             candidate_sha256: str,
                              nodeids: Sequence[Any]) -> str:
     """完整收集集合追加落档（result_id 主键 → 一次成绩至多一份集合；
     追加式触发器拒绝 UPDATE/DELETE 与同 result_id 覆盖——含 INSERT OR
     REPLACE，默认 recursive_triggers=0 下 REPLACE 绕过 DELETE 触发器，
-    由 BEFORE INSERT 存在性检查拦截）。允许空集合（如实记录「未收
-    集」）。"""
+    由 BEFORE INSERT 存在性检查拦截）。候选摘要必填（落档行自描述候选
+    身份，审计可脱离任务行核对）。允许空集合（如实记录「未收集」）。"""
     if not isinstance(result_id, str) or not 1 <= len(result_id) <= 64:
         raise ValueError("成绩标识无效")
-    _validate_keys(scope_sha256, input_manifest_sha256)
+    _validate_keys(scope_sha256, input_manifest_sha256, candidate_sha256)
     cleaned = _validate_nodeids(nodeids)
     payload = json.dumps(cleaned, ensure_ascii=True, separators=(",", ":"))
     digest = nodeids_digest(cleaned)
     conn.execute(
         f"INSERT INTO {_COLLECTED_TABLE} "
-        "(result_id, scope_sha256, input_manifest_sha256, nodeids_json, "
-        "nodeids_sha256, recorded_at) VALUES (?,?,?,?,?,?)",
-        (result_id, scope_sha256, input_manifest_sha256, payload, digest,
-         time.time()))
+        "(result_id, scope_sha256, input_manifest_sha256, candidate_sha256, "
+        "nodeids_json, nodeids_sha256, recorded_at) VALUES (?,?,?,?,?,?,?)",
+        (result_id, scope_sha256, input_manifest_sha256, candidate_sha256,
+         payload, digest, time.time()))
     return digest
 
 
