@@ -140,6 +140,14 @@
     } catch (error) { messageError(error); }
     finally { $("account-reset-password").value = ""; $("account-reset-admin-password").value = ""; }
   });
+  // 返回账户工作台（boss 指令：避免用户只能浏览器后退）——**仅当服务端
+  // workspace_available 为 true 时显示**：该字段与 GET / 的页面判定同源
+  // （同一 enabled() 五开关口径）。capability.available 只证明账户管理
+  // 可用，五开关不全时首页是旧共享页——不得用它代替（独立审核阻断）。
+  $("btn-back-workspace").addEventListener("click", () => { window.location.href = "/"; });
   window.AgentLocalAccounts = {request, user: () => session && session.user};
-  request("/capability").then((result) => show("btn-local-accounts", result.available === true)).catch(() => {});
+  request("/capability").then((result) => {
+    show("btn-local-accounts", result.available === true);
+    show("btn-back-workspace", result.workspace_available === true);
+  }).catch(() => {});
 })();

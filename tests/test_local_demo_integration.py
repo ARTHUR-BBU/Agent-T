@@ -109,10 +109,14 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
     base_url = f"http://127.0.0.1:{port}"
     try:
         _wait_health(proc, base_url)
-        # capability：账户试验可用，但明确不误称合同已全面隔离
+        # capability：账户试验可用，但明确不误称合同已全面隔离；
+        # workspace_available 与 GET / 同源（enabled() 五开关）——本用例
+        # 五开关全开必须为 True（阻断修复后新增字段，不再整字典相等断言）
         with urllib.request.urlopen(base_url + "/api/local-accounts/capability", timeout=5) as response:
             capability = json.loads(response.read())
-        assert capability == {"available": True, "protects_contracts": False}
+        assert capability["available"] is True
+        assert capability["protects_contracts"] is False
+        assert capability["workspace_available"] is True
         context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
 

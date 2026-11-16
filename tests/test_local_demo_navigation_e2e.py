@@ -1,0 +1,405 @@
+# -*- coding: utf-8 -*-
+"""M0 演示导航 E2E（Playwright + Chromium；真实账户模式子进程服务）。
+
+施工卡（boss 指令）：首页→账户工作台的入口已真实具备（演示全环境
+`GET /` 直接服务 owned_workspace.html，main.py index()）——**不臆造
+导航改动**；本文件把它变成**可重复的浏览器证明**：
+
+1. `/` 即账户工作台：标题「本机账户试用」+ 登录表单可见 + **清晰提示
+   条**含「正式发布尚不可用」「合同账户隔离与真实网络外发尚未完整
+   验证」（M0 清单②的三项能力边界，工作台侧）；
+2. 登录 alice → 工作台可见（退出按钮出现）；
+3. 「账户与规则管理」→ `/account-management`（index.html 外壳）→
+   「账户管理试用」按钮可见（/capability available）→ 打开对话框 →
+   隔离警示原文可见 → 关闭；
+4. 会话经共享 Cookie 恢复 →「规则审核试用」按钮出现 → 打开对话框 →
+   「不能在此发布新规则」警示可见（发布尚不可用的管理页侧提示）；
+5. 管理页「返回账户工作台」链接：点击回到首页且会话保持——用户不再
+   只能靠浏览器后退。**显示条件 = 服务端 workspace_available**（与
+   GET / 同一 enabled() 五开关判定；capability.available 只证明账户
+   管理可用，不得代替——独立审核阻断）；
+6. 接口正例：capability 携带 workspace_available=True；
+7. 接口+浏览器负例（**五开关不全的真实对照服务器**）：首页为旧共享页
+   + workspace_available 非 true + 管理页不显示返回按钮（不得误导）。
+
+如实边界：管理页**无返回工作台链接**（演示用浏览器后退，见
+docs/local-demo-script-20261116.md）——本测试不掩盖该事实也不掩盖
+其他导航缺口；诊断先行：失败时全量输出 JS 异常/console error/非 2xx
+响应/uvicorn 日志尾。依赖 playwright+chromium，未安装整体 skip。
+全程合成临时数据；不调用真实模型/外部网络。
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+import urllib.request
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+pw = pytest.importorskip("playwright", reason="需要 pip install playwright")
+from playwright.sync_api import sync_playwright  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[1]
+_ENV_WHITELIST = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
+                  "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES",
+                  "PROGRAMDATA", "USERPROFILE")
+
+_SERVER_ENV_TEMPLATE = {
+    "OWNED_LLM_EXECUTION": "1",
+    "ACCOUNT_LOCAL_ENABLED": "1",
+    "CONTRACT_ACCOUNT_READ_TRIAL": "1",
+    "CONTRACT_ACCOUNT_UPLOAD_TRIAL": "1",
+    "RULE_EXECUTION_DB_TRIAL": "1",
+}
+
+# 种子：管理员 + 演示用户 + 试验规则基线（RULE_EXECUTION_DB_TRIAL=1 时
+# 工作台 /api/categories 走库内版本，缺基线 503——沿 owned E2E 首轮教训）。
+# 纯导航测试：不种合同行（历史列表为空即可）。
+_SEED_SCRIPT = '''
+import os, sys
+base, root = sys.argv[1], sys.argv[2]
+for key, value in {
+    "OWNED_LLM_EXECUTION": "1", "ACCOUNT_LOCAL_ENABLED": "1",
+    "CONTRACT_ACCOUNT_READ_TRIAL": "1", "CONTRACT_ACCOUNT_UPLOAD_TRIAL": "1",
+    "RULE_EXECUTION_DB_TRIAL": "1", "ACCOUNT_DB_PATH": base + "/account.sqlite",
+    "STORE_DB_PATH": base + "/legacy-shared.sqlite",
+}.items():
+    os.environ[key] = value
+sys.path.insert(0, root)
+
+from app.services.account_store import AccountStore
+from app.services.checklist import list_categories
+from app.services.rule_snapshot import capture_rule_snapshot
+from app.services.rule_versions import RuleVersionStore
+from tests.helpers import create_active_account
+
+account_db = os.path.abspath(os.environ["ACCOUNT_DB_PATH"])
+accounts = AccountStore(account_db)
+accounts.bootstrap_admin("admin-user", "系统管理员", "bootstrap-admin-pass")
+admin_token = accounts.login("admin-user", "bootstrap-admin-pass")
+create_active_account(accounts, admin_token, "alice", "甲演示用户",
+                      "alice-owner-pass-123", "user")
+rules = RuleVersionStore(accounts)
+for category in list_categories():
+    rules.initialize(admin_token, category["id"],
+                     capture_rule_snapshot(category["id"]).config_bytes)
+print('{"ok": true}')
+'''
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _server_env(base: Path) -> dict[str, str]:
+    """白名单环境（卫生措施；非网络/文件系统沙箱——不声称服务进程绝无
+    网络/文件访问）。"""
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() in _ENV_WHITELIST}
+    env["PYTHONPATH"] = str(ROOT)
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUTF8"] = "1"
+    env["ACCOUNT_DB_PATH"] = str(base / "account.sqlite")
+    env["STORE_DB_PATH"] = str(base / "legacy-shared.sqlite")
+    env.update(_SERVER_ENV_TEMPLATE)
+    return env
+
+
+_RUNTIME: dict[str, Path] = {}
+
+
+@pytest.fixture(scope="module")
+def demo_env(tmp_path_factory) -> Path:
+    return tmp_path_factory.mktemp("local-demo-nav-e2e")
+
+
+@pytest.fixture(scope="module")
+def seed(demo_env: Path) -> None:
+    script = demo_env / "seed.py"
+    script.write_text(_SEED_SCRIPT, encoding="utf-8")
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", str(script), str(demo_env), str(ROOT)],
+        capture_output=True, text=True, encoding="utf-8", timeout=180,
+        cwd=str(ROOT), env=_server_env(demo_env))
+    assert proc.returncode == 0, (
+        f"种子进程失败 rc={proc.returncode}\n{proc.stdout[-1000:]}\n"
+        f"{proc.stderr[-2000:]}")
+
+
+@pytest.fixture(scope="module")
+def base_url(demo_env: Path, seed: None) -> Iterator[str]:
+    url = proc = None
+    last_err = ""
+    for _attempt in range(3):
+        port = _free_port()
+        url = f"http://127.0.0.1:{port}"
+        log_path = demo_env / f"uvicorn_{port}.log"
+        with log_path.open("w", encoding="utf-8") as log_file:
+            proc = subprocess.Popen(
+                [sys.executable, "-m", "uvicorn", "app.main:app",
+                 "--port", str(port), "--log-level", "warning"],
+                cwd=str(ROOT), env=_server_env(demo_env),
+                stdout=subprocess.DEVNULL, stderr=log_file)
+        _RUNTIME["uvicorn_log"] = log_path
+        deadline = time.time() + 45
+        ready = False
+        while time.time() < deadline:
+            try:
+                with urllib.request.urlopen(f"{url}/health", timeout=2) as r:
+                    if r.status == 200:
+                        ready = True
+                        break
+            except OSError:
+                time.sleep(0.3)
+        if ready:
+            break
+        proc.terminate()
+        proc.wait(timeout=5)
+        last_err = log_path.read_text(encoding="utf-8", errors="replace")[-800:]
+    else:
+        pytest.fail(f"演示导航 E2E 服务 3 次未就绪，uvicorn 日志尾部：\n{last_err}")
+    yield url
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+@pytest.fixture(scope="module")
+def partial_url(demo_env: Path) -> Iterator[str]:
+    """负向对照：**五开关不全**（去掉 RULE_EXECUTION_DB_TRIAL）的真实
+    服务器——首页必须是旧共享页；不需要种子（纯静态+capability）。"""
+    env = _server_env(demo_env)
+    env.pop("RULE_EXECUTION_DB_TRIAL", None)
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}"
+    log_path = demo_env / f"uvicorn_partial_{port}.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "uvicorn", "app.main:app",
+             "--port", str(port), "--log-level", "warning"],
+            cwd=str(ROOT), env=env,
+            stdout=subprocess.DEVNULL, stderr=log_file)
+    _RUNTIME["uvicorn_log_partial"] = log_path
+    deadline = time.time() + 45
+    ready = False
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=2) as r:
+                if r.status == 200:
+                    ready = True
+                    break
+        except OSError:
+            time.sleep(0.3)
+    if not ready:
+        proc.terminate()
+        proc.wait(timeout=5)
+        pytest.fail("五开关不全对照服务未就绪：\n"
+                    + log_path.read_text(encoding="utf-8", errors="replace")[-800:])
+    yield url
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+
+
+@pytest.fixture(scope="module")
+def pw_browser():
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        yield browser
+        browser.close()
+
+
+def _diagnostics(js_errors: list[str], console_errors: list[dict],
+                 bad_responses: list[dict]) -> str:
+    lines = [f"JS 异常：{js_errors}"]
+    lines += [f"console error：{entry}" for entry in console_errors]
+    lines += [f"非 2xx 响应：{entry}" for entry in bad_responses]
+    log = _RUNTIME.get("uvicorn_log")
+    if log is not None and log.is_file():
+        lines.append("uvicorn 日志尾部："
+                     + log.read_text(encoding="utf-8", errors="replace")[-600:])
+    return "\n".join(lines)
+
+
+@pytest.fixture()
+def page(pw_browser, base_url):
+    context = pw_browser.new_context()
+    page = context.new_page()
+    js_errors: list[str] = []
+    console_errors: list[dict] = []
+    bad_responses: list[dict] = []
+    page.on("pageerror", lambda exc: js_errors.append(str(exc)))
+    page.on("console", lambda msg: console_errors.append(
+        {"text": msg.text, "location": msg.location}) if msg.type == "error" else None)
+    page.on("response", lambda res: bad_responses.append(
+        {"url": res.url, "status": res.status}) if res.status >= 300 else None)
+    page._demo_diag = (js_errors, console_errors, bad_responses)   # type: ignore[attr-defined]
+    yield page
+    context.close()
+
+
+def _fail(page, message: str):
+    js_errors, console_errors, bad_responses = page._demo_diag
+    raise AssertionError(f"{message}\n{_diagnostics(js_errors, console_errors, bad_responses)}")
+
+
+def test_homepage_is_owned_workspace_with_boundary_notice(page, base_url):
+    """首页（演示全环境）= 账户工作台：登录表单可见 + 三项能力边界提示
+    （发布尚不可用 / 隔离未完整验证 / 真实外发未完整验证）原文可见。"""
+    page.goto(base_url + "/")
+    try:
+        assert "本机账户试用" in page.title(), "演示环境首页必须直接是账户工作台"
+        assert page.locator("#login").is_visible(), "首页应直接呈现工作台登录表单"
+        notice = page.locator(".owned-notice")
+        assert notice.is_visible(), "工作台顶部能力边界提示条必须可见"
+        text = notice.inner_text()
+        assert "正式发布尚不可用" in text, "提示条必须明确「发布尚不可用」"
+        assert "合同账户隔离与真实网络外发尚未完整验证" in text, (
+            "提示条必须明确「隔离与真实外发尚未完整验证」")
+    except AssertionError as exc:
+        _fail(page, str(exc))
+
+
+def test_login_then_workspace_visible(page, base_url):
+    page.goto(base_url + "/")
+    try:
+        page.fill("#username", "alice")
+        page.fill("#password", "alice-owner-pass-123")
+        page.click("#login button[type=submit]")
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        assert page.locator("#logout").is_visible(), "登录后必须出现退出入口"
+        assert page.locator(".owned-notice").is_visible(), (
+            "登录后能力边界提示条仍必须常驻")
+    except AssertionError as exc:
+        _fail(page, str(exc))
+
+
+def test_workspace_to_management_page_navigation(page, base_url):
+    """工作台 →「账户与规则管理」→ /account-management →「账户管理试用」
+    可见（/capability available）→ 隔离警示原文可见。"""
+    page.goto(base_url + "/")
+    try:
+        page.fill("#username", "alice")
+        page.fill("#password", "alice-owner-pass-123")
+        page.click("#login button[type=submit]")
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.click("a[href='/account-management']")
+        page.wait_for_url("**/account-management", timeout=10000)
+        assert "合同审查" in page.title(), "管理页应为本机审查工作台外壳"
+        accounts_btn = page.locator("#btn-local-accounts")
+        assert accounts_btn.is_visible(), (
+            "「账户管理试用」入口必须显示（/capability available）")
+        accounts_btn.click()
+        page.wait_for_selector("#account-dialog[open]", timeout=10000)
+        warning = page.locator("#account-dialog .account-warning").first
+        assert warning.is_visible(), "账户对话框的隔离警示必须可见"
+        assert "尚未按账户隔离" in warning.inner_text(), (
+            "隔离警示必须保留原文（不夸大隔离完成度）")
+        page.click("#account-close")
+    except AssertionError as exc:
+        _fail(page, str(exc))
+
+
+def test_rule_review_entry_and_no_publish_notice(page, base_url):
+    """共享 Cookie 会话恢复后「规则审核试用」出现 → 打开对话框 →
+    「不能在此发布新规则」警示可见（发布尚不可用的管理页侧提示）。"""
+    page.goto(base_url + "/")
+    try:
+        page.fill("#username", "alice")
+        page.fill("#password", "alice-owner-pass-123")
+        page.click("#login button[type=submit]")
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.click("a[href='/account-management']")
+        page.wait_for_url("**/account-management", timeout=10000)
+        # 会话恢复链路（演示真实路径）：打开账户对话框触发 /session →
+        # renderSession → rules_review 同步 →「规则审核试用」显示
+        page.click("#btn-local-accounts")
+        page.wait_for_selector("#account-dialog[open]", timeout=10000)
+        page.wait_for_selector("#account-identity:not(:empty)", timeout=10000)
+        assert "普通用户" in page.locator("#account-identity").inner_text(), (
+            "管理页应经共享 Cookie 恢复 alice 会话")
+        page.click("#account-close")
+        review_btn = page.locator("#btn-rule-review")
+        assert review_btn.is_visible(), "登录用户必须能看到「规则审核试用」入口"
+        review_btn.click()
+        page.wait_for_selector("#rule-review-dialog[open]", timeout=10000)
+        warning = page.locator("#rule-review-dialog .account-warning").first
+        assert warning.is_visible(), "规则审核对话框的能力边界警示必须可见"
+        assert "不会改变现有审查规则" in warning.inner_text()
+        section = page.locator("#rule-release-section")
+        if section.is_visible():
+            assert "不能在此发布新规则" in section.inner_text(), (
+                "发布区提示必须明确「不能在此发布新规则」")
+    except AssertionError as exc:
+        _fail(page, str(exc))
+
+
+def test_management_back_link_returns_to_workspace(page, base_url):
+    """管理页「返回账户工作台」（仅账户模式可用 /capability 时显示）：
+    点击回到首页、会话保持（工作台可见）——用户不再只能浏览器后退。
+    如实边界：落点 `/` 在演示全环境 = 账户工作台；五开关未全开时首页
+    可能是旧共享页（演示说明第一节核对开关）。"""
+    page.goto(base_url + "/")
+    try:
+        page.fill("#username", "alice")
+        page.fill("#password", "alice-owner-pass-123")
+        page.click("#login button[type=submit]")
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.click("a[href='/account-management']")
+        page.wait_for_url("**/account-management", timeout=10000)
+        back = page.locator("#btn-back-workspace")
+        assert back.is_visible(), "账户模式可用时必须显示「返回账户工作台」入口"
+        back.click()
+        page.wait_for_url(base_url + "/", timeout=10000)
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        assert page.locator("#logout").is_visible(), "返回首页后会话必须保持"
+    except AssertionError as exc:
+        _fail(page, str(exc))
+
+
+def test_capability_reports_workspace_availability(base_url):
+    """接口正例：演示全环境 capability 必须带 workspace_available=True
+    （与 GET / 同一 enabled() 判定，前端返回按钮的唯一显示依据）。"""
+    with urllib.request.urlopen(base_url + "/api/local-accounts/capability",
+                                timeout=10) as res:
+        data = json.loads(res.read().decode("utf-8"))
+    assert data.get("available") is True
+    assert data.get("workspace_available") is True, (
+        "workspace_available 必须与 GET / 同源（enabled() 五开关判定）")
+
+
+def test_back_link_hidden_when_workspace_disabled(page, partial_url):
+    """接口+浏览器负例：五开关不全时——
+    ① capability 的 workspace_available 非 true；
+    ② GET / 是旧共享页（不含工作台标识）；
+    ③ 管理页**不显示**返回按钮（不得指向旧共享首页误导用户）。"""
+    with urllib.request.urlopen(
+            partial_url + "/api/local-accounts/capability", timeout=10) as res:
+        data = json.loads(res.read().decode("utf-8"))
+    assert data.get("workspace_available") is not True, (
+        "五开关不全时 workspace_available 必须为 False")
+    with urllib.request.urlopen(partial_url + "/", timeout=10) as res:
+        body = res.read().decode("utf-8")
+    assert "本机账户试用" not in body, "五开关不全时首页必须是旧共享页"
+    page.goto(partial_url + "/account-management")
+    try:
+        # 先等同一 capability 回调把「账户管理试用」显示出来——证明响应
+        # 已到达并被处理，再断言返回按钮隐藏（防初始 hidden 假通过）
+        page.wait_for_selector("#btn-local-accounts:not(.hidden)", timeout=10000)
+        back = page.locator("#btn-back-workspace")
+        assert back.is_hidden(), (
+            "workspace_available 非 true 时必须隐藏返回工作台按钮（不得指向旧共享首页）")
+    except AssertionError as exc:
+        _fail(page, str(exc))

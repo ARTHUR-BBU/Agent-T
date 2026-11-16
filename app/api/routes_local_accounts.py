@@ -100,9 +100,19 @@ def _csrf(accounts: AccountStore, request: Request) -> str:
 def capability(request: Request):
     try:
         _guard(request)
+        available = True
     except HTTPException:
         return {"available": False, "protects_contracts": False}
-    return {"available": True, "protects_contracts": False}
+    # workspace_available 必须与 GET / 的页面判定**同源**（同一
+    # owned_review_maintenance.enabled() 五开关口径）：available 只证明
+    # 账户管理可用，五开关不全时首页是旧共享页——前端「返回工作台」
+    # 入口仅认本字段，不得用 available 代替（独立审核阻断）。
+    # enabled() 内部 import 本模块的 _database_path——函数内延迟导入
+    # 避免循环依赖。
+    from app.services.owned_review_maintenance import enabled
+
+    return {"available": available, "protects_contracts": False,
+            "workspace_available": bool(enabled())}
 
 
 @router.post("/login")
