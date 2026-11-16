@@ -30,6 +30,11 @@ from app.services.rule_validation_guard import require_validation_ready
 _ROOT = Path(__file__).resolve().parents[2]
 _MANIFEST_MAX_FILES = 20_000
 _MANIFEST_MAX_BYTES = 512 * 1024 * 1024
+# 发布认可的完整回归 scope（精确匹配）：scope 不是本值的成绩行一律
+# 拒绝。实验成绩按独立审核裁定**不入本表**（留在任务仓库
+# result_evidence_json）——本表当前没有生产者；发布查询保持最新任意
+# 行原语义（晚写入异常行会使发布拒绝而非被忽略，不按 scope 放宽）。
+_COMPLETE_REGRESSION_SCOPE = "complete_candidate_regression"
 
 
 def _full_manifest_paths(base: Path, *, max_files: int | None = None) -> list[Path]:
@@ -232,8 +237,13 @@ class RuleReleaseService:
             # 施工卡B：恢复代次核验。代次 0（从未离线恢复）放行未盖章存量
             # 证据；代次 > 0 时金标、审核、完整回归三份证据的盖章必须存在且
             # 等于当前代次——错类型/缺失/代次不符一律拒绝（恢复后重新测试/
-            # 回归/审核才可发布）。诚实约束：完整回归尚无真实生产写入路径，
-            # 恢复后无人能为其盖章，发布事实性关闭直至可信生产者接入。
+            # 回归/审核才可发布）。诚实约束（阻断修复后更新）：完整回归结果
+            # 表**没有生产者**（实验成绩按独立审核裁定留在任务仓库
+            # result_evidence_json，不入正式成绩表）——
+            # complete_candidate_regression 生产者未接入，发布对真实完整
+            # 回归保持事实性关闭。发布查询保持**最新任意行原语义**（二次
+            # 复核：按 scope 过滤是不必要放宽——晚写入异常行应使发布拒绝
+            # 而非被忽略，原语义更严格，已恢复）。
             recovery_generation = self.validation.unlock_generation(conn)
             if recovery_generation > 0:
                 for evidence_id, evidence_kind in ((validation_id, "validation"),
@@ -245,7 +255,7 @@ class RuleReleaseService:
             full = conn.execute("SELECT * FROM rule_full_regression_results WHERE candidate_id=? ORDER BY rowid DESC LIMIT 1", (candidate_id,)).fetchone()
             if (full is None or full["id"] != full_result_id or full["candidate_sha256"] != digest or
                     full["base_generation"] != expected_generation or full["input_manifest_sha256"] != full_manifest or
-                    full["passed"] != 1 or full["scope"] != "complete_candidate_regression"):
+                    full["passed"] != 1 or full["scope"] != _COMPLETE_REGRESSION_SCOPE):
                 raise ValueError("候选规则尚未通过完整回归")
             version = conn.execute("SELECT * FROM rule_versions WHERE category=? AND sha256=?", (candidate["category"], digest)).fetchone()
             if version is None:

@@ -7,7 +7,10 @@
 - **仅管理员**可发起；开始与结束事务内各做一次会话认证（撤销的会话
   在结束重验被拒）；
 - 成绩只写实验任务仓库自身的 result_evidence_json——**不写**
-  `rule_full_regression_results`、**不产发布凭据、不接发布**；本服务
+  `rule_full_regression_results`（独立审核裁定回退：实验成绩不进入
+  正式成绩表——避免遮挡正式成绩、避免改变发布证据语义；发布查询
+  保持**最新任意行原语义**，晚写入异常行会使发布拒绝而非被忽略；
+  正式完整回归生产者仍未接入）——不产发布凭据、不接发布；本服务
   产物一律是「实验成绩」，不称为完整发布回归；
 - 复用 `rule_job_mutex` 同库互斥：实验运行中/未处置 abandoned 自动
   阻断 validate/approve/publish（既有守卫消费），反向被金标 running
@@ -236,11 +239,17 @@ class RegressionExperimentService:
                         now=self._now())
                 else:
                     # 安全完成（含测试失败）：completed + 如实证据；
-                    # result_id 为实验成绩的本地不透明标识（无外部成绩表）
+                    # result_id 为实验成绩的本地不透明标识（成绩只存任务
+                    # 仓库 result_evidence_json——不入正式成绩表）。
+                    # **租约过期分支如实**：finish_job 返回 expired 时任务
+                    # 已 abandoned，本分支不得写任何成绩/盖章（上方若曾
+                    # 写入即阻断①；现成绩写入以 outcome=='completed' 为
+                    # 唯一前提，结构性排除）。
+                    result_id = uuid.uuid4().hex
                     finished = RegressionJobRepository.finish_job(
                         conn, job_id=job_id, actor_id=actor["id"],
                         now=self._now(), outcome="completed",
-                        result_id=uuid.uuid4().hex,
+                        result_id=result_id,
                         result_evidence=asdict(result))
                 self.accounts._audit(conn, actor["id"],
                                      "run_regression_experiment", candidate_id)

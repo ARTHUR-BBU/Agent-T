@@ -9,9 +9,12 @@
 持 running）/不确定（incomplete_preserved→abandoned 持久阻断→重试
 持续被拒）。
 
-边界如实：本服务的成功/失败证据全部为实验任务仓库内证据，不写正式
-完整回归结果表、不产发布凭据、不接发布；测试中完整回归证据均为合成
-装配或迷你合成仓真实链路，不构成生产发布能力。"""
+边界如实：本服务的成功/失败证据**只写实验任务仓库
+result_evidence_json**——不入正式完整回归成绩表（独立审核裁定回退：
+避免遮挡正式成绩、避免改变发布证据语义；发布查询保持最新任意行原
+语义，晚写入异常行会使发布拒绝而非被忽略）；真实发布入口拒绝实验
+成绩（负例覆盖）；不产发布凭据、不接发布；测试中完整回归证据均为
+合成装配或迷你合成仓真实链路，不构成生产发布能力。"""
 from __future__ import annotations
 
 import hashlib
@@ -632,3 +635,116 @@ def test_abandon_job_contract(experiment_env, monkeypatch):
     with pytest.raises(RuntimeError, match="未处置"):
         service.run_experiment(env["admin_token"], env["candidate_id"],
                                timeout_seconds=60)
+
+
+# —— 阻断修复回归：过期零成绩 / 发布入口拒绝实验成绩 ——
+
+def _formal_full_rows(env) -> list:
+    """正式完整回归成绩表行数（表可能不存在——实验不再触碰该表）。"""
+    with closing(env["accounts"]._connect()) as conn:
+        present = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' "
+                               "AND name='rule_full_regression_results'").fetchone()
+        if present is None:
+            return []
+        return conn.execute("SELECT id,scope FROM rule_full_regression_results").fetchall()
+
+
+def test_expired_lease_abandons_without_external_evidence(experiment_env,
+                                                          monkeypatch):
+    """真实租约过期（margin=0 + 确定性假时钟）：finish_job 返回 expired
+    → 任务 abandoned、result_id/终态证据 NULL；**零成绩零盖章零外部
+    表写入**（阻断①：过期分支不得写成绩）。"""
+    env = experiment_env
+    monkeypatch.setattr(rule_regression_experiment, "_LEASE_MARGIN_SECONDS", 0)
+    calls = {"n": 0}
+
+    def fake_now():
+        calls["n"] += 1
+        # 第 1 次=开始事务（真实时刻）；其后=结束事务（跳到 1 小时后，
+        # 租约 60 秒必过期）
+        return time.time() + (3600 if calls["n"] >= 2 else 0)
+
+    monkeypatch.setattr(rule_regression_experiment.RegressionExperimentService,
+                        "_now", staticmethod(fake_now))
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="租约在运行期间过期"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    assert rows[0]["disposition"] is None
+    job = _job(env, rows[0]["id"])
+    assert job is not None
+    assert job["result_id"] is None and job["result_evidence_json"] is None, (
+        "过期收口不得写任何成绩/终态证据")
+    assert _formal_full_rows(env) == [], "过期分支零外部成绩表写入"
+
+
+def test_publish_entry_rejects_experiment_evidence(experiment_env, monkeypatch):
+    """真实发布入口拒绝实验成绩（独立审核负例）：实验结果只存在于任务
+    仓库 result_evidence_json、正式成绩表零行——publish 即便拿实验成绩
+    id 当 full_result_id，也以「尚未通过完整回归」拒绝（实验成绩不是
+    正式证据）。发布链其余要件以合成行满足（金标 manifest/全仓清单
+    monkeypatch 为常量）。"""
+    from app.services.rule_release import RuleReleaseService
+
+    env = experiment_env
+    release = RuleReleaseService(env["accounts"])
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression",
+                        lambda snapshot, *, timeout_seconds:
+                        _fake_result(env["digest"], passed=True))
+    outcome = env["service"].run_experiment(env["admin_token"],
+                                            env["candidate_id"],
+                                            timeout_seconds=60)
+    assert outcome["outcome"] == "completed"
+    assert _formal_full_rows(env) == [], "实验成绩不得进入正式成绩表"
+    job_row = _job(env, outcome["job_id"])
+    assert job_row is not None, "实验任务行必须存在"
+    assert job_row["result_id"], "completed 实验必须携带成绩标识"
+    experiment_result_id = job_row["result_id"]
+
+    # 合成发布链其余要件（金标 job/results + approve 审核 + 详情行）
+    monkeypatch.setattr("app.services.rule_release.current_input_manifest",
+                        lambda snapshot: "b" * 64)
+    monkeypatch.setattr("app.services.rule_release.current_full_manifest",
+                        lambda: "d" * 64)
+    now = time.time()
+    with closing(env["accounts"]._connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        actor_id = conn.execute("SELECT id FROM account_users "
+                                "WHERE username='admin'").fetchone()[0]
+        conn.execute("INSERT INTO rule_candidate_details (candidate_id,reason,"
+                     "change_json,examples_json) VALUES (?,?,?,?)",
+                     (env["candidate_id"], "合成详情", "{}", "{}"))
+        conn.execute(
+            "INSERT INTO rule_validation_results (id,candidate_id,candidate_sha256,"
+            "base_generation,actor_id,created_at,result_json) VALUES (?,?,?,?,?,?,?)",
+            ("v" * 32, env["candidate_id"], env["digest"], 1, actor_id, now,
+             json.dumps({"passed": True, "candidate_sha256": env["digest"],
+                         "category": "procurement",
+                         "input_manifest_sha256": "b" * 64, "exit_code": 0,
+                         "collected_tests": 3, "passed_tests": 3,
+                         "skipped_tests": 0, "failed_test_ids": []})))
+        conn.execute(
+            "INSERT INTO rule_validation_jobs (id,candidate_id,actor_id,status,"
+            "started_at,lease_until,result_id) VALUES (?,?,?,?,?,?,?)",
+            ("j" * 32, env["candidate_id"], actor_id, "running", now,
+             now + 600, None))
+        conn.execute("UPDATE rule_validation_jobs SET status='completed', "
+                     "result_id=? WHERE id=?", ("v" * 32, "j" * 32))
+        conn.execute(
+            "INSERT INTO rule_candidate_reviews (id,candidate_id,candidate_sha256,"
+            "reviewer_id,decision,reason,self_review,validation_id,created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            ("r" * 32, env["candidate_id"], env["digest"], actor_id,
+             "approve", "合成审核", 1, "v" * 32, now))
+
+    with pytest.raises(ValueError, match="尚未通过完整回归"):
+        release.publish(env["admin_token"], env["candidate_id"],
+                        expected_generation=1, validation_id="v" * 32,
+                        review_id="r" * 32, full_result_id=experiment_result_id,
+                        request_id="pub-reject-00000001")
