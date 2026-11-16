@@ -30,8 +30,12 @@ import pytest
 
 from app.services.account_store import AccountStore, AuthorizationError
 from app.services import rule_candidate_validation
+from app.services import rule_regression_baseline
 from app.services import rule_regression_experiment
-from app.services.rule_candidate_validation import FullRegressionResult
+from app.services.rule_candidate_validation import (
+    FullRegressionResult,
+    full_regression_scope_digest,
+)
 from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_snapshot import capture_rule_snapshot
 from app.services.rule_validation_service import RuleValidationService
@@ -41,6 +45,9 @@ from tests.helpers import create_active_account
 _PASSWORD = "testing-password-123"
 _USER_PASSWORD = "alice-password-123"
 _ROOT = Path(__file__).resolve().parents[1]
+# 合成执行器的稳定收集集合（与夹具冻结的 nodeid 基线一致——清单比对
+# 组件的开始门与结束比对均依赖该冻结行）
+_FAKE_NODEIDS = ("tests::fake-case",)
 
 
 @pytest.fixture
@@ -88,6 +95,13 @@ def experiment_env(tmp_path, monkeypatch):
              hashlib.sha256(baseline).hexdigest(), baseline, 1,
              actor_id, time.time()))
         RegressionJobRepository.ensure_repository(conn)
+        # nodeid 冻结基线（清单比对组件）：按合成范围/指纹冻结合成清单
+        # ——服务的开始门与结束比对依赖该行（缺基线=实验拒绝）
+        rule_regression_baseline.ensure_tables(conn)
+        rule_regression_baseline.freeze_expected_nodeids(
+            conn, scope_sha256=full_regression_scope_digest(("tests",), ()),
+            input_manifest_sha256="f" * 64, nodeids=list(_FAKE_NODEIDS),
+            frozen_by="test")
     return {"accounts": accounts, "db_path": tmp_path / "accounts.sqlite",
             "admin_token": admin_token, "user_token": user_token,
             "candidate_id": candidate_id, "content": content,
@@ -128,7 +142,9 @@ def _fake_result(sha: str, *, passed: bool = True, run_state: str = "completed",
         interrupted_descendants=False, duration_seconds=1.0, run_state=run_state,
         scope_version="frozen-2026-11-16",
         scope_sha256=scope_digest if scope_digest is not None
-        else full_regression_scope_digest(("tests",), ()))
+        else full_regression_scope_digest(("tests",), ()),
+        collected_nodeids=_FAKE_NODEIDS, duplicate_nodeids=(),
+        skipped_or_xfail_nodeids=())
 
 
 # —— 启动：管理员认证、绑定证据、非管理员拒绝 ——
@@ -220,7 +236,19 @@ def real_chain_env(experiment_env, tmp_path, monkeypatch):
 
 
 def test_experiment_success_real_executor_chain(real_chain_env):
+    from app.services import rule_release
+
     env = real_chain_env
+    # nodeid 冻结基线（清单比对组件）：真实迷你仓范围/指纹 + mini 单测
+    manifest = rule_release.current_full_manifest()
+    with closing(env["accounts"]._connect()) as conn, conn:
+        rule_regression_baseline.ensure_tables(conn)
+        rule_regression_baseline.freeze_expected_nodeids(
+            conn,
+            scope_sha256=full_regression_scope_digest(
+                ("tests/test_mini.py",), ()),
+            input_manifest_sha256=manifest,
+            nodeids=["tests/test_mini.py::test_mini"], frozen_by="test")
     outcome = env["service"].run_experiment(env["admin_token"],
                                             env["candidate_id"],
                                             timeout_seconds=120)

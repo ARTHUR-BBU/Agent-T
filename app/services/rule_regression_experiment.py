@@ -52,6 +52,23 @@
   后还原不可检）；开始指纹是开始事务**前**的快照（与事务间存在窗口
   ）；指纹计算非沙箱、实验成绩非正式回归凭据；**正式回归不得使用本
   试验结果**；不接正式发布、不自动解锁。
+- **nodeid 冻结基线门与比对（M1 清单块，实验组件）**：开始事务要求
+  (范围标识, 开始完整指纹) 的**服务端实验对照清单**已存在（rule_
+  regression_baseline 冻结表；HTTP/调用方输入不能提供或修改基线），
+  缺失即拒绝——任务不创建、无阻断泄露。**基线来源审批未实现（挂账）
+  ：冻结内容只能称实验对照清单，不得称可信正式基线**；键中的完整指
+  纹是**候选注入前的原工作树**状态（候选身份由 candidate_sha256 单独
+  绑定，键值不可混淆）。开始事务把**基线清单摘要**绑进任务证据；结束
+  事务复核摘要——基线中途被覆盖式再冻结（摘要不符）或缺失/损坏 →
+  abandoned（持久阻断）；比对执行器报告的**完整收集集合** vs 冻结清
+  单，缺失/新增/重复任一非空 → 同样 abandoned。任务行只存三份列表与
+  两份展示明细（failed/skipped_test_ids）的**有界前缀+摘要+计数+截断
+  标记**（result_evidence_json 64KB 有界——完整列表不入任务行；展示
+  前缀不截断单项，真实失败语义经原因/计数/摘要如实保留）；安全完成
+  且 finish_job 返回 completed 时完整集合追加落档独立
+  表（**expired/abandoned 收口零证据写入**；落档失败=整事务回滚保持
+  running）。skip/xfail 的拒绝点保持在执行器（一律不通过，
+  completed+passed=False 可重试），比对仅如实报告类别。
 """
 from __future__ import annotations
 
@@ -66,6 +83,7 @@ from dataclasses import asdict
 from typing import Any
 
 from app.services import rule_candidate_validation
+from app.services import rule_regression_baseline
 from app.services import rule_validation_service
 from app.services.account_store import AccountStore
 from app.services.rule_candidate_validation import (
@@ -181,6 +199,26 @@ class RegressionExperimentService:
                 # 一致才可 completed）
                 run_params["scope_sha256"] = full_regression_scope_digest(
                     run_params["targets"], run_params["excluded"])
+                # —— nodeid 冻结基线门（实验组件，fail-closed）：开始
+                # 事务内要求 (范围标识, 开始完整指纹) 的服务端**实验对
+                # 照清单**已存在——缺失即拒绝：任务不创建、无阻断泄露、
+                # 无成绩。冻结入口是服务端维护函数（无 HTTP 路由）；
+                # **基线来源审批未实现（挂账）**，冻结内容只能称实验对
+                # 照清单，不得称可信正式基线。键中的完整指纹是**候选注
+                # 入前的原工作树**状态（候选身份另由 candidate_sha256
+                # 绑定，键值不可混淆）。
+                rule_regression_baseline.ensure_tables(conn)
+                frozen = rule_regression_baseline.get_expected_baseline(
+                    conn, run_params["scope_sha256"], full_start_manifest)
+                if frozen is None:
+                    raise RuntimeError(
+                        "范围基线未冻结：nodeid 清单比对无法进行，实验拒绝"
+                        "（冻结/审批流程挂账，fail-closed）")
+                # 基线摘要绑定（独立审核修正）：开始事务把基线清单摘要
+                # 绑进任务证据——基线被覆盖式再冻结后，结束复核摘要不符
+                # 即拒绝（结束比对不得用另一份基线）
+                run_params["baseline_nodeids_sha256"] = frozen["nodeids_sha256"]
+                run_params["baseline_nodeids_count"] = len(frozen["nodeids"])
                 started = RegressionJobRepository.start_job(
                     conn, candidate_id=candidate_id, candidate_sha256=digest,
                     base_generation=generation,
@@ -261,11 +299,37 @@ class RegressionExperimentService:
                     result.targets == tuple(bound.get("targets") or ())
                     and result.excluded == tuple(bound.get("excluded") or ())
                     and result.scope_sha256 == bound.get("scope_sha256"))
+                # —— nodeid 冻结基线比对（实验组件）：完整收集集合 vs
+                # 服务端冻结清单——缺失/新增/重复任一非空、或基线缺失/
+                # 损坏（中途被删/绕开本模块改动）→ 不得标记成功。
+                # skip/xfail 的拒绝点在执行器（一律不通过），比对仅如实
+                # 报告类别，不改变该语义。
+                # 结束指纹读取失败（None）时基线视为不可核验（下方
+                # baseline_ok=False → 废弃）；不向存储层传非法键。
+                # 摘要复核（独立审核修正）：结束读到的基线摘要必须 ==
+                # 开始绑定的摘要——基线中途被覆盖式再冻结即拒绝（不得
+                # 用另一份基线放行）。
+                frozen = (
+                    rule_regression_baseline.get_expected_baseline(
+                        conn, bound.get("scope_sha256"), full_end_manifest)
+                    if isinstance(full_end_manifest, str) else None)
+                collected_nodeids = tuple(sorted(set(result.collected_nodeids)))
+                baseline_diff = rule_regression_baseline.compare_nodeids(
+                    frozen["nodeids"] if frozen is not None else None,
+                    collected_nodeids,
+                    duplicate_nodeids=result.duplicate_nodeids,
+                    skipped_nodeids=result.skipped_or_xfail_nodeids)
+                baseline_ok = (
+                    frozen is not None
+                    and frozen["nodeids_sha256"]
+                    == bound.get("baseline_nodeids_sha256")
+                    and rule_regression_baseline.comparison_ok(baseline_diff))
                 if result.run_state != "completed" or \
                         rule_candidate_validation.process_control_uncertain() \
                         or not input_evidence_ok \
                         or not candidate_binding_ok \
-                        or not scope_binding_ok:
+                        or not scope_binding_ok \
+                        or not baseline_ok:
                     # 进程清理不确定/超时/中断/输入证据不可信/运行所用候选
                     # 或范围与绑定不符：受控废弃持久阻断（提交不是处置；
                     # 无自动处置，解除途径不存在）——finish_job 不接受
@@ -283,11 +347,62 @@ class RegressionExperimentService:
                     # 写入即阻断①；现成绩写入以 outcome=='completed' 为
                     # 唯一前提，结构性排除）。
                     result_id = uuid.uuid4().hex
+                    # 任务行只存摘要+计数（独立审核修正：完整 nodeid 列
+                    # 表随 asdict 进入 result_evidence_json 会撞 64KB 上
+                    # 限——大套件超限回滚；三份列表摘出，行内绑定摘要可
+                    # 与独立落档交叉核验）
+                    row_evidence = asdict(result)
+                    row_evidence["collected_nodeids"] = []
+                    row_evidence["duplicate_nodeids"] = []
+                    row_evidence["skipped_or_xfail_nodeids"] = []
+                    row_evidence["collected_nodeids_count"] = \
+                        len(result.collected_nodeids)
+                    row_evidence["collected_nodeids_sha256"] = \
+                        rule_regression_baseline.nodeids_digest(
+                            result.collected_nodeids)
+                    row_evidence["duplicate_nodeids_count"] = \
+                        len(result.duplicate_nodeids)
+                    row_evidence["duplicate_nodeids_sha256"] = \
+                        rule_regression_baseline.sequence_digest(
+                            result.duplicate_nodeids)
+                    row_evidence["skipped_or_xfail_nodeids_count"] = \
+                        len(result.skipped_or_xfail_nodeids)
+                    row_evidence["skipped_or_xfail_nodeids_sha256"] = \
+                        rule_regression_baseline.sequence_digest(
+                            result.skipped_or_xfail_nodeids)
+                    # 展示明细同样字节有界（独立审核剩余 64KB 边界：
+                    # skipped_test_ids 50 条 × ~2048 字符 ≈ 103KB 会撞
+                    # _bounded_json 上限致回滚 running）——保留完整项
+                    # 前缀 + 全量计数/摘要/截断标记（真实失败语义不删
+                    # ：原因与计数如实入行）
+                    for field in ("failed_test_ids", "skipped_test_ids"):
+                        display = rule_regression_baseline.\
+                            bounded_display_prefix(
+                                getattr(result, field))
+                        row_evidence[field] = display["prefix"]
+                        row_evidence[f"{field}_count"] = display["count"]
+                        row_evidence[f"{field}_sha256"] = display["sha256"]
+                        row_evidence[f"{field}_truncated"] = \
+                            display["truncated"]
+                    row_evidence["full_nodeids_persisted"] = True
                     finished = RegressionJobRepository.finish_job(
                         conn, job_id=job_id, actor_id=actor["id"],
                         now=self._now(), outcome="completed",
                         result_id=result_id,
-                        result_evidence=asdict(result))
+                        result_evidence=row_evidence)
+                    if finished["outcome"] == "completed":
+                        # 仅 completed 允许写收集证据（独立审核修正：
+                        # finish_job 返回 expired/abandoned 时任务已
+                        # abandoned——不得再写任何成绩/证据；上方未写
+                        # 任何表行，回滚安全性一致）。落档失败即整事务
+                        # 回滚，任务保持 running（如实不放行）。
+                        assert isinstance(full_end_manifest, str) and \
+                            full_end_manifest, "完成分支完整指纹必须非空"
+                        rule_regression_baseline.record_collected_nodeids(
+                            conn, result_id=result_id,
+                            scope_sha256=str(bound.get("scope_sha256")),
+                            input_manifest_sha256=full_end_manifest,
+                            nodeids=collected_nodeids)
                 self.accounts._audit(conn, actor["id"],
                                      "run_regression_experiment", candidate_id)
             if finished["outcome"] == "expired":

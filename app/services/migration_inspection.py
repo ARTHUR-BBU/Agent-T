@@ -23,6 +23,9 @@ _ACCOUNT_TABLES = {
     "rule_validation_recovery_log", "rule_evidence_generations", "rule_validation_recovery_marker",
     # M1：实验性持久回归任务仓库两表（成对；见 rule_regression_jobs）
     "rule_regression_jobs", "rule_regression_jobs_marker",
+    # M1 清单块：nodeid 实验对照基线两表（成对；见 rule_regression_baseline；
+    # 实验组件——来源审批未实现，行随副本保留，不构成正式发布证据）
+    "rule_regression_scope_baseline", "rule_regression_collected_nodeids",
     # M2：问答专属持久 attempt 账本两表+标记（成对；见 owned_ask_attempts；
     # 无 reviews 外键——合同 TTL 删除后无专用合同原文字段的账本行安全
     # 保留；request_id/指纹等值须可信上游约束，不能保证不含敏感信息）
@@ -85,6 +88,15 @@ def _inspect(path: Path, *, account: bool, deadline: float) -> dict[str, Any]:
                 result["pending_disposal_regression_jobs"] = conn.execute(
                     "SELECT COUNT(*) FROM rule_regression_jobs "
                     "WHERE status='abandoned' AND disposition IS NULL"
+                ).fetchone()[0]
+            # M1 清单块：实验对照基线/收集集合落档计数（如实入报告）
+            if "rule_regression_scope_baseline" in tables:
+                result["regression_scope_baselines"] = conn.execute(
+                    "SELECT COUNT(*) FROM rule_regression_scope_baseline"
+                ).fetchone()[0]
+            if "rule_regression_collected_nodeids" in tables:
+                result["regression_collected_nodeids"] = conn.execute(
+                    "SELECT COUNT(*) FROM rule_regression_collected_nodeids"
                 ).fetchone()[0]
             # M2：问答调用账本状态如实入报告（pending=在途预留）
             if "owned_ask_attempts" in tables:

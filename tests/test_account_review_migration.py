@@ -518,3 +518,66 @@ def test_migration_rejects_real_intermediate_38fcd55_ddl(source_databases, tmp_p
     with sqlite3.connect(account_path) as conn:
         assert conn.execute(
             "SELECT rowid,id,status FROM rule_validation_jobs ORDER BY rowid").fetchall() == before_jobs, "源库验证任务历史必须原样"
+
+
+def test_migration_preserves_nodeid_baseline_tables_rows_and_triggers(
+        source_databases, tmp_path):
+    """M1 清单块（独立审核修复③）：源库经运行时同口径建 nodeid 实验
+    对照基线两表并写入冻结行+落档行 → 迁移保留全部数据；副本触发器
+    生效（UPDATE 被拒）；结构逐字比对随 _check_schema 一并覆盖。"""
+    from contextlib import closing
+
+    from app.services import rule_regression_baseline
+    from app.services.rule_regression_jobs import RegressionJobRepository
+
+    account_path, review_path, *_ = source_databases
+    scope = "a" * 64
+    manifest = "b" * 64
+    with closing(sqlite3.connect(account_path)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        RegressionJobRepository.ensure_repository(conn)
+        rule_regression_baseline.ensure_tables(conn)
+        rule_regression_baseline.freeze_expected_nodeids(
+            conn, scope_sha256=scope, input_manifest_sha256=manifest,
+            nodeids=["tests/test_a.py::test_one", "tests/test_a.py::test_two"],
+            frozen_by="maintenance")
+        rule_regression_baseline.record_collected_nodeids(
+            conn, result_id="c" * 32, scope_sha256=scope,
+            input_manifest_sha256=manifest,
+            nodeids=["tests/test_a.py::test_one"])
+    expected_digest = rule_regression_baseline.nodeids_digest(
+        ["tests/test_a.py::test_one", "tests/test_a.py::test_two"])
+    target = tmp_path / "new.sqlite"
+    result = create_migrated_copy(account_path, review_path, target,
+                                  maintenance_confirmed=True)
+    assert result["created"] is True
+    with closing(sqlite3.connect(target / "agent-t.sqlite")) as conn:
+        # 冻结行与落档行完整保留（数据逐表复制 + 哈希核对已在上游）
+        assert conn.execute(
+            "SELECT nodeids_sha256 FROM rule_regression_scope_baseline"
+        ).fetchone()[0] == expected_digest
+        assert conn.execute(
+            "SELECT result_id,nodeids_sha256 FROM "
+            "rule_regression_collected_nodeids WHERE result_id=?",
+            ("c" * 32,)).fetchone()[0] == "c" * 32
+        # 副本触发器生效：直改 UPDATE 被拒（追加防篡改随结构复制）
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE rule_regression_scope_baseline "
+                         "SET frozen_by='tamper'")
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute("UPDATE rule_regression_collected_nodeids "
+                         "SET nodeids_json='[]'")
+        # 副本默认连接（recursive_triggers=0）下同 result_id 覆盖
+        # （INSERT OR REPLACE）被 BEFORE INSERT 存在性检查拒绝
+        assert conn.execute("PRAGMA recursive_triggers").fetchone()[0] == 0
+        with pytest.raises(sqlite3.IntegrityError, match="不允许覆盖"):
+            conn.execute(
+                "INSERT OR REPLACE INTO rule_regression_collected_nodeids "
+                "(result_id, scope_sha256, input_manifest_sha256, "
+                "nodeids_json, nodeids_sha256, recorded_at) "
+                "VALUES (?,?,?,?,?,?)",
+                ("c" * 32, scope, manifest, "[]",
+                 rule_regression_baseline.nodeids_digest([]), 0.0))
+        # 运行时同口径核验在副本上通过（结构与触发器完整）
+        rule_regression_baseline.ensure_tables(conn)

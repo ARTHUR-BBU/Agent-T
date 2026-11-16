@@ -105,11 +105,14 @@ def _read_structured_result(path: Path) -> tuple[int, list[str], tuple[str, ...]
         return 0, [], ()
 
 
-def _read_structured_outcomes(path: Path) -> tuple[int, dict[str, str], tuple[str, ...]]:
+def _read_structured_outcomes(
+        path: Path) -> tuple[int, dict[str, str], tuple[str, ...], tuple[str, ...]]:
     """候选回归执行器独立解析器（不与金标共享实现）：在金标口径之外
-    按自身规则额外允许 "xpass" 标签（执行器 Recorder 专用），返回
-    (collected, nodeid→结果映射, failed ids)。金标
-    `_read_structured_result` 契约不受本函数影响。"""
+    按自身规则额外允许 "xpass" 标签（执行器 Recorder 专用），并读取
+    子进程上报的重复 nodeid 清单（同 nodeid 多次命中报告过滤=异常，
+    fail-closed），返回 (collected, nodeid→结果映射, failed ids,
+    duplicate nodeids)。金标 `_read_structured_result` 契约不受本函数
+    影响。"""
     try:
         with path.open("rb") as stream:
             raw = stream.read(_MAX_RESULT_BYTES + 1)
@@ -117,15 +120,18 @@ def _read_structured_outcomes(path: Path) -> tuple[int, dict[str, str], tuple[st
             raise ValueError("测试结果过大")
         structured = json.loads(raw.decode("utf-8"))
         collected, reports = structured["collected"], structured["outcomes"]
+        duplicates = structured["duplicate_nodeids"]
         if (type(collected) is not int or collected < 0 or not isinstance(reports, dict)
                 or len(reports) > collected
                 or any(not isinstance(key, str) or len(key) > 2048 or value not in {"passed", "failed", "skipped", "xfail", "xpass"}
-                       for key, value in reports.items())):
+                       for key, value in reports.items())
+                or not isinstance(duplicates, list) or len(duplicates) > 256
+                or any(not isinstance(item, str) or len(item) > 2048 for item in duplicates)):
             raise ValueError("测试结果结构无效")
         failed_ids = tuple(key[:256] for key, outcome in reports.items() if outcome == "failed")[:20]
-        return collected, dict(reports), failed_ids
+        return collected, dict(reports), failed_ids, tuple(item[:256] for item in duplicates)
     except (OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeDecodeError):
-        return 0, {}, ()
+        return 0, {}, (), ()
 
 
 def _read_bounded_meta(path: Path, *, limit: int | None = None) -> dict:
@@ -355,7 +361,8 @@ _FULL_REGRESSION_SCOPE = (
 # 子进程脚本：cwd/sys.path/CONFIG_DIR 全部指向隔离工作区副本（不回原
 # 配置；副本不含 .env/.env.*）→ 注入校验（文件 sha256 + load_checklist
 # 完整校验链）+ 基线/候选行为对照（只记录不判分）→ pytest 跑固定集合；
-# Recorder 区分 skip/xfail/xpass（金标 Recorder 不变）。dict 大括号转义。
+# Recorder 区分 skip/xfail/xpass 并统计同 nodeid 多次命中报告过滤的
+# **重复上报**（异常，fail-closed；金标 Recorder 不变）。dict 大括号转义。
 _FULL_REGRESSION_CHILD_TEMPLATE = """
 import hashlib, json, sys
 from pathlib import Path
@@ -382,6 +389,7 @@ import pytest
 class Recorder:
     def __init__(self):
         self.outcomes = {{}}
+        self.report_counts = {{}}
     def pytest_runtest_logreport(self, report):
         if report.when == 'call' or report.failed or report.skipped:
             if hasattr(report, 'wasxfail'):
@@ -389,8 +397,10 @@ class Recorder:
             else:
                 label = report.outcome
             self.outcomes[report.nodeid] = label
+            self.report_counts[report.nodeid] = self.report_counts.get(report.nodeid, 0) + 1
     def pytest_sessionfinish(self, session, exitstatus):
-        Path(sys.argv[4]).write_text(json.dumps({{'collected': session.testscollected, 'outcomes': self.outcomes}}), encoding='utf-8')
+        duplicates = sorted(k for k, v in self.report_counts.items() if v > 1)
+        Path(sys.argv[4]).write_text(json.dumps({{'collected': session.testscollected, 'outcomes': self.outcomes, 'duplicate_nodeids': duplicates}}), encoding='utf-8')
 sys.exit(pytest.main([*spec["targets"], "-q", "-p", "no:cacheprovider",
                       *("--ignore=" + p for p in spec["ignores"])], plugins=[Recorder()]))
 """
@@ -421,7 +431,15 @@ class FullRegressionResult:
     **一律拒绝**（保守首版：批准白名单与逐项原因比对未实现，挂账），
     任何 skip 不作为发布通过依据；skipped_test_ids 仅前 50 项，完整
     集合由 collected_scope_sha256（排序 nodeid::outcome 的 sha256，
-    安全完成路径才有值）锚定——明细级完整落档仍未实现。"""
+    安全完成路径才有值）锚定——明细级完整落档仍未实现。
+
+    M1 nodeid 清单比对口径（实验组件）：collected_nodeids 是完整收集
+    集合（不截断，结果文件 ≤1MB 已有界）；duplicate_nodeids 是子进程
+    Recorder 统计的同 nodeid 多次上报（异常，duplicate_nodeids_reported
+    入原因——teardown 失败等罕见多重报告不豁免，保守挂账）；
+    skipped_or_xfail_nodeids 是全部 skipped/xfail 项。三者供实验服务的
+    服务端冻结基线比对（rule_regression_baseline，实验性质）；未经该
+    比对前不构成任何通过证据。"""
 
     category: str
     candidate_sha256: str
@@ -455,6 +473,12 @@ class FullRegressionResult:
     # 已收集测试全集合摘要（排序 "nodeid::outcome" 的 sha256；安全完成
     # 路径才有值）——skipped_test_ids 仅前 50 项，完整集合由此锚定
     collected_scope_sha256: str = ""
+    # —— M1 nodeid 清单比对（实验组件）新增字段：完整收集集合与异常
+    # 明细不截断（结果文件 ≤1MB 已有界）；未经服务端冻结基线比对前，
+    # 这些字段不构成任何通过证据 ——
+    collected_nodeids: tuple[str, ...] = ()
+    duplicate_nodeids: tuple[str, ...] = ()
+    skipped_or_xfail_nodeids: tuple[str, ...] = ()
 
 
 def _unapproved_skip_reasons(outcome_map: dict[str, str]) -> tuple[str, ...]:
@@ -623,6 +647,7 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         collected = 0
         outcome_map: dict[str, str] = {}
         failed_ids: tuple[str, ...] = ()
+        duplicate_reported: tuple[str, ...] = ()
         final_config = ""
         baseline_final_ok = True
         config_read_error = False
@@ -631,7 +656,8 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         integrity_ok = False
         collected_scope_sha256 = ""   # 超时/中断路径不读取结果——留空（未核验）
         if not timed_out and not interrupted:
-            collected, outcome_map, failed_ids = _read_structured_outcomes(result_file)
+            collected, outcome_map, failed_ids, duplicate_reported = \
+                _read_structured_outcomes(result_file)
             meta = _read_bounded_meta(meta_file)
             try:
                 # 运行后副本可能被子进程改写（链接/超量 YAML）——有界指纹
@@ -680,6 +706,11 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
     unapproved_skips = _unapproved_skip_reasons(outcome_map)
     if unapproved_skips:
         reasons.append("unapproved_skip")
+    # 重复上报 fail-closed（M1 nodeid 清单块）：同 nodeid 多次命中报告
+    # 过滤=异常——即使来自 teardown 失败等罕见多重报告也不豁免（保守
+    # 挂账），不得静默去重后当作正常通过
+    if duplicate_reported:
+        reasons.append("duplicate_nodeids_reported")
     if passed_count + xpass_count < 1:
         reasons.append("all_skipped_no_passing_tests")
     if integrity_checked and not integrity_ok:
@@ -706,6 +737,11 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         scope_version=_FULL_REGRESSION_SCOPE_VERSION,
         scope_sha256=full_regression_scope_digest(scope_targets, scope_excluded),
         collected_scope_sha256=collected_scope_sha256,
+        collected_nodeids=tuple(sorted(outcome_map)),
+        duplicate_nodeids=duplicate_reported,
+        skipped_or_xfail_nodeids=tuple(sorted(
+            key for key, value in outcome_map.items()
+            if value in ("skipped", "xfail"))),
         passed=not reasons, not_passed_reasons=tuple(reasons),
         passed_tests=passed_count, collected_tests=collected, skipped_tests=skipped_count,
         xfail_tests=xfail_count, xpass_tests=xpass_count,
