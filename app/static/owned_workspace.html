@@ -10,7 +10,7 @@
   <main class="owned-layout">
     <aside class="owned-sidebar"><h2>我的审查</h2><button id="new-review" class="primary" type="button">＋ 新审查</button><div id="identity" class="owned-muted"></div><div id="history" aria-live="polite"></div></aside>
     <section class="owned-content">
-      <p class="owned-notice">本机试验，仅使用虚构合同。规则为试验版本，导出、问答和修改建议尚未接入账户模式。</p>
+      <p class="owned-notice">本机试验，仅使用虚构合同。规则为试验版本，问答和修改建议尚未接入账户模式。</p>
       <p id="message" role="status" aria-live="polite"></p>
       <form id="login" class="owned-form"><h1>登录账户</h1><label>账号<input id="username" autocomplete="username" required></label><label>密码<input id="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit" disabled>登录</button><p>首次登录需在“账户与规则管理”修改临时密码。</p></form>
       <div id="workspace" class="hidden">
@@ -20,7 +20,7 @@
           <div class="owned-fields"><label>合同类型<select id="category" required></select></label><label>我代表哪一方<select id="stance" required></select></label></div>
           <button id="submit" class="primary" type="submit">开始审查</button>
         </form>
-        <section id="detail" class="hidden"><h1 id="detail-title"></h1><p id="detail-status" role="status"></p><p id="detail-precheck" class="owned-muted"></p><div id="items"></div></section>
+        <section id="detail" class="hidden"><h1 id="detail-title"></h1><p id="detail-status" role="status"></p><p id="detail-precheck" class="owned-muted"></p><div class="owned-actions hidden" id="export-actions"><button id="export-report" class="secondary" type="button" disabled>导出审查报告（DOCX）</button></div><div id="items"></div></section>
       </div>
     </section>
   </main>

@@ -2,16 +2,34 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   let session = null, generation = 0, selection = 0, categories = [], pending = null, busy = false, timer = null;
+  let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
+  const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("agent-t-account-session") : null;
   const show = (id, yes) => $(id).classList.toggle("hidden", !yes);
   const notice = (text) => { $("message").textContent = text; };
+  function releaseReportUrl() {
+    clearTimeout(reportTimer); reportTimer = null;
+    if (reportUrl) { URL.revokeObjectURL(reportUrl); reportUrl = null; }
+  }
+  // 旧导出立即失效（Codex UI 二审 P1）：切合同/新审查/清场时调用——序号
+  // 递增使旧操作所有检查点失效、abort 中止在途 fetch、释放逻辑锁并清旧
+  // 提示；按钮状态交给当前流程（poll/openReview）按新状态决定。
+  function invalidateExport() {
+    if (!exportingId) return;
+    exportSeq++;
+    if (exportCtl) { try { exportCtl.abort(); } catch (e) { /* 已中止即目标达成 */ } exportCtl = null; }
+    exportingId = null;
+    notice("");
+  }
   function clearPrivate() {
     generation++; selection++; clearTimeout(timer); pending = null; busy = false;
+    invalidateExport(); currentReview = null; releaseReportUrl();
     if ($("confirm").open) $("confirm").close();
     $("upload-form").reset(); $("password").value = ""; $("history").replaceChildren(); $("items").replaceChildren();
     categories = []; $("category").replaceChildren(); $("stance").replaceChildren();
     $("detail-title").textContent = ""; $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
     show("detail", false); show("upload-form", true); $("submit").disabled = true;
+    show("export-actions", false); $("export-report").disabled = true;
   }
   function setSession(value) {
     clearPrivate(); session = value && value.user && value.csrf_token ? value : null;
@@ -74,6 +92,8 @@
     const current = ++selection; clearTimeout(timer); show("upload-form", false); show("detail", true);
     document.querySelectorAll(".owned-history-item").forEach((b) => b.removeAttribute("aria-current"));
     if (button) button.setAttribute("aria-current", "true");
+    invalidateExport();  // 旧导出立即失效：释放锁、清旧提示，按钮交给新流程
+    currentReview = id; show("export-actions", false); $("export-report").disabled = true;
     $("items").replaceChildren(); $("detail-title").textContent = "正在加载"; $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
     async function poll() {
       try {
@@ -83,6 +103,9 @@
         $("detail-status").textContent = data.status === "done" ? "审查已完成" : data.status === "error" ? "审查未完成，请重新提交。" : "审查进行中…";
         const pre = data.precheck;
         $("detail-precheck").textContent = pre?.performed === true ? "已执行预审" : pre?.performed === false ? `未执行预审（${pre.skip_reason || "原因未知"}）` : "预审状态未知";
+        // 导出入口仅对已完成条目开放（未完成不可点 = 不可导出）
+        const exportable = data.status === "done";
+        show("export-actions", exportable); $("export-report").disabled = !exportable;
         $("items").replaceChildren();
         if (data.status === "done") for (const item of (Array.isArray(data.items) ? data.items : [])) {
           const row = document.createElement("div"), title = document.createElement("strong"), detail = document.createElement("p");
@@ -95,6 +118,75 @@
     }
     await poll();
   }
+  // 本人报告导出（专用路径：二进制响应，不走 request() 的 JSON 解析）。
+  // 并发纪律（Codex 双审）：捕获 session+generation+selection+review 与
+  // 唯一操作序号，**每次 await 之后、任何提示/下载动作之前**复核；过期
+  // 一律无副作用丢弃（不落提示、不创建 URL、不清当前会话）；finally 只
+  // 清自己的锁并按当前状态恢复按钮。
+  async function exportReport() {
+    if (exportingId) return;                       // 在途禁重复请求
+    const snapshot = session, epoch = generation, startSelection = selection;
+    const id = currentReview, button = $("export-report");
+    if (!snapshot || !id) return;
+    const op = ++exportSeq;
+    // AbortController：切合同/登出/清场时中止在途 fetch（含响应正文读取中），
+    // 旧请求不再占用锁或延迟失效判定
+    exportCtl = typeof AbortController === "function" ? new AbortController() : null;
+    exportingId = id; button.disabled = true; notice("正在生成报告…");
+    const stale = () => epoch !== generation || snapshot !== session
+      || startSelection !== selection || currentReview !== id || op !== exportSeq;
+    try {
+      const res = await fetch("/api/local-accounts/contracts/" + encodeURIComponent(id) + "/export",
+        {method: "GET", headers: {"X-CSRF-Token": snapshot.csrf_token},
+         credentials: "same-origin", cache: "no-store",
+         signal: exportCtl ? exportCtl.signal : undefined});
+      if (stale()) return;                         // 迟到响应：无副作用丢弃
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (stale()) return;                       // 迟到错误不得清当前会话
+        if (res.status === 401 || (res.status === 403 && data.detail === "请求验证失败")) {
+          setSession(null); notice("会话已失效，请重新登录。"); return;
+        }
+        notice(typeof data.detail === "string" ? data.detail
+          : res.status === 404 ? "该审查记录不存在或已过期。"
+          : "报告导出失败，请稍后重试。");
+        return;
+      }
+      // 杜绝把 HTML/JSON 错误页误存为 DOCX：媒体类型精确匹配 + ZIP 魔数双重校验
+      const type = (res.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
+      const buf = await res.arrayBuffer();
+      if (stale()) return;                         // 正文迟到：不下载旧报告
+      const head = new Uint8Array(buf.slice(0, 2));
+      if (type !== DOCX_TYPE || head[0] !== 0x50 || head[1] !== 0x4b) {
+        notice("返回内容不是有效的报告文件，已放弃保存。"); return;
+      }
+      // URL 创建与文件名解码都在受保护窗口内；异常即时释放已创建的 URL
+      try {
+        releaseReportUrl();
+        reportUrl = URL.createObjectURL(new Blob([buf], {type: DOCX_TYPE}));
+        const link = document.createElement("a");
+        let name = "审查报告.docx";
+        const named = /filename\*=UTF-8''([^;]+)/i.exec(res.headers.get("Content-Disposition") || "");
+        if (named) { try { name = decodeURIComponent(named[1]) || name; } catch (e) { name = "审查报告.docx"; } }
+        link.href = reportUrl; link.download = name;
+        document.body.append(link); link.click(); link.remove();
+        if (stale()) { releaseReportUrl(); return; }  // 已下载但状态已变：不留 URL
+        notice("报告已导出。");
+        reportTimer = setTimeout(releaseReportUrl, 10000);  // 下载已触发，及时释放
+      } catch (e) {
+        releaseReportUrl();                        // 异常路径不留悬空 Blob URL
+        notice("报告导出失败，请稍后重试。");
+      }
+    } catch (e) {
+      if (!stale()) notice("报告导出失败，请检查本机服务后重试。");
+    } finally {
+      if (op === exportSeq && exportingId === id) {  // 只清自己的锁
+        exportingId = null;
+        if (!stale()) button.disabled = false;       // 依当前状态恢复按钮
+      }
+    }
+  }
+  $("export-report").addEventListener("click", exportReport);
   function makePayload(snapshot, choice, token) {
     const form = new FormData();
     if (snapshot.file) form.append("file", snapshot.file); else form.append("pasted_text", snapshot.text);
@@ -140,7 +232,7 @@
   }
   $("confirm-switch").addEventListener("click", () => confirm(true)); $("confirm-keep").addEventListener("click", () => confirm(false));
   $("confirm-cancel").addEventListener("click", () => $("confirm").close()); $("confirm").addEventListener("close", () => { pending = null; });
-  $("new-review").addEventListener("click", () => { selection++; clearTimeout(timer); show("detail", false); show("upload-form", true); notice(""); });
+  $("new-review").addEventListener("click", () => { invalidateExport(); selection++; clearTimeout(timer); show("detail", false); show("upload-form", true); notice(""); });
   if (channel) channel.onmessage = () => { setSession(null); notice("账户状态已在其他页面变化，请重新登录。"); };
   request("/session").then(setSession).catch((e) => { if (!e.stale) setSession(null); })
     .finally(() => { $("login").querySelector("button").disabled = false; });
