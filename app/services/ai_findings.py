@@ -175,14 +175,26 @@ def _human_state(
     return statuses.get(key) or default_state, check
 
 
-def review_findings(row: dict[str, Any]) -> dict[str, Any]:
+def review_findings(row: dict[str, Any], *,
+                    statuses: Optional[dict[str, str]] = None) -> dict[str, Any]:
     """聚合统一发现清单（纯读）。row=审查单原始数据（含 quality/verify）。
+
+    statuses（M2 账户模式导出口径）：调用方显式传入时**不触共享状态
+    库**（``_statuses``/``_q_db`` 会打开并建表 ``STORE_DB_PATH`` 旧共享
+    库——账户模式红线）；账户模式导出传入的是**已授权 owner 账户库内
+    同一只读事务快照**的状态表（阶段 A 读得，见
+    routes_local_owned_reviews._load_owned_finding_statuses），表不存在
+    = 空表，如实口径而非降级。不传（默认 None）保持共享模式原行为
+    （查状态库），既有调用零变化。
 
     返回 {"available", "findings": [{finding_key, source_type(observ|
     question|standalone), fact_type, dimension, title, comment, quote,
     clause_id, evidence, status, rule_link, materialized, item_id}]}"""
     review_id = str(row.get("id") or "")
-    statuses = _statuses(review_id)
+    if statuses is None:
+        statuses = _statuses(review_id)
+    else:
+        statuses = dict(statuses)
     rule_names = _rule_labels(row)
     observations = [(row.get("quality") or {}).get("observations") or []]
     obs_list = observations[0]
