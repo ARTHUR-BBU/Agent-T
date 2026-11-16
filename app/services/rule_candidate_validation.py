@@ -385,7 +385,16 @@ class FullRegressionResult:
     依据；不满足项逐条落在 not_passed_reasons。超时/未知清场路径：
     run_state="incomplete_preserved"（如实记为未完成，现场保留，不含
     路径信息）、config_manifest_after 为空串（未读取）、完整性未核验、
-    注入未验证——不读取可能仍被改写的文件。"""
+    注入未验证——不读取可能仍被改写的文件。
+
+    注入口径（如实，独立审核）：injected_candidate_sha256 是子进程在
+    pytest.main **之前**自报的摘要；injection_verified 仅表示「自报
+    摘要 == 请求候选摘要」（执行器报告一致性）——**不证明每个测试
+    实际读取/使用了候选配置**，不覆盖中途 ABA（改后还原）或测试对
+    其他实际文件的依赖。targets/excluded 为函数入口不可变快照的值：
+    子进程 spec 由其序列化生成、结果报告引用同一快照（两者按值一致），
+    不代表运行结束后工作树的状态；任务开始绑定是另一次读取、按值
+    比对（与该快照不是同一对象）。"""
 
     category: str
     candidate_sha256: str
@@ -427,6 +436,12 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
       原配置；未直接使用其上下文管理器——超时/未知清场必须保留现场
       （其 TemporaryDirectory 无法保留），与「不删除可能仍在使用的
       副本」要求相容
+    - 注入口径（如实）：injected_candidate_sha256 由子进程在
+      pytest.main 前自报；injection_verified = 自报摘要与请求候选一致
+      （执行器报告一致性），**不证明每个测试实际使用候选配置**；
+      范围在函数入口固化为不可变快照：子进程 spec 由其序列化生成、
+      结果报告引用同一快照（两者按值一致）；任务开始绑定是另一次
+      读取、按值比对；ABA（改后还原）/测试对其他实际文件的依赖未覆盖
     - 不声称网络/依赖沙箱：外发与依赖边界未证明，如实留待记录
     - 进程控制仅 Windows（非 Windows 清场语义未实现，明确拒绝）；
       超时/未知清场置不确定事件且不删除可能仍在使用的副本
@@ -448,6 +463,13 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         raise ValueError("该品类没有已存在的规则配置")
     if os.name != "nt":
         raise RuntimeError("候选回归实验执行器当前仅支持 Windows（非 Windows 清场语义未实现，明确拒绝）")
+    # 固定入口不可变范围快照（独立审核阻断）：子进程 spec 由该快照**序列
+    # 化生成**、结果报告引用同一快照——两者按值一致；结束/返回时重读全局
+    # 常量不能代表子进程实际执行的范围（运行中常量被替换时，报告仍忠实
+    # 反映实际执行范围）。注意：任务开始绑定是另一次读取、按值比对，与
+    # 本快照不是同一对象。
+    scope_targets = tuple(_FULL_REGRESSION_TARGETS)
+    scope_excluded = tuple(_FULL_REGRESSION_EXCLUDED)
     from app.services.candidate_workspace import (_MAX_BYTES, _MAX_FILES,
                                                   CandidateWorkspace,
                                                   _bounded_digest,
@@ -533,9 +555,9 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         meta_file = temp_path / "inject-meta.json"
         result_file = temp_path / "pytest-result.json"
         spec_file = temp_path / "run-spec.json"
-        spec = {"ignores": [str(workspace_root / name) for name in _FULL_REGRESSION_EXCLUDED],
+        spec = {"ignores": [str(workspace_root / name) for name in scope_excluded],
                 "targets": [str(Path(t) if Path(t).is_absolute() else workspace_root / t)
-                            for t in _FULL_REGRESSION_TARGETS]}
+                            for t in scope_targets]}
         spec_file.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
         script_file = temp_path / "full-regression-child.py"
         script_file.write_text(_FULL_REGRESSION_CHILD_TEMPLATE.format(root=str(workspace_root)),
@@ -627,7 +649,7 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         input_manifest_sha256=input_manifest,
         input_integrity_checked=integrity_checked, input_integrity_ok=integrity_ok,
         config_manifest_sha256=initial_config, config_manifest_after=final_config,
-        targets=tuple(_FULL_REGRESSION_TARGETS), excluded=tuple(_FULL_REGRESSION_EXCLUDED),
+        targets=scope_targets, excluded=scope_excluded,
         passed=not reasons, not_passed_reasons=tuple(reasons),
         passed_tests=passed_count, collected_tests=collected, skipped_tests=skipped_count,
         xfail_tests=xfail_count, xpass_tests=xpass_count,

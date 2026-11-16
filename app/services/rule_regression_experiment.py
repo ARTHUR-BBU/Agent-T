@@ -37,6 +37,17 @@
   比较：`结束指纹 == 开始指纹 == 执行器输入指纹` 且执行器完整性核
   验通过才可 completed——任一漂移/读取失败/不一致 → abandoned（不
   得标记成功）。
+- **运行所用绑定核验（M1 输入闭环）**：结束事务内比对 ①执行器**自报
+  注入候选摘要** == 数据库候选字节摘要（injection_verified——执行器
+  报告一致性口径：自报发生在子进程 pytest.main 前，**不证明每个测试
+  实际使用候选配置**）②执行器**报告的运行范围**（targets/excluded，
+  入口快照的值：spec 序列化与报告同源）== 开始绑定的范围（开始绑定
+  是另一次读取、按值比对）——任一不符 abandoned（不得标记成功）。
+  绑定字段全部落在任务行（evidence_json/
+  result_evidence_json，状态机触发器强制 running→终态两列不可变），
+  审计者可脱离本服务复验；请求参数（candidate_id/timeout）无法影响
+  任何绑定源。**结束事务失败（DB 故障/复验异常）任务可能保持
+  running**（直至租约过期被标 abandoned——持久阻断链，如实）。
 - **诚实声明（ABA/沙箱/凭据）**：前后摘要**无法证明中途 ABA**（改
   后还原不可检）；开始指纹是开始事务**前**的快照（与事务间存在窗口
   ）；指纹计算非沙箱、实验成绩非正式回归凭据；**正式回归不得使用本
@@ -45,6 +56,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import sqlite3
 import threading
 import time
@@ -211,7 +223,7 @@ class RegressionExperimentService:
                     raise ValueError("实验结果与候选规则不匹配")
                 if self._unlock_generation(conn) != start_generation:
                     raise RuntimeError("实验运行期间发生过安全恢复，结果作废")
-                job = conn.execute("SELECT status,recovery_generation FROM "
+                job = conn.execute("SELECT status,recovery_generation,evidence_json FROM "
                                    "rule_regression_jobs WHERE id=?",
                                    (job_id,)).fetchone()
                 if job is None or job["status"] != "running":
@@ -227,13 +239,31 @@ class RegressionExperimentService:
                     and result.input_manifest_sha256 == full_start_manifest
                     and bool(result.input_integrity_checked)
                     and bool(result.input_integrity_ok))
+                # M1 运行所用绑定核验（结束事务内纯比较；绑定字段全部来自
+                # 服务端 DB/常量/执行器自检，请求参数无法影响——不可由请
+                # 求者伪造）：
+                # ① 候选绑定：执行器**自报注入摘要**（子进程 pytest.main
+                #    前写入）== 数据库候选摘要且注入自检通过——执行器报
+                #    告一致性口径，不证明每个测试实际使用候选配置；
+                # ② 范围绑定：执行器报告的运行范围（入口不可变快照）==
+                #    开始事务绑定的范围（服务端常量，非请求参数）。
+                bound = json.loads(job["evidence_json"])
+                candidate_binding_ok = (
+                    result.injected_candidate_sha256 == digest
+                    and result.injection_verified is True)
+                scope_binding_ok = (
+                    result.targets == tuple(bound.get("targets") or ())
+                    and result.excluded == tuple(bound.get("excluded") or ()))
                 if result.run_state != "completed" or \
                         rule_candidate_validation.process_control_uncertain() \
-                        or not input_evidence_ok:
-                    # 进程清理不确定/超时/中断/输入证据不可信：受控废弃
-                    # 持久阻断（提交不是处置；无自动处置，解除途径不存
-                    # 在）——finish_job 不接受 abandoned，废弃走仓库唯
-                    # 一显式 abandon_job API（原发起账户、不写处置字段）
+                        or not input_evidence_ok \
+                        or not candidate_binding_ok \
+                        or not scope_binding_ok:
+                    # 进程清理不确定/超时/中断/输入证据不可信/运行所用候选
+                    # 或范围与绑定不符：受控废弃持久阻断（提交不是处置；
+                    # 无自动处置，解除途径不存在）——finish_job 不接受
+                    # abandoned，废弃走仓库唯一显式 abandon_job API（原
+                    # 发起账户、不写处置字段）
                     finished = RegressionJobRepository.abandon_job(
                         conn, job_id=job_id, actor_id=actor["id"],
                         now=self._now())

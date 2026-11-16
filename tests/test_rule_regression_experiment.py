@@ -54,6 +54,12 @@ def experiment_env(tmp_path, monkeypatch):
     # 完整输入指纹常量桩（写锁外计算真实实现耗秒级；桩用例确定性秒级）
     monkeypatch.setattr(rule_regression_experiment, "current_full_manifest",
                         lambda: "f" * 64)
+    # 回归范围常量桩：开始绑定的 scope 与合成执行器上报的范围一致
+    # （_fake_result 固定 targets=("tests",)/excluded=()）——绑定核验
+    # 用例各自覆写执行器上报值制造漂移
+    monkeypatch.setattr(rule_candidate_validation, "_FULL_REGRESSION_TARGETS",
+                        ("tests",))
+    monkeypatch.setattr(rule_candidate_validation, "_FULL_REGRESSION_EXCLUDED", ())
     accounts = AccountStore(tmp_path / "accounts.sqlite")
     accounts.bootstrap_admin("admin", "管理员", _PASSWORD)
     admin_token = accounts.login("admin", _PASSWORD)
@@ -748,3 +754,122 @@ def test_publish_entry_rejects_experiment_evidence(experiment_env, monkeypatch):
                         expected_generation=1, validation_id="v" * 32,
                         review_id="r" * 32, full_result_id=experiment_result_id,
                         request_id="pub-reject-00000001")
+
+
+# —— M1 输入闭环：运行所用候选/范围的绑定核验（结束事务内强制） ——
+
+def test_injected_candidate_drift_abandons(experiment_env, monkeypatch):
+    """候选绑定核验（报告一致性口径）：执行器**自报注入摘要** ≠ 数据库
+    候选摘要（injection_verified 仍为 True——注入自检只证明「写进工作
+    区的字节 == 上报摘要」，不证明「上报摘要 == 数据库候选」，更不证明
+    每个测试实际使用候选配置）→ 不得标记成功 → abandoned 持久阻断。"""
+    import dataclasses
+
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        result = _fake_result(env["digest"], passed=True)
+        # 候选一致性通过（candidate_sha256==digest）、注入自检通过，
+        # 但自报注入的是别的字节——正是绑定核验要拦的形态
+        return dataclasses.replace(result, injected_candidate_sha256="9" * 64)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    assert rows[0]["disposition"] is None
+
+
+def test_scope_drift_abandons(experiment_env, monkeypatch):
+    """范围绑定核验（报告一致性口径）：执行器**报告的** targets ≠ 开始
+    绑定的范围 → 不得标记成功 → abandoned 持久阻断（完整回归范围绑定
+    可检验；报告使用入口快照，spec 同源）。"""
+    import dataclasses
+
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        result = _fake_result(env["digest"], passed=True)
+        return dataclasses.replace(result, targets=("drifted-target",))
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    with pytest.raises(RuntimeError, match="持久阻断"):
+        env["service"].run_experiment(env["admin_token"], env["candidate_id"],
+                                      timeout_seconds=60)
+    rows = _regression_rows(env)
+    assert len(rows) == 1 and rows[0]["status"] == "abandoned"
+    assert rows[0]["disposition"] is None
+
+
+def test_run_bindings_auditable_from_task_row(experiment_env, monkeypatch):
+    """绑定可审计性（报告一致性口径）：completed 后，审计者**脱离本服
+    务**仅凭任务行即可复验执行器报告的绑定——①自报注入候选摘要 ==
+    rule_candidates.sha256（append-only 表）；②开始绑定的范围 == 执行
+    器报告的运行范围。此为**报告一致性**复验：不证明每个测试实际使用
+    候选配置，不覆盖 ABA/依赖实际文件。"""
+    env = experiment_env
+
+    def fake(snapshot, *, timeout_seconds):
+        return _fake_result(env["digest"], passed=True)
+
+    monkeypatch.setattr(rule_regression_experiment, "run_full_regression", fake)
+    outcome = env["service"].run_experiment(env["admin_token"],
+                                            env["candidate_id"],
+                                            timeout_seconds=60)
+    assert outcome["outcome"] == "completed"
+    row = _job(env, outcome["job_id"])
+    assert row is not None and row["status"] == "completed"
+    bound = json.loads(row["evidence_json"])
+    evidence = json.loads(row["result_evidence_json"])
+    # ① 候选绑定：注入摘要 == 数据库候选摘要（append-only，不可改）
+    with closing(env["accounts"]._connect()) as conn:
+        candidate_sha = conn.execute("SELECT sha256 FROM rule_candidates "
+                                     "WHERE id=?",
+                                     (env["candidate_id"],)).fetchone()[0]
+    assert evidence["injected_candidate_sha256"] == candidate_sha == env["digest"]
+    assert evidence["injection_verified"] is True
+    # ② 范围绑定：开始绑定 == 实际运行（服务端常量两侧同源）
+    assert tuple(bound["targets"]) == tuple(evidence["targets"])
+    assert tuple(bound["excluded"]) == tuple(evidence["excluded"])
+
+
+# —— 独立审核阻断回归：范围快照（spec 与结果报告共用同一份） ——
+
+def test_regression_scope_snapshot_survives_global_drift(real_chain_env,
+                                                         monkeypatch):
+    """真实子进程 + 范围漂移负向：全局范围常量若在函数内被二次读取时
+    漂移，**入口不可变快照**保证 spec 与结果报告共用同一份——结果忠实
+    反映实际执行范围，不被结束时的全局漂移改写（修复前：结果在返回时
+    重读全局常量，漂移值会进入报告）。"""
+    from app.services import rule_candidate_validation
+
+    env = real_chain_env
+
+    class _ShiftingTargets:
+        """第一次迭代返回真实 mini 目标（入口快照）；此后迭代返回漂移值
+        （修复前：返回时重读全局 → 漂移值进入报告）。"""
+
+        def __init__(self):
+            self.reads = 0
+
+        def __iter__(self):
+            self.reads += 1
+            return iter(("tests/test_mini.py",) if self.reads == 1
+                        else ("drifted-after-start",))
+
+    monkeypatch.setattr(rule_candidate_validation,
+                        "_FULL_REGRESSION_TARGETS", _ShiftingTargets())
+    from app.services.rule_snapshot import RuleSnapshot
+    snapshot = RuleSnapshot("procurement", env["content"],
+                            env["digest"][:12])
+    result = rule_candidate_validation.run_full_regression(
+        snapshot, timeout_seconds=120)
+    assert result.run_state == "completed"
+    assert result.targets == ("tests/test_mini.py",), (
+        "结果必须使用入口不可变快照（不被结束时全局漂移改写）")
+    assert "drifted-after-start" not in result.targets
+    assert result.excluded == ()
+    assert result.collected_tests == 1 and result.passed is True, (
+        "真实子进程按快照范围执行（mini 目标实际收集并通过）")
