@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from app.services.migration_inspection import _ACCOUNT_TABLES, _REVIEW_TABLES, _snapshot
+from app.services.owned_ask_attempts import (_ATTEMPTS_SCHEMA, _PENDING_UNIQUE_INDEX)
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DATABASE_FILENAME = "agent-t.sqlite"
@@ -35,6 +36,7 @@ from app.services.account_store import AccountStore
 from app.services.rule_release import RuleReleaseService
 from app.services.rule_validation_service import RuleValidationService
 from app.services.rule_regression_jobs import RegressionJobRepository
+from app.services.owned_ask_attempts import OwnedAskAttempts
 from app.services import ai_findings, impact, llm_call_log, remediation_budget, revision
 accounts = AccountStore(Path(sys.argv[1]))
 RuleReleaseService(accounts)
@@ -44,6 +46,9 @@ conn = sqlite3.connect(sys.argv[1])
 conn.row_factory = sqlite3.Row
 conn.execute("BEGIN IMMEDIATE")
 RegressionJobRepository.ensure_repository(conn)
+# M2：问答调用账本纳入可信参考结构（DDL 与运行时逐字同源；参考账户库
+# 没有 reviews 表，用参考对象助手而非运行时完整初始化）
+OwnedAskAttempts.create_reference_objects(conn)
 conn.commit()
 conn.close()
 with revision._connect() as conn:
@@ -230,6 +235,26 @@ def create_migrated_copy(account_path: Path, review_path: Path, target_path: Pat
                 if ac.execute("SELECT 1 FROM rule_regression_jobs "
                               "WHERE status='running' LIMIT 1").fetchone():
                     raise ValueError("存在进行中的实验回归任务")
+            # M2：问答调用账本两表**成对** + 初始化标记行 + 标记与当前结构
+            # 一致（与运行时 init 同口径）；表结构逐字比对已由 _check_schema
+            # 覆盖（参考库含账本对象）。pending/unknown/结算行随副本完整
+            # 保留（数据逐表复制 + 哈希核对；账本无 reviews 外键，合同
+            # 关联降级为历史引用，不丢证据）
+            _ask_tables = {"owned_ask_attempts",
+                           "owned_ask_schema_markers"} & _account_table_names
+            if len(_ask_tables) == 1:
+                raise ValueError("问答调用账本不完整（表/标记恰缺其一），源库需离线迁移")
+            if "owned_ask_attempts" in _ask_tables:
+                # 注意：_open() 未设 row_factory（默认 tuple 行）——按索引
+                # 取列，不得用字符串键（沿源库其余检查的同一口径）
+                _ask_marker = ac.execute(
+                    "SELECT attempts_sql, pending_index_sql FROM owned_ask_schema_markers "
+                    "WHERE name='owned_ask_attempts'").fetchone()
+                if _ask_marker is None:
+                    raise ValueError("问答调用账本初始化标记行缺失，源库需离线迁移")
+                if (" ".join(str(_ask_marker[0]).split()).lower() != " ".join(_ATTEMPTS_SCHEMA.split()).lower()
+                        or " ".join(str(_ask_marker[1]).split()).lower() != " ".join(_PENDING_UNIQUE_INDEX.split()).lower()):
+                    raise ValueError("问答调用账本标记与当前结构不一致，源库需离线迁移")
             if "rule_validation_control" in _validation_tables:
                 # codex 三轮 P1-2：三表齐全但控制行（id=1）丢失同样拒绝——
                 # 目标库初始化会补出默认未阻断行，等同复活安全闸

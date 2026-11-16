@@ -23,6 +23,10 @@ _ACCOUNT_TABLES = {
     "rule_validation_recovery_log", "rule_evidence_generations", "rule_validation_recovery_marker",
     # M1：实验性持久回归任务仓库两表（成对；见 rule_regression_jobs）
     "rule_regression_jobs", "rule_regression_jobs_marker",
+    # M2：问答专属持久 attempt 账本两表+标记（成对；见 owned_ask_attempts；
+    # 无 reviews 外键——合同 TTL 删除后无专用合同原文字段的账本行安全
+    # 保留；request_id/指纹等值须可信上游约束，不能保证不含敏感信息）
+    "owned_ask_attempts", "owned_ask_schema_markers",
 }
 _REVIEW_TABLES = {
     "reviews", "revision_budget", "revision_drafts", "selected_drafts", "impact_reports",
@@ -81,6 +85,13 @@ def _inspect(path: Path, *, account: bool, deadline: float) -> dict[str, Any]:
                 result["pending_disposal_regression_jobs"] = conn.execute(
                     "SELECT COUNT(*) FROM rule_regression_jobs "
                     "WHERE status='abandoned' AND disposition IS NULL"
+                ).fetchone()[0]
+            # M2：问答调用账本状态如实入报告（pending=在途预留）
+            if "owned_ask_attempts" in tables:
+                result["owned_ask_attempts"] = conn.execute(
+                    "SELECT COUNT(*) FROM owned_ask_attempts").fetchone()[0]
+                result["owned_ask_attempts_pending"] = conn.execute(
+                    "SELECT COUNT(*) FROM owned_ask_attempts WHERE outcome='pending'"
                 ).fetchone()[0]
         if not account and "reviews" in tables:
             cols = {row[1] for row in conn.execute("PRAGMA table_info(reviews)")}
