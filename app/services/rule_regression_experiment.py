@@ -70,6 +70,7 @@ from app.services import rule_validation_service
 from app.services.account_store import AccountStore
 from app.services.rule_candidate_validation import (
     current_input_manifest,
+    full_regression_scope_digest,
     run_full_regression,
 )
 from app.services.rule_job_mutex import regression_block_message, regression_block_state
@@ -175,6 +176,11 @@ class RegressionExperimentService:
                     "start_input_manifest_sha256": current_input_manifest(snapshot),
                     "full_input_manifest_sha256": full_start_manifest,
                 }
+                # 范围冻结锚：开始绑定的范围摘要（审计者可由 run_params
+                # 列表重算比对；结束事务与执行器报告的 scope_sha256 三方
+                # 一致才可 completed）
+                run_params["scope_sha256"] = full_regression_scope_digest(
+                    run_params["targets"], run_params["excluded"])
                 started = RegressionJobRepository.start_job(
                     conn, candidate_id=candidate_id, candidate_sha256=digest,
                     base_generation=generation,
@@ -253,7 +259,8 @@ class RegressionExperimentService:
                     and result.injection_verified is True)
                 scope_binding_ok = (
                     result.targets == tuple(bound.get("targets") or ())
-                    and result.excluded == tuple(bound.get("excluded") or ()))
+                    and result.excluded == tuple(bound.get("excluded") or ())
+                    and result.scope_sha256 == bound.get("scope_sha256"))
                 if result.run_state != "completed" or \
                         rule_candidate_validation.process_control_uncertain() \
                         or not input_evidence_ok \

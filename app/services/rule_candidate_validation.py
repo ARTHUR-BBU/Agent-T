@@ -22,6 +22,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from app.services import checklist
 from app.services.rule_snapshot import RuleSnapshot
@@ -281,6 +282,24 @@ _FULL_REGRESSION_EXCLUDED = (
     "tests/test_objection_live_corpus.py",
     "tests/test_full_regression_probe.py",
 )
+# 范围锚（独立审核后**如实降级**）：scope_version/scope_sha256 是**实验
+# 路径标识**——只锚定 targets/excluded 路径，不证明收集到的测试集合
+# 完整（目录内容少到只剩 1 项不被该摘要检出）；完整 nodeid 全量冻结
+# 挂账未实现。两者均为服务端常量，请求/调用方输入不可修改。
+_FULL_REGRESSION_SCOPE_VERSION = "frozen-2026-11-16"
+
+
+def full_regression_scope_digest(targets: Any, excluded: Any) -> str:
+    """回归**路径标识**摘要（公开纯函数）：排序后的 targets/excluded 的
+    稳定 sha256——报告落档、实验开始绑定、审计重算共用同一实现。
+    ⚠️ 只锚定路径，不含收集到的具体测试 nodeid；非列表输入
+    fail-closed。"""
+    if not isinstance(targets, (list, tuple)) or not isinstance(excluded, (list, tuple)):
+        raise ValueError("回归范围无效（须为列表/元组）")
+    payload = json.dumps({"excluded": sorted(excluded),
+                          "targets": sorted(targets)},
+                         ensure_ascii=True, sort_keys=True).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
 # 基线对照快照限额（从已校验工作区复制时的文件数/字节上限）
 _BASELINE_MAX_FILES = 32
 _BASELINE_MAX_BYTES = 8 * 1024 * 1024
@@ -394,7 +413,15 @@ class FullRegressionResult:
     其他实际文件的依赖。targets/excluded 为函数入口不可变快照的值：
     子进程 spec 由其序列化生成、结果报告引用同一快照（两者按值一致），
     不代表运行结束后工作树的状态；任务开始绑定是另一次读取、按值
-    比对（与该快照不是同一对象）。"""
+    比对（与该快照不是同一对象）。
+
+    范围与跳过口径（如实，独立审核降级后）：scope_version/scope_sha256
+    是**实验路径标识**——只锚定 targets/excluded 路径，不证明收集到的
+    测试集合完整（完整 nodeid 全量冻结挂账未实现）。skipped/xfail
+    **一律拒绝**（保守首版：批准白名单与逐项原因比对未实现，挂账），
+    任何 skip 不作为发布通过依据；skipped_test_ids 仅前 50 项，完整
+    集合由 collected_scope_sha256（排序 nodeid::outcome 的 sha256，
+    安全完成路径才有值）锚定——明细级完整落档仍未实现。"""
 
     category: str
     candidate_sha256: str
@@ -423,6 +450,20 @@ class FullRegressionResult:
     duration_seconds: float
     run_state: str
     scope: str = _FULL_REGRESSION_SCOPE
+    scope_version: str = _FULL_REGRESSION_SCOPE_VERSION
+    scope_sha256: str = ""
+    # 已收集测试全集合摘要（排序 "nodeid::outcome" 的 sha256；安全完成
+    # 路径才有值）——skipped_test_ids 仅前 50 项，完整集合由此锚定
+    collected_scope_sha256: str = ""
+
+
+def _unapproved_skip_reasons(outcome_map: dict[str, str]) -> tuple[str, ...]:
+    """跳过校验（**保守首版**，独立审核裁定）：**一律拒绝所有
+    skipped/xfail**——不设任何批准白名单；逐项实际跳过原因的记录与
+    精确比对未实现（挂账）。返回全部未批准项（不截断；完整集合另由
+    collected_scope_sha256 摘要锚定）。xpass 视为通过（单独计数）。"""
+    return tuple(key[:256] for key, value in outcome_map.items()
+                 if value in ("skipped", "xfail"))
 
 
 def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800) -> FullRegressionResult:
@@ -588,6 +629,7 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         meta: dict = {}
         integrity_checked = False
         integrity_ok = False
+        collected_scope_sha256 = ""   # 超时/中断路径不读取结果——留空（未核验）
         if not timed_out and not interrupted:
             collected, outcome_map, failed_ids = _read_structured_outcomes(result_file)
             meta = _read_bounded_meta(meta_file)
@@ -607,6 +649,11 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
             except RuntimeError:
                 integrity_checked = True
                 integrity_ok = False
+            # 已收集测试全集合摘要（排序 "nodeid::outcome"；安全完成路径
+            # 才有值）——skipped_test_ids 仅前 50 项，完整集合由此锚定
+            collected_scope_sha256 = hashlib.sha256(json.dumps(
+                sorted(f"{key}::{value}" for key, value in outcome_map.items()),
+                ensure_ascii=True).encode("utf-8")).hexdigest()
     injected_sha = meta.get("injected_candidate_sha256")
     injection_verified = injected_sha == candidate_digest
     passed_count = sum(1 for value in outcome_map.values() if value == "passed")
@@ -627,6 +674,12 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         reasons.append("no_tests_collected")
     if failed_count != 0:
         reasons.append("tests_failed_or_unreported")
+    # 跳过校验（保守首版，独立审核裁定）：一律拒绝所有 skipped/xfail
+    # ——未经批准（批准通道不存在）的 skip/xfail 使实验**不通过**，
+    # 不再被静默当作通过；完整集合由 collected_scope_sha256 锚定
+    unapproved_skips = _unapproved_skip_reasons(outcome_map)
+    if unapproved_skips:
+        reasons.append("unapproved_skip")
     if passed_count + xpass_count < 1:
         reasons.append("all_skipped_no_passing_tests")
     if integrity_checked and not integrity_ok:
@@ -650,6 +703,9 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
         input_integrity_checked=integrity_checked, input_integrity_ok=integrity_ok,
         config_manifest_sha256=initial_config, config_manifest_after=final_config,
         targets=scope_targets, excluded=scope_excluded,
+        scope_version=_FULL_REGRESSION_SCOPE_VERSION,
+        scope_sha256=full_regression_scope_digest(scope_targets, scope_excluded),
+        collected_scope_sha256=collected_scope_sha256,
         passed=not reasons, not_passed_reasons=tuple(reasons),
         passed_tests=passed_count, collected_tests=collected, skipped_tests=skipped_count,
         xfail_tests=xfail_count, xpass_tests=xpass_count,

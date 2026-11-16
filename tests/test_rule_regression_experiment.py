@@ -112,7 +112,9 @@ def _fake_result(sha: str, *, passed: bool = True, run_state: str = "completed",
                  timed_out: bool = False, exit_code: int | None = 0,
                  reasons: tuple[str, ...] = (),
                  input_manifest: str = "f" * 64,
-                 integrity_ok: bool = True) -> FullRegressionResult:
+                 integrity_ok: bool = True,
+                 scope_digest: str | None = None) -> FullRegressionResult:
+    from app.services.rule_candidate_validation import full_regression_scope_digest
     return FullRegressionResult(
         category="procurement", candidate_sha256=sha,
         injected_candidate_sha256=sha, injection_verified=True,
@@ -123,7 +125,10 @@ def _fake_result(sha: str, *, passed: bool = True, run_state: str = "completed",
         not_passed_reasons=tuple(reasons), passed_tests=3, collected_tests=3,
         skipped_tests=0, xfail_tests=0, xpass_tests=0, failed_test_ids=(),
         skipped_test_ids=(), exit_code=exit_code, timed_out=timed_out,
-        interrupted_descendants=False, duration_seconds=1.0, run_state=run_state)
+        interrupted_descendants=False, duration_seconds=1.0, run_state=run_state,
+        scope_version="frozen-2026-11-16",
+        scope_sha256=scope_digest if scope_digest is not None
+        else full_regression_scope_digest(("tests",), ()))
 
 
 # —— 启动：管理员认证、绑定证据、非管理员拒绝 ——
