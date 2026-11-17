@@ -17,11 +17,15 @@ UI 建账户/UI 初始化基线）——演示脚本的完整用户可见主路�
   ⑥ 乙同流程 → 甲/乙各自历史列表为空。
 
 如实边界：主路径用例不含合同上传；上传→处理→本人查看由第二个用例
-单独覆盖——使用**明确标记的本机合成假回答器**（HTTP 客户端在服务进
-程内被替身整体替换，请求不出本机、不出网；合成密钥+合成响应；
+单独覆盖——使用**明确标记的本机合成假回答器**（**指定的模型 httpx
+调用**被进程内替身拦截，不经真实网络拨号；不声称进程/系统级无外发；
+合成密钥+合成响应；
 API_BASE 须为 transport 允许列表内的真实域名但不会被拨号），
 **假回答器结果不是真实 AI 审查**，仅验证上传→处理→本人查看的产品链
-路与调用账本记录；也不构成网络隔离证明。甲/乙交叉可见性的强断言
+路与调用账本记录；也不构成网络隔离证明。第三个用例补**真实文件上传
+分支**（临时虚构 .txt 文件）并在合法确定合成响应下断言 `#items` 审查
+条目可见的具体标记（规则档位/法条 note/评分卡封顶）。甲/乙交叉可见
+性的强断言
 （有数据形态）由 test_owned_workspace_e2e 离线种子用例覆盖；管理员
 密码与用户密码均为合成临时值。依赖 playwright+chromium，未安装整体
 skip。
@@ -322,44 +326,51 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
 
 # —— 上传→处理→本人查看（本机合成假回答器；结果非真实 AI）——
 
-# 明确标记的本机合成假回答器服务包装：HTTP 客户端在服务进程内被替身
-# 整体替换——**请求不出本机**（FakeClient 忽略 URL，纯内存合成响应；
-# API_BASE 仅须通过 transport 允许列表校验，真实域名不会被拨号）；
-# 合成密钥。**其结果不是真实 AI 审查**。
+# 明确标记的本机合成假回答器服务包装：**指定的模型 httpx 调用**被服务
+# 进程内替身拦截（FakeClient 忽略 URL，纯内存合成响应，不经真实网络
+# 拨号；API_BASE 仅须通过 transport 允许列表校验）——不声称进程/系统
+# 级无外发；合成密钥。**其结果不是真实 AI 审查**。
 _FAKE_RESPONDER_WRAPPER = '''
-# 本机合成假回答器（演示专用；不出网）：httpx 客户端被本进程内替身替换
+# 本机合成假回答器（演示专用）：指定模型 httpx 调用被进程内替身拦截。
+# 合成响应为**合法确定的评分卡 JSON**（过 parse_model_payload/无禁语/
+# naming_complete——summary 点名「价款与支付」）：非真实 AI 输出，仅用于
+# 确定性验证产品链路与 #items 条目渲染。质量/异议层收到同一载荷会按
+# 各自解析口径软降级（不影响 done 状态与规则条目）。
+import json as _json
 import sys
 root = sys.argv[2]
 sys.path.insert(0, root)
 from app.services import llm_ask, owned_llm_transport
 
-
-class FakeResponse:
-    status_code = 200
-    def json(self):
-        return {"choices": [{"message": {"content": "{}"}}],
-                "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
-
-
-class FakeClient:
-    """合成替身（不出网）：忽略 URL，直接返回内存合成响应。"""
-    def __init__(self, **kwargs):
-        pass
-    def __enter__(self):
-        return self
-    def __exit__(self, *args):
-        return False
-    def post(self, *args, **kwargs):
-        return FakeResponse()
-
+_SCORECARD = {
+    "summary": "规则审查发现价款与支付条款存在背靠背付款安排，建议调整后再签署。",
+    "segments": [
+        {"key": "A", "score": 12, "comment": "主体信息完整。"},
+        {"key": "B", "score": 24, "comment": "标的与期限明确。"},
+        {"key": "C", "score": 8, "comment": "价款与支付条款存在背靠背付款安排。"},
+        {"key": "D", "score": 16, "comment": "违约与解除条款可见。"},
+        {"key": "E", "score": 14, "comment": "公平性与权利归属条款可见。"},
+        {"key": "F", "score": 10, "comment": "争议解决与适用法律明确。"},
+        {"key": "G", "score": 10, "comment": "签署要件完整。"},
+    ],
+}
+_CONTENT = _json.dumps({"scorecard": _SCORECARD}, ensure_ascii=False)
 
 _CALLS_LOG = sys.argv[3]
 _CALLS = [0]
 
 
+class FakeResponse:
+    status_code = 200
+    def json(self):
+        return {"choices": [{"message": {"content": _CONTENT}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+
 class FakeClient:
-    """合成替身（不出网）：忽略 URL，直接返回内存合成响应；**每次命中
-    追加记录到本机计数文件**——证明指定模型调用实际命中替身。"""
+    """合成替身：忽略 URL，直接返回内存合成响应（不经真实网络拨号）；
+    **每次命中追加记录到本机计数文件**——证明指定的模型 httpx 调用
+    实际命中替身（不声称进程内其他路径无外发）。"""
     def __init__(self, **kwargs):
         pass
     def __enter__(self):
@@ -472,10 +483,11 @@ def test_demo_upload_processing_view_with_local_fake_responder(
     不构成产品网络隔离声明）。
 
     - 独立临时账户库与浏览器 context（与主路径服务互不共享库/状态）；
-    - 假回答器明确标记（包装脚本/类名/本文档）：HTTP 客户端在服务进
-      程内被替身替换，请求不出本机；合成密钥；**替身命中计数文件**证
-      明指定模型调用实际命中替身；调用账本记录并断言 outcome=success
-      （合成密钥对真实网络不可能成功——success 即命中替身的证据）。
+    - 假回答器明确标记（包装脚本/类名/本文档）：**指定的模型 httpx 调
+      用**在服务进程内被替身拦截（不经真实网络拨号；不声称进程/系统级
+      无外发）；合成密钥；**替身命中计数文件**证明指定模型调用实际命
+      中替身；调用账本记录并断言 outcome=success（合成密钥对真实网络
+      不可能成功——success 即命中替身的证据）。
     """
     import sqlite3
 
@@ -496,7 +508,10 @@ def test_demo_upload_processing_view_with_local_fake_responder(
     _home_login(page, fake_url, "demoupload", "DemoUpload#2026pass")
 
     # —— 浏览器真实上传（粘贴虚构正文；当次 /contracts/upload 响应
-    # 断言 status=uploaded 且携带 review_id）——
+    # 断言 status=uploaded 且携带 review_id）。上传前读取替身命中计数
+    # （module 级文件；与文件上传用例同口径——完成后须**严格增加**——
+    # 用例执行顺序不构成「首个命中者」假设）——
+    hits_before = int(calls_log.read_text(encoding="utf-8").strip() or "0")
     page.select_option("#category", "procurement")
     page.locator("#stance").select_option(index=1)  # 首个允许立场
     page.fill("#text", fictional)
@@ -519,9 +534,9 @@ def test_demo_upload_processing_view_with_local_fake_responder(
         "includes('审查已完成')", timeout=60000)
 
     # —— 详情**外壳**渲染断言（独立审核②，复核后收窄口径）：标题=
-    # 服务端命名、完成状态、导出入口可用；**#items 审查条目内容未断
-    # 言**（合成替身响应 "{}"，条目内容渲染未验证——不得据此声称审
-    # 查发现内容已核）——
+    # 服务端命名、完成状态、导出入口可用；本用例**不断言 #items 条目
+    # 内容**——#items 具体标记由第三用例（文件上传分支 + 合法确定合成
+    # 评分卡响应）单独验证——
     assert "粘贴合同" in page.locator("#detail-title").inner_text(), (
         "详情标题必须渲染服务端命名的文件名")
     assert page.locator("#export-actions").is_visible(), (
@@ -531,10 +546,13 @@ def test_demo_upload_processing_view_with_local_fake_responder(
     # （独立审核①同款绑定——不以未加载列表为据）——
     page.wait_for_selector("#history >> text=粘贴合同.txt", timeout=15000)
 
-    # —— 替身命中证明（独立审核③）：计数文件 ≥1——指定模型调用实
-    # 际命中进程内替身（httpx.Client 被整体替换；真实网络未被拨号）
-    hits = int(calls_log.read_text(encoding="utf-8").strip() or "0")
-    assert hits >= 1, "指定模型调用必须命中合成替身（命中计数 ≥1）"
+    # —— 替身命中证明（独立审核③+复核收紧）：计数**严格增加**——本
+    # 次审查的指定模型 httpx 调用实际命中进程内替身（不经真实网络拨号；
+    # 不声称进程内其他路径无外发）——
+    hits_after = int(calls_log.read_text(encoding="utf-8").strip() or "0")
+    assert hits_after > hits_before, (
+        f"本次审查的指定模型调用必须命中合成替身（计数须严格增加："
+        f"上传前 {hits_before} → 完成后 {hits_after}）")
 
     # —— 账本核对（独立库直查）：该审查任务的模型调用 outcome=
     # success——合成密钥对真实网络不可能成功，success 即命中替身证据
@@ -588,3 +606,199 @@ def test_demo_upload_processing_view_with_local_fake_responder(
     assert detail_response.status == 404, (
         f"admin 带令牌请求他人审查详情必须 404（实际 "
         f"{detail_response.status}：{detail_body}）")
+
+
+# —— 确定性虚构合同（文件上传分支用；合成数据，非真实主体/交易）——
+# 逐条对齐 config/checklist_procurement.yaml 规则：11 项确定性「通过」
+# （法定代表人/型号/交付期限…完成交付/违约金/保密义务/知识产权/仲裁/
+# 可以解除/验收标准/适用…法律/法定代表人：…（盖章）F-4 等价组），1 项
+# 确定性「需关注」：payment 首位 hardline 规则「背靠背」（法释〔2024〕
+# 11号 note）；刻意避开其余全部 need_attention 触发词与豁免词。
+_FICTIONAL_FILE_CONTRACT = (
+    "【虚构合同 · 演示专用（合成数据，非真实主体）】\n"
+    "采购合同（虚构）\n"
+    "甲方（虚构买方）：星辰演示科技有限公司\n"
+    "法定代表人：张演示　统一社会信用代码：91110000DEMO00000X\n"
+    "乙方（虚构卖方）：银河演示设备有限公司\n"
+    "法定代表人：李演示　统一社会信用代码：91110000DEMO00001X\n"
+    "\n"
+    "一、货物名称：演示型打印设备，型号：DEMO-X100，数量拾台。\n"
+    "二、交付期限：乙方应在验收合格后十日内完成交付。\n"
+    "三、价款与支付：合同总价款壹佰万元整，甲方应在验收合格后十日内支付。\n"
+    "四、付款安排：本合同采用背靠背付款条款。\n"
+    "五、验收标准：双方按验收清单约定的验收标准逐项验收。\n"
+    "六、违约责任：任何一方违约的，应向守约方支付违约金。\n"
+    "七、保密：双方对合作中知悉的商业秘密承担保密义务。\n"
+    "八、本合同相关成果的知识产权归属甲方。\n"
+    "九、争议解决：因本合同发生争议，协商不成的，提交演示仲裁委员会仲裁。\n"
+    "十、一方根本违约时，另一方可以解除合同。\n"
+    "十一、本合同适用中华人民共和国法律。\n"
+    "十二、签署：法定代表人：张演示（盖章）。\n"
+    "（本文本为演示合成的虚构内容，不对应任何真实主体或交易。）\n"
+)
+
+
+def test_demo_file_upload_items_with_valid_synthetic_scorecard(
+        page, fake_responder, tmp_path):
+    """浏览器**真实文件上传分支**（临时虚构 .txt 文件）→ 合成假回答器
+    （合法确定评分卡响应）→ 本人查看 → **#items 审查条目具体标记**验证
+    （M0 补缺口：粘贴分支同端点文件形态此前未覆盖；#items 条目内容此前
+    未验证）。**结果为合成测试，不是真实 AI**；替身拦截仅证明本测试环
+    境，不构成产品网络隔离声明。
+
+    - 上传文件名走 multipart `file`（区别粘贴分支的服务端命名）——
+      详情标题/历史条目须为**上传文件名本身**；
+    - `#items` 渲染规则执行条目（模型永不改规则档位）：确定性断言
+      「价款与支付=需关注（法释〔2024〕11号 note+背靠背引句）」、
+      「违约责任=通过」与 12 行条目数；
+    - 合成评分卡响应合法确定（过 parse_model_payload/无禁语/
+      naming_complete）：scorecard available=true、total=89（C 段扣分
+      下限 + 任一需关注 89 封顶）、caps_applied 点名【价款与支付】；
+    - 账本核对：全部 outcome=success（含 model_review）——合成密钥对
+      真实网络不可能成功，success 即命中替身证据；**命中计数上传前后
+      严格增加**（计数文件为 module 级，仅 ≥1 会沿用粘贴用例的存量命
+      中，独立复核指出——须证明**本次**审查的指定模型 httpx 调用命中
+      替身；不声称进程内其他路径无外发）。
+    """
+    from playwright.sync_api import expect
+
+    fake_url = str(fake_responder["url"])
+    upload_db = Path(str(fake_responder["db"]))
+    calls_log = Path(str(fake_responder["calls"]))
+    upload_name = "虚构采购合同-演示.txt"
+    contract_file = tmp_path / upload_name
+    contract_file.write_text(_FICTIONAL_FILE_CONTRACT, encoding="utf-8")
+
+    # —— 登录上传演示用户（捕获会话 csrf_token，供 API 同源核对）——
+    page.goto(fake_url + "/", wait_until="domcontentloaded")
+    page.fill("#username", "demoupload")
+    page.fill("#password", "DemoUpload#2026pass")
+    with page.expect_response(
+            lambda r: r.url.endswith("/api/local-accounts/login"),
+            timeout=15000) as login_response:
+        page.click("#login button[type=submit]")
+    assert login_response.value.ok, "上传演示用户登录必须成功"
+    user_csrf = login_response.value.json()["csrf_token"]
+    assert user_csrf, "登录响应必须携带会话 csrf_token"
+    page.wait_for_selector("#workspace:not(.hidden)", timeout=15000)
+
+    # —— **真实文件上传分支**：multipart file（正文留空，两选一约束）。
+    # 上传前读取替身命中计数（module 级文件——独立复核：仅 ≥1 会沿用粘
+    # 贴用例的存量命中，完成后须**严格增加**才证明本次命中）——
+    hits_before = int(calls_log.read_text(encoding="utf-8").strip() or "0")
+    page.select_option("#category", "procurement")
+    page.locator("#stance").select_option(index=1)  # 首个允许立场
+    page.set_input_files("#file", str(contract_file))
+    with page.expect_response(
+            lambda r: r.url.endswith("/api/local-accounts/contracts/upload"),
+            timeout=30000) as upload_response:
+        page.click("#submit")
+    assert upload_response.value.ok, "文件上传请求必须成功"
+    upload_payload = upload_response.value.json()
+    assert upload_payload.get("status") == "uploaded", (
+        f"文件上传应直接受理：{upload_payload}")
+    review_id = upload_payload.get("review_id")
+    assert review_id, "文件上传必须返回审查任务标识"
+
+    # —— 处理 → 完成：详情状态轮询至「审查已完成」——
+    page.wait_for_selector("#detail:not(.hidden)", timeout=15000)
+    page.wait_for_function(
+        "document.querySelector('#detail-status') && "
+        "document.querySelector('#detail-status').textContent."
+        "includes('审查已完成')", timeout=60000)
+    # 详情标题=**上传文件名本身**（文件分支区别于粘贴分支的服务端命名）
+    assert page.locator("#detail-title").inner_text() == upload_name, (
+        "文件上传分支的详情标题必须渲染上传文件名")
+    assert page.locator("#export-actions").is_visible(), (
+        "done 形态必须渲染导出操作")
+    page.wait_for_selector(
+        "#history >> text=" + upload_name, timeout=15000)
+
+    # —— **#items 审查条目具体标记**（DOM 可见断言；规则执行产物，
+    # 与模型无关）。行定位按 <strong> 条目名过滤（行 has_text 会因其他
+    # 行引句含同名片段而命中多行）——
+    items = page.locator("#items .owned-item")
+    expect(items).to_have_count(12, timeout=15000)
+
+    def _item_row(name: str):
+        return items.filter(has=page.locator("strong", has_text=name))
+
+    expect(_item_row("价款与支付")).to_contain_text("需关注", timeout=15000)
+    expect(_item_row("价款与支付")).to_contain_text(
+        "法释〔2024〕11号", timeout=15000)
+    expect(_item_row("价款与支付")).to_contain_text("背靠背", timeout=15000)
+    expect(_item_row("违约责任")).to_contain_text("通过", timeout=15000)
+    expect(_item_row("期限")).to_contain_text("通过", timeout=15000)
+    expect(_item_row("期限")).to_contain_text(
+        "已约定明确的交付/履行期限", timeout=15000)
+
+    # —— API 同源核对（本人会话带令牌）：items 档位 + scorecard 确定性
+    # 输出（合法合成响应 → available/封顶/点名，代码强制口径）——
+    detail = page.request.get(
+        fake_url + "/api/local-accounts/contracts/" + str(review_id),
+        headers={"X-CSRF-Token": user_csrf})
+    assert detail.status == 200, (
+        f"本人带令牌详情必须 200（实际 {detail.status}）")
+    detail_data = detail.json()
+    by_id = {it.get("id"): it for it in detail_data.get("items") or []}
+    assert len(by_id) == 12, f"审查条目应为 12 项：{sorted(by_id)}"
+    payment = by_id.get("payment") or {}
+    assert payment.get("status") == "需关注", f"payment 档位错误：{payment}"
+    assert "法释〔2024〕11号" in (payment.get("note") or ""), (
+        f"payment note 必须含法条原文：{payment.get('note')}")
+    assert "背靠背" in (payment.get("quote") or ""), (
+        f"payment 引句必须含命中词：{payment.get('quote')}")
+    non_pass = [it.get("name") for it in by_id.values()
+                if it.get("status") != "通过"]
+    assert non_pass == ["价款与支付"], (
+        f"确定性虚构合同应恰一项非通过：{non_pass}")
+    scorecard = detail_data.get("scorecard") or {}
+    assert scorecard.get("available") is True, (
+        f"合法合成响应必须产出可用评分卡：{scorecard.get('reason')}")
+    assert scorecard.get("total") == 89, (
+        f"封顶总分必须确定性（C 段下限+89 上限）：{scorecard.get('total')}")
+    assert "【价款与支付】" in "".join(scorecard.get("caps_applied") or []), (
+        f"封顶消息必须点名硬伤条款：{scorecard.get('caps_applied')}")
+    assert "价款与支付" in (scorecard.get("summary") or ""), (
+        f"评分卡 summary 须点名非通过项（naming_complete）："
+        f"{scorecard.get('summary')}")
+
+    # —— 替身命中证明（独立复核收紧）：计数**严格增加**——本次审查的
+    # 指定模型 httpx 调用实际命中进程内替身（module 级计数文件仅 ≥1 不
+    # 足为证，可能沿用粘贴用例存量）；不声称进程内其他路径无外发——
+    hits_after = int(calls_log.read_text(encoding="utf-8").strip() or "0")
+    assert hits_after > hits_before, (
+        f"本次审查的指定模型调用必须命中合成替身（计数须严格增加："
+        f"上传前 {hits_before} → 完成后 {hits_after}）")
+    with closing(sqlite3.connect(upload_db)) as db:
+        rows = db.execute(
+            "SELECT node, outcome FROM owned_llm_attempts a "
+            "JOIN owned_review_jobs j ON j.id=a.job_id "
+            "WHERE j.review_id=?", (review_id,)).fetchall()
+    assert rows, f"账本必须存在该审查的调用记录：{rows}"
+    assert all(outcome == "success" for _, outcome in rows), (
+        f"全部模型调用必须命中替身（success）：{rows}")
+    assert any(node == "model_review" for node, _ in rows), (
+        f"账本必须含 model_review 节点：{rows}")
+
+    # —— 跨账户 404 负例（沿既有口径）：admin 登录（捕获新会话令牌）→
+    # 带令牌请求本条详情 → 精确 404（403/500 都不是归属拒绝的证据）——
+    page.click("#logout")
+    page.wait_for_selector("#login", timeout=15000)
+    page.goto(fake_url + "/", wait_until="domcontentloaded")
+    page.fill("#username", "admin")
+    page.fill("#password", _ADMIN_PASSWORD)
+    with page.expect_response(
+            lambda r: r.url.endswith("/api/local-accounts/login"),
+            timeout=15000) as admin_login:
+        page.click("#login button[type=submit]")
+    assert admin_login.value.ok, "admin 登录必须成功"
+    admin_csrf = admin_login.value.json()["csrf_token"]
+    cross = page.request.get(
+        fake_url + "/api/local-accounts/contracts/" + str(review_id),
+        headers={"X-CSRF-Token": admin_csrf})
+    cross_body = cross.text()[:200]
+    assert cross.status == 404, (
+        f"admin 带令牌请求他人审查详情必须 404（实际 {cross.status}："
+        f"{cross_body}）")
+    assert upload_name not in cross_body, "拒绝响应不得泄露他人条目名"
