@@ -16,16 +16,15 @@ UI 建账户/UI 初始化基线）——演示脚本的完整用户可见主路�
   ⑤ 甲首登改密（临时密码→新密码，真实接口断言）→ 重登 → 工作台可见；
   ⑥ 乙同流程 → 甲/乙各自历史列表为空。
 
-如实边界：主路径用例**不含合同上传**。上传→处理→本人查看的演示验证
-（本机合成假回答器方案）**已启动但未完成收口**：已定位的事实——
-①transport 对 API_BASE 有允许列表，假 BASE 会被「请求目标不受支持」
-拒绝（须配置真实域名+进程内替身拦截）；②假回答器服务在「主路径服务
-同库并存」条件下 /health 返回 503（「规则试验配置无效或访问不允许」
-——通用掩码文案，内部异常未定位；同条件下的 `_guard` 直查通过，根
-因未确认）；诊断探针已随收口移除，续作须从上述线索重启。甲/乙交叉
-可见性的强断言（有数据形态）由 test_owned_workspace_e2e 离线种子用
-例覆盖；管理员密码与用户密码均为合成临时值。依赖
-playwright+chromium，未安装整体 skip。
+如实边界：主路径用例不含合同上传；上传→处理→本人查看由第二个用例
+单独覆盖——使用**明确标记的本机合成假回答器**（HTTP 客户端在服务进
+程内被替身整体替换，请求不出本机、不出网；合成密钥+合成响应；
+API_BASE 须为 transport 允许列表内的真实域名但不会被拨号），
+**假回答器结果不是真实 AI 审查**，仅验证上传→处理→本人查看的产品链
+路与调用账本记录；也不构成网络隔离证明。甲/乙交叉可见性的强断言
+（有数据形态）由 test_owned_workspace_e2e 离线种子用例覆盖；管理员
+密码与用户密码均为合成临时值。依赖 playwright+chromium，未安装整体
+skip。
 """
 from __future__ import annotations
 
@@ -101,11 +100,15 @@ def demo_db_path(demo_base: Path) -> Path:
 
 @pytest.fixture(scope="module")
 def base_url(demo_base: Path, demo_db_path: Path) -> Iterator[str]:
-    # 脚本 一b.1：离线引导管理员（服务未启动时执行）
-    from app.services.account_store import AccountStore
+    # 脚本 一b.1：离线引导管理员（服务未启动时执行）；幂等（模块内
+    # 其他夹具可能已先行引导——重复引导明确拒绝，此处续用）
+    from app.services.account_store import AccountStore, AuthorizationError
 
-    AccountStore(demo_db_path).bootstrap_admin(
-        "admin", "演示管理员", _ADMIN_PASSWORD)
+    try:
+        AccountStore(demo_db_path).bootstrap_admin(
+            "admin", "演示管理员", _ADMIN_PASSWORD)
+    except AuthorizationError:
+        pass  # 已初始化（幂等续用）
     port = _free_port()
     url = f"http://127.0.0.1:{port}"
     log_path = demo_base / f"uvicorn_{port}.log"
@@ -154,7 +157,8 @@ def pw_browser():
 
 
 @pytest.fixture()
-def page(pw_browser, base_url):
+def page(pw_browser):
+    """独立浏览器 context（不绑定特定服务——URL 由各用例自携）。"""
     context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
     page = context.new_page()
     yield page
@@ -314,3 +318,273 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
         page.click("#logout")
         page.wait_for_selector("#login", timeout=15000)
 
+
+
+# —— 上传→处理→本人查看（本机合成假回答器；结果非真实 AI）——
+
+# 明确标记的本机合成假回答器服务包装：HTTP 客户端在服务进程内被替身
+# 整体替换——**请求不出本机**（FakeClient 忽略 URL，纯内存合成响应；
+# API_BASE 仅须通过 transport 允许列表校验，真实域名不会被拨号）；
+# 合成密钥。**其结果不是真实 AI 审查**。
+_FAKE_RESPONDER_WRAPPER = '''
+# 本机合成假回答器（演示专用；不出网）：httpx 客户端被本进程内替身替换
+import sys
+root = sys.argv[2]
+sys.path.insert(0, root)
+from app.services import llm_ask, owned_llm_transport
+
+
+class FakeResponse:
+    status_code = 200
+    def json(self):
+        return {"choices": [{"message": {"content": "{}"}}],
+                "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+
+
+class FakeClient:
+    """合成替身（不出网）：忽略 URL，直接返回内存合成响应。"""
+    def __init__(self, **kwargs):
+        pass
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def post(self, *args, **kwargs):
+        return FakeResponse()
+
+
+_CALLS_LOG = sys.argv[3]
+_CALLS = [0]
+
+
+class FakeClient:
+    """合成替身（不出网）：忽略 URL，直接返回内存合成响应；**每次命中
+    追加记录到本机计数文件**——证明指定模型调用实际命中替身。"""
+    def __init__(self, **kwargs):
+        pass
+    def __enter__(self):
+        return self
+    def __exit__(self, *args):
+        return False
+    def post(self, *args, **kwargs):
+        _CALLS[0] += 1
+        with open(_CALLS_LOG, "w", encoding="utf-8") as f:
+            f.write(str(_CALLS[0]))
+        return FakeResponse()
+
+
+owned_llm_transport.httpx.Client = FakeClient
+llm_ask._deepseek_key = lambda: "synthetic-key"
+llm_ask._zhipu_key = lambda: None
+llm_ask._xai_key = lambda: None
+import uvicorn
+from app.main import app
+uvicorn.run(app, host="127.0.0.1", port=int(sys.argv[1]), log_level="warning")
+'''
+
+
+@pytest.fixture(scope="module")
+def fake_responder(demo_base: Path) -> Iterator[dict[str, Path | str]]:
+    """合成假回答器服务（演示专用）：**独立临时账户库**（与主路径服
+    务完全隔离——独立库文件、独立浏览器 context、独立服务进程），
+    先离线引导并**断言库文件存在**（503 根因修复：LocalRuleTrial
+    Middleware 对缺失库文件抛 503——服务启动前必须完成脚本 一b.1 的
+    离线引导），再离线初始化上传所需品类基线与上传演示用户（官方
+    RuleVersionStore/create_active_account 口径），最后启动服务。
+    返回 {"url", "db", "calls"}（calls=替身命中计数文件，证明指定调
+    用实际命中替身）。"""
+    from app.services.account_store import AccountStore
+    from app.services.rule_snapshot import capture_rule_snapshot
+    from app.services.rule_versions import RuleVersionStore
+    from tests.helpers import create_active_account
+
+    upload_db = demo_base / "upload-account.sqlite"  # 独立库（不与主路径共享）
+    AccountStore(upload_db).bootstrap_admin(
+        "admin", "演示管理员", _ADMIN_PASSWORD)
+    assert upload_db.is_file(), (
+        "离线引导后账户库必须存在（缺失会触发 /health 503 掩码）")
+    admin_token = AccountStore(upload_db).login("admin", _ADMIN_PASSWORD)
+    # 上传链路所需品类基线（官方离线口径；procurement 足够）
+    rules = RuleVersionStore(AccountStore(upload_db))
+    rules.initialize(admin_token, "procurement",
+                     capture_rule_snapshot("procurement").config_bytes)
+    # 上传演示用户（永久密码，离线创建——不经 UI 建户）
+    create_active_account(AccountStore(upload_db), admin_token,
+                          "demoupload", "上传演示用户",
+                          "DemoUpload#2026pass", "user")
+    calls_log = demo_base / "fake_responder_calls.txt"
+    calls_log.write_text("0", encoding="utf-8")
+    # 启动合成假回答器服务（白名单环境；无真实密钥）；**ACCOUNT_DB_
+    # PATH 必须指向独立库**（503 根因：指向不存在/错误库文件会被中间
+    # 件以掩码文案拒绝）
+    env = _server_env(demo_base)
+    env["ACCOUNT_DB_PATH"] = str(upload_db)
+    env["STORE_DB_PATH"] = str(demo_base / "upload-reviews.sqlite")
+    env.update(DEEPSEEK_MODEL_REVIEW="deepseek-v4-flash",
+               DEEPSEEK_API_BASE="https://api.deepseek.com",
+               ZHIPU_API_KEY="", XAI_API_KEY="")
+    forbidden = [key for key in env
+                 if "API_KEY" in key.upper() and env[key] != ""]
+    assert not forbidden, f"环境不得含真实密钥：{forbidden}"
+    port = _free_port()
+    url = f"http://127.0.0.1:{port}"
+    wrapper = demo_base / "fake_responder_server.py"
+    wrapper.write_text(_FAKE_RESPONDER_WRAPPER, encoding="utf-8")
+    log_path = demo_base / f"uvicorn_fake_{port}.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        proc = subprocess.Popen(
+            [sys.executable, "-X", "utf8", str(wrapper), str(port),
+             str(ROOT), str(calls_log)], cwd=str(ROOT), env=env,
+            stdout=subprocess.DEVNULL, stderr=log_file)
+    deadline = time.time() + 45
+    ready = False
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(f"{url}/health", timeout=2) as res:
+                if json.loads(res.read()) == {"ok": True}:
+                    ready = True
+                    break
+        except (OSError, ValueError):
+            if proc.poll() is not None:
+                pytest.fail("假回答器服务提前退出：\n"
+                            + log_path.read_text(
+                                encoding="utf-8", errors="replace")[-1500:])
+            time.sleep(0.3)
+    if not ready:
+        proc.terminate()
+        proc.wait(timeout=5)
+        pytest.fail("假回答器服务未就绪：\n"
+                    + log_path.read_text(
+                        encoding="utf-8", errors="replace")[-1500:])
+    yield {"url": url, "db": upload_db, "calls": calls_log}
+    proc.terminate()
+    try:
+        proc.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=10)
+
+
+def test_demo_upload_processing_view_with_local_fake_responder(
+        page, fake_responder):
+    """浏览器真实上传虚构合同 → 合成假回答器处理 → 本人查看（M0 链路
+    补全；**结果为合成测试，不是真实 AI**；替身拦截仅证明本测试环境，
+    不构成产品网络隔离声明）。
+
+    - 独立临时账户库与浏览器 context（与主路径服务互不共享库/状态）；
+    - 假回答器明确标记（包装脚本/类名/本文档）：HTTP 客户端在服务进
+      程内被替身替换，请求不出本机；合成密钥；**替身命中计数文件**证
+      明指定模型调用实际命中替身；调用账本记录并断言 outcome=success
+      （合成密钥对真实网络不可能成功——success 即命中替身的证据）。
+    """
+    import sqlite3
+
+    from contextlib import closing as _closing
+
+    fake_url = str(fake_responder["url"])
+    upload_db = Path(str(fake_responder["db"]))
+    calls_log = Path(str(fake_responder["calls"]))
+    fictional = (
+        "【虚构合同 · 演示专用】\n"
+        "采购合同（虚构）：甲方（虚构买方）向乙方（虚构卖方）采购办公设备"
+        "一批，合同总额壹佰万元整。乙方应在验收合格后十日内交付，甲方应在"
+        "收货后十日内支付合同总价款。双方约定以验收清单逐项验收，未通过验"
+        "收的，乙方应在五日内更换或修复。本合同文本为演示合成的虚构内容，"
+        "不对应任何真实主体或交易。")
+
+    # —— 登录上传演示用户（永久密码，离线创建）——
+    _home_login(page, fake_url, "demoupload", "DemoUpload#2026pass")
+
+    # —— 浏览器真实上传（粘贴虚构正文；当次 /contracts/upload 响应
+    # 断言 status=uploaded 且携带 review_id）——
+    page.select_option("#category", "procurement")
+    page.locator("#stance").select_option(index=1)  # 首个允许立场
+    page.fill("#text", fictional)
+    with page.expect_response(
+            lambda r: r.url.endswith("/api/local-accounts/contracts/upload"),
+            timeout=30000) as upload_response:
+        page.click("#submit")
+    assert upload_response.value.ok, "上传请求必须成功"
+    upload_payload = upload_response.value.json()
+    assert upload_payload.get("status") == "uploaded", (
+        f"上传应直接受理（无类型确认分支）：{upload_payload}")
+    review_id = upload_payload.get("review_id")
+    assert review_id, "上传必须返回审查任务标识"
+
+    # —— 处理 → 完成：假回答器即时返回，详情状态轮询至「审查已完成」
+    page.wait_for_selector("#detail:not(.hidden)", timeout=15000)
+    page.wait_for_function(
+        "document.querySelector('#detail-status') && "
+        "document.querySelector('#detail-status').textContent."
+        "includes('审查已完成')", timeout=60000)
+
+    # —— 详情**外壳**渲染断言（独立审核②，复核后收窄口径）：标题=
+    # 服务端命名、完成状态、导出入口可用；**#items 审查条目内容未断
+    # 言**（合成替身响应 "{}"，条目内容渲染未验证——不得据此声称审
+    # 查发现内容已核）——
+    assert "粘贴合同" in page.locator("#detail-title").inner_text(), (
+        "详情标题必须渲染服务端命名的文件名")
+    assert page.locator("#export-actions").is_visible(), (
+        "done 形态必须渲染导出操作（详情内容实际渲染）")
+
+    # —— 本人查看：等待本次会话 /contracts 列表加载并渲染行后断言
+    # （独立审核①同款绑定——不以未加载列表为据）——
+    page.wait_for_selector("#history >> text=粘贴合同.txt", timeout=15000)
+
+    # —— 替身命中证明（独立审核③）：计数文件 ≥1——指定模型调用实
+    # 际命中进程内替身（httpx.Client 被整体替换；真实网络未被拨号）
+    hits = int(calls_log.read_text(encoding="utf-8").strip() or "0")
+    assert hits >= 1, "指定模型调用必须命中合成替身（命中计数 ≥1）"
+
+    # —— 账本核对（独立库直查）：该审查任务的模型调用 outcome=
+    # success——合成密钥对真实网络不可能成功，success 即命中替身证据
+    with _closing(sqlite3.connect(upload_db)) as db:
+        rows = db.execute(
+            "SELECT node, outcome FROM owned_llm_attempts a "
+            "JOIN owned_review_jobs j ON j.id=a.job_id "
+            "WHERE j.review_id=?", (review_id,)).fetchall()
+    assert any(node == "model_review" and outcome == "success"
+               for node, outcome in rows), (
+        f"账本必须存在 model_review success 记录（合成替身）：{rows}")
+
+    # —— 交叉负例（独立审核①+复核②）：admin 登录后等待**本次会话**
+    # 列表响应与渲染，断言对方条目不存在；详情拒绝须**带本会话
+    # csrf_token** 并精确断言 404（无令牌的 403/服务器 500 都不是归属
+    # 拒绝的证据）——
+    page.click("#logout")
+    page.wait_for_selector("#login", timeout=15000)
+    page.goto(fake_url + "/", wait_until="domcontentloaded")
+    page.fill("#username", "admin")
+    page.fill("#password", _ADMIN_PASSWORD)
+    with page.expect_response(
+            lambda r: r.url.endswith("/api/local-accounts/login"),
+            timeout=15000) as login_response, page.expect_response(
+            lambda r: r.url.endswith("/api/local-accounts/contracts")
+            and r.request.method == "GET",
+            timeout=15000) as list_response:
+        page.click("#login button[type=submit]")
+    assert login_response.value.ok, "admin 登录必须成功"
+    admin_csrf = login_response.value.json()["csrf_token"]
+    assert admin_csrf, "登录响应必须携带会话 csrf_token"
+    assert list_response.value.ok, "本次会话列表请求必须成功"
+    admin_list = list_response.value.json()
+    admin_rows = json.dumps(admin_list, ensure_ascii=False)
+    assert review_id not in admin_rows and "粘贴合同.txt" not in admin_rows, (
+        "admin 的本次会话列表不得包含他人审查条目")
+    page.wait_for_selector("#workspace:not(.hidden)", timeout=15000)
+    # 本人列表（同会话同令牌）必须 200——证明令牌有效、请求形态正确
+    own_list = page.request.get(
+        fake_url + "/api/local-accounts/contracts",
+        headers={"X-CSRF-Token": admin_csrf})
+    assert own_list.status == 200, (
+        f"带令牌的本人列表必须 200（实际 {own_list.status}）——"
+        "排除令牌缺失导致的假拒绝")
+    # 对方详情拒绝：admin 带有效令牌请求他人审查详情 → 精确 404
+    # （403=令牌/回环层拦截、5xx=服务器错误——都不是归属拒绝的证据）
+    detail_response = page.request.get(
+        fake_url + "/api/local-accounts/contracts/" + str(review_id),
+        headers={"X-CSRF-Token": admin_csrf})
+    detail_body = detail_response.text()[:200]
+    assert detail_response.status == 404, (
+        f"admin 带令牌请求他人审查详情必须 404（实际 "
+        f"{detail_response.status}：{detail_body}）")
