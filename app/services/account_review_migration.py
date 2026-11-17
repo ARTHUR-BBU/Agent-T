@@ -37,6 +37,9 @@ from app.services.rule_release import RuleReleaseService
 from app.services.rule_validation_service import RuleValidationService
 from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_regression_baseline import create_reference_objects
+from app.services.rule_regression_baseline_upgrade import (
+    create_archive_reference_objects,
+)
 from app.services.owned_ask_attempts import OwnedAskAttempts
 from app.services import ai_findings, impact, llm_call_log, remediation_budget, revision
 accounts = AccountStore(Path(sys.argv[1]))
@@ -49,6 +52,9 @@ conn.execute("BEGIN IMMEDIATE")
 RegressionJobRepository.ensure_repository(conn)
 # M1 清单块：nodeid 实验对照基线两表纳入可信参考结构（DDL 与运行时同源）
 create_reference_objects(conn)
+# M1 升级组件：归档两表（初版列结构、legacy_v1 表名）纳入可信参考结构
+# ——经离线升级的库随后走通用迁移时结构核验可识别归档对象（空表）
+create_archive_reference_objects(conn)
 # M2：问答调用账本纳入可信参考结构（DDL 与运行时逐字同源；参考账户库
 # 没有 reviews 表，用参考对象助手而非运行时完整初始化）
 OwnedAskAttempts.create_reference_objects(conn)
@@ -245,6 +251,12 @@ def create_migrated_copy(account_path: Path, review_path: Path, target_path: Pat
                                 "rule_regression_collected_nodeids"} & _account_table_names
             if len(_baseline_tables) == 1:
                 raise ValueError("nodeid 清单基线两表不完整（恰缺其一），源库需离线迁移")
+            # M1 升级组件：归档两表成对（仅存在于经离线升级的库；结构
+            # 逐字比对已由 _check_schema 覆盖——参考库含归档对象）
+            _archive_tables = {"rule_regression_scope_baseline_legacy_v1",
+                               "rule_regression_collected_nodeids_legacy_v1"} & _account_table_names
+            if len(_archive_tables) == 1:
+                raise ValueError("旧结构归档两表不完整（恰缺其一），源库需离线迁移")
             # M2：问答调用账本两表**成对** + 初始化标记行 + 标记与当前结构
             # 一致（与运行时 init 同口径）；表结构逐字比对已由 _check_schema
             # 覆盖（参考库含账本对象）。pending/unknown/结算行随副本完整

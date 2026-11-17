@@ -26,6 +26,10 @@ _ACCOUNT_TABLES = {
     # M1 清单块：nodeid 实验对照基线两表（成对；见 rule_regression_baseline；
     # 实验组件——来源审批未实现，行随副本保留，不构成正式发布证据）
     "rule_regression_scope_baseline", "rule_regression_collected_nodeids",
+    # M1 升级组件：旧结构归档两表（成对；见 rule_regression_baseline_upgrade；
+    # 仅存在于经离线升级的库——旧行原样归档、不含候选归属）
+    "rule_regression_scope_baseline_legacy_v1",
+    "rule_regression_collected_nodeids_legacy_v1",
     # M2：问答专属持久 attempt 账本两表+标记（成对；见 owned_ask_attempts；
     # 无 reviews 外键——合同 TTL 删除后无专用合同原文字段的账本行安全
     # 保留；request_id/指纹等值须可信上游约束，不能保证不含敏感信息）
