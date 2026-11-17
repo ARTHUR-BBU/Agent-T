@@ -22,7 +22,9 @@ from app.services.regression_process import ProcessTreeResult
 _PROBE_ITEM_ID = "probe_injection"
 
 # 迷你套件（正向）：真实经 checklist 服务读隔离副本里注入后的候选配置
-# ——证明候选进入实际被测路径；含 1 个 plain skip（如实记录）
+# ——证明候选进入实际被测路径。现行策略（4c7c9e0，独立审核裁定）：
+# skip/xfail 一律拒绝——正向套件**不得含 skip**（skip 拒绝行为由
+# test_executor_all_skipped_never_passes 钉死）
 _MINI_SUITE_POSITIVE = '''
 def test_candidate_reached_engine():
     from app.services.checklist import load_checklist
@@ -32,11 +34,6 @@ def test_candidate_reached_engine():
 
 def test_plain_pass():
     assert True
-
-
-def test_baseline_skip_sample():
-    import pytest
-    pytest.skip("skip 如实记录样例")
 '''
 
 _MINI_SUITE_FAILING = '''
@@ -108,18 +105,21 @@ def _use_mini_suite(monkeypatch, tmp_path: Path, source: str) -> Path:
 @pytest.mark.skipif(os.name != "nt", reason="执行器进程树控制为 Windows 专用")
 def test_executor_runs_real_child_records_honestly(tmp_path, monkeypatch):
     """正向：真实子进程在隔离工作区副本内运行（cwd/sys.path/CONFIG_DIR
-    均指向副本），候选进入实际被测路径；skip 与 xfail/xpass 区分记录；
-    输入完整性校验通过；零生产表写入（执行器只返回结果）。"""
+    均指向副本），候选进入实际被测路径；全绿套件如实通过（现行策略
+    4c7c9e0：套件含 skip/xfail 即不通过，本正向套件不含 skip）；输入完
+    整性校验通过；零生产表写入（执行器只返回结果）。期望已与现行策略
+    同步（旧期望含 skip 后仍通过，与 4c7c9e0 冲突——复核修正）。"""
     _use_mini_suite(monkeypatch, tmp_path, _MINI_SUITE_POSITIVE)
     result = rcv.run_full_regression(_candidate_snapshot(), timeout_seconds=300)
     assert result.passed is True, f"应通过，实际不通过原因：{result.not_passed_reasons}"
     assert result.not_passed_reasons == ()
     assert result.exit_code == 0
-    assert result.collected_tests == 3
+    assert result.collected_tests == 2
     assert result.passed_tests == 2
-    assert result.skipped_tests == 1
+    assert result.skipped_tests == 0
     assert result.xfail_tests == 0 and result.xpass_tests == 0
-    assert any("test_baseline_skip_sample::skipped" in item for item in result.skipped_test_ids)
+    assert result.skipped_test_ids == ()
+    assert result.skipped_or_xfail_nodeids == ()
     assert result.failed_test_ids == ()
     assert result.injection_verified is True
     assert result.injected_candidate_sha256 == result.candidate_sha256
@@ -148,13 +148,18 @@ def test_executor_records_failures_without_passing(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt", reason="执行器进程树控制为 Windows 专用")
 def test_executor_all_skipped_never_passes(tmp_path, monkeypatch):
-    """双审修正：全跳过/无通过一律不 passed（all_skipped_no_passing_tests）。"""
+    """双审修正：全跳过/无通过一律不 passed（all_skipped_no_passing_tests）；
+    现行策略（4c7c9e0）：skip 未获批（批准通道不存在）→ unapproved_skip
+    拒绝，跳过项 id 仍如实入账（不静默丢弃）。"""
     _use_mini_suite(monkeypatch, tmp_path, _MINI_SUITE_ALL_SKIPPED)
     result = rcv.run_full_regression(_candidate_snapshot(), timeout_seconds=300)
     assert result.passed is False
     assert "all_skipped_no_passing_tests" in result.not_passed_reasons
+    assert "unapproved_skip" in result.not_passed_reasons
     assert result.collected_tests == 2
     assert result.skipped_tests == 2 and result.passed_tests == 0
+    assert result.skipped_test_ids, "跳过项 id 必须如实入账"
+    assert result.skipped_or_xfail_nodeids, "skipped/xfail 明细必须入档"
 
 
 @pytest.mark.skipif(os.name != "nt", reason="执行器进程树控制为 Windows 专用")

@@ -69,6 +69,13 @@ class RollbackInput(BaseModel):
     request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
 
 
+class FullRegressionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_generation: int = Field(ge=1, strict=True)
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    timeout_seconds: int = Field(ge=60, le=3600, strict=True)
+
+
 def _accounts(request: Request, *, write: bool = False) -> tuple[AccountStore, str]:
     accounts = AccountStore(_guard(request, write=write))
     try:
@@ -145,6 +152,24 @@ def rollback(body: RollbackInput, request: Request):
         return _response(RuleReleaseService(accounts).rollback(
             token, body.category, body.version_id, expected_generation=body.expected_generation,
             reason=body.reason, request_id=body.request_id))
+    except (AuthenticationError, AuthorizationError, ValueError, RuntimeError, OSError, sqlite3.Error, yaml.YAMLError) as exc:
+        raise _failure(exc) from exc
+
+
+@router.post("/candidates/{candidate_id}/full-regression")
+def run_candidate_full_regression(candidate_id: str, body: FullRegressionInput, request: Request):
+    """完整回归正式生产者（发布域同闸：试验+五开关+管理员）。
+
+    同步运行受控执行器（真实子进程，时限 body.timeout_seconds 上限
+    3600s）；passed=false 时如实返回（HTTP 200 携带 passed=false 摘要）
+    ——发布门禁只认最新行 passed=1，失败行天然阻断。互斥阻断/租约过期
+    → 409（RuntimeError）；参数/绑定失效 → 422。"""
+    accounts, token = _release_accounts(request, write=True)
+    try:
+        from app.services.rule_full_regression_service import RuleFullRegressionService
+        return _response(RuleFullRegressionService(accounts).run_for_candidate(
+            token, candidate_id, expected_generation=body.expected_generation,
+            request_id=body.request_id, timeout_seconds=body.timeout_seconds))
     except (AuthenticationError, AuthorizationError, ValueError, RuntimeError, OSError, sqlite3.Error, yaml.YAMLError) as exc:
         raise _failure(exc) from exc
 

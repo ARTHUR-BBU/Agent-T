@@ -623,3 +623,70 @@ def test_migration_rejects_legacy_baseline_schema(source_databases, tmp_path):
             "SELECT nodeids_json, frozen_by FROM "
             "rule_regression_scope_baseline").fetchone()
     assert row == (legacy_rows[0], "legacy"), "存量行原样保留"
+
+
+def test_migration_preserves_full_regression_requests_rows(source_databases, tmp_path):
+    """M1 安全审查修复②：完整回归生产者同号去重表纳入可信参考结构——
+    真实迁移保留数据行（幂等回放凭据不因迁移丢失）；结构与参考库逐字
+    比对随 _check_schema 一并覆盖。"""
+    from contextlib import closing
+
+    from app.services.rule_full_regression_service import (
+        RuleFullRegressionService,
+    )
+
+    account_path, review_path, *_ = source_databases
+    with closing(sqlite3.connect(account_path)) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        RuleFullRegressionService.create_reference_objects(conn)
+        admin_id = conn.execute(
+            "SELECT id FROM account_users WHERE username='admin'").fetchone()[0]
+        conn.execute(
+            "INSERT INTO rule_full_regression_requests "
+            "(actor_id,request_id,fingerprint,job_id,full_result_id,created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (admin_id, "req-" + "a" * 16, "f" * 64, None, None, 1.0))
+        conn.execute(
+            "INSERT INTO rule_full_regression_requests "
+            "(actor_id,request_id,fingerprint,job_id,full_result_id,created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (admin_id, "req-" + "b" * 16, "f" * 64, "j" * 32, "r" * 32, 2.0))
+        conn.commit()
+    target = tmp_path / "new.sqlite"
+    result = create_migrated_copy(account_path, review_path, target,
+                                  maintenance_confirmed=True)
+    assert result["created"] is True
+    with closing(sqlite3.connect(target / "agent-t.sqlite")) as conn:
+        rows = conn.execute(
+            "SELECT request_id, job_id, full_result_id FROM "
+            "rule_full_regression_requests ORDER BY request_id").fetchall()
+        assert rows == [("req-" + "a" * 16, None, None),
+                        ("req-" + "b" * 16, "j" * 32, "r" * 32)]
+
+
+def test_migration_rejects_tampered_full_regression_requests(source_databases, tmp_path):
+    """M1 安全审查修复②：同号去重表伪列变体（canonical DDL 外结构）→
+    fail-closed 拒绝，源库不变、无目标。"""
+    from contextlib import closing
+
+    account_path, review_path, *_ = source_databases
+    with closing(sqlite3.connect(account_path)) as conn, conn:
+        conn.executescript("""
+            CREATE TABLE rule_full_regression_requests (
+                actor_id TEXT NOT NULL REFERENCES account_users(id),
+                request_id TEXT NOT NULL,
+                fingerprint TEXT NOT NULL,
+                job_id TEXT,
+                full_result_id TEXT,
+                created_at REAL NOT NULL,
+                bogus_column TEXT,
+                PRIMARY KEY (actor_id, request_id)
+            )
+        """)
+    source_before = hashlib.sha256(account_path.read_bytes()).hexdigest()
+    with pytest.raises(ValueError, match="源数据库结构不受支持"):
+        create_migrated_copy(account_path, review_path, tmp_path / "new.sqlite",
+                             maintenance_confirmed=True)
+    assert hashlib.sha256(account_path.read_bytes()).hexdigest() == source_before
+    assert not (tmp_path / "new.sqlite").exists()

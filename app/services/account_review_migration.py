@@ -35,6 +35,7 @@ sys.path[:0] = json.loads(sys.argv[2])
 from app.services.account_store import AccountStore
 from app.services.rule_release import RuleReleaseService
 from app.services.rule_validation_service import RuleValidationService
+from app.services.rule_full_regression_service import RuleFullRegressionService
 from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_regression_baseline import create_reference_objects
 from app.services.rule_regression_baseline_upgrade import (
@@ -45,10 +46,12 @@ from app.services import ai_findings, impact, llm_call_log, remediation_budget, 
 accounts = AccountStore(Path(sys.argv[1]))
 RuleReleaseService(accounts)
 RuleValidationService(accounts)
-# M1：回归任务仓库纳入可信参考结构（成对建库与运行时同口径）
+# M1 安全审查修复：完整回归生产者同号去重表纳入可信参考结构（DDL 与
+# 运行时逐字同源——rule_full_regression_service._REQUESTS_DDL）
 conn = sqlite3.connect(sys.argv[1])
 conn.row_factory = sqlite3.Row
 conn.execute("BEGIN IMMEDIATE")
+RuleFullRegressionService.create_reference_objects(conn)
 RegressionJobRepository.ensure_repository(conn)
 # M1 清单块：nodeid 实验对照基线两表纳入可信参考结构（DDL 与运行时同源）
 create_reference_objects(conn)
