@@ -43,7 +43,7 @@ from pathlib import Path
 import pytest
 
 pw = pytest.importorskip("playwright", reason="需要 pip install playwright")
-from playwright.sync_api import sync_playwright  # noqa: E402
+from playwright.sync_api import expect, sync_playwright  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _ENV_WHITELIST = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
@@ -299,8 +299,14 @@ def test_workspace_to_management_page_navigation(page, base_url):
         page.wait_for_url("**/account-management", timeout=10000)
         assert "合同审查" in page.title(), "管理页应为本机审查工作台外壳"
         accounts_btn = page.locator("#btn-local-accounts")
-        assert accounts_btn.is_visible(), (
-            "「账户管理试用」入口必须显示（/capability available）")
+        # 入口由 accounts.js 异步 fetch /capability 成功后才移除 hidden；
+        # is_visible() 是瞬时断言，环境慢时 fetch 未返回即假失败
+        # （2026-11-17 根因定位：连跑 pass/pass/fail，失败轮 102s≈正常 5 倍）。
+        # 改有界等待可见；fetch 失败保持隐藏仍是设计口径（fail-closed）。
+        try:
+            expect(accounts_btn).to_be_visible(timeout=10000)
+        except AssertionError as exc:
+            _fail(page, "「账户管理试用」入口必须显示（/capability available）：" + str(exc))
         accounts_btn.click()
         page.wait_for_selector("#account-dialog[open]", timeout=10000)
         warning = page.locator("#account-dialog .account-warning").first
@@ -332,7 +338,11 @@ def test_rule_review_entry_and_no_publish_notice(page, base_url):
             "管理页应经共享 Cookie 恢复 alice 会话")
         page.click("#account-close")
         review_btn = page.locator("#btn-rule-review")
-        assert review_btn.is_visible(), "登录用户必须能看到「规则审核试用」入口"
+        # 同 #btn-local-accounts：入口经 /session 异步恢复后才显示（见上）
+        try:
+            expect(review_btn).to_be_visible(timeout=10000)
+        except AssertionError as exc:
+            _fail(page, "登录用户必须能看到「规则审核试用」入口：" + str(exc))
         review_btn.click()
         page.wait_for_selector("#rule-review-dialog[open]", timeout=10000)
         warning = page.locator("#rule-review-dialog .account-warning").first
@@ -360,7 +370,11 @@ def test_management_back_link_returns_to_workspace(page, base_url):
         page.click("a[href='/account-management']")
         page.wait_for_url("**/account-management", timeout=10000)
         back = page.locator("#btn-back-workspace")
-        assert back.is_visible(), "账户模式可用时必须显示「返回账户工作台」入口"
+        # 同 #btn-local-accounts：入口由异步 /capability 门控（见上）
+        try:
+            expect(back).to_be_visible(timeout=10000)
+        except AssertionError as exc:
+            _fail(page, "账户模式可用时必须显示「返回账户工作台」入口：" + str(exc))
         back.click()
         page.wait_for_url(base_url + "/", timeout=10000)
         page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
