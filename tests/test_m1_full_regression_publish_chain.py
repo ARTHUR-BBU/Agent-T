@@ -195,40 +195,34 @@ def test_full_regression_fail_closed_and_publish_stays_closed(
         assert collected, "探针必须收集到迷你套件 nodeid"
         _freeze_and_approve(env, candidate_sha256=candidate["sha256"],
                             nodeids=collected)
-        # 完整回归（真实子进程+受控迷你套件）：技术全绿但 fail-closed
+        # 完整回归（真实子进程+受控迷你套件）：技术全绿 → 硬门禁已放开
+        # （2026-11-23 用户批准，见 rule_full_regression_service 注释与
+        # docs/acceptance-m1-trust-prerequisites-20261123.md）→ 正式凭据
         full = client.post(f"{_ROOT}/candidates/{candidate['id']}/full-regression",
                            json={"expected_generation": 1, "request_id": uuid.uuid4().hex,
                                  "timeout_seconds": 300}, headers=ah)
         assert full.status_code == 200, f"{full.status_code} {full.text[:400]}"
         full_body = full.json()
-        assert full_body["passed"] is False, "fail-closed 硬门禁必须拦截 passed"
+        assert full_body["passed"] is True, "门禁放开后技术全绿应产生正式凭据"
         assert full_body["evidence_eligible"] is True, "技术条件应全绿（迷你套件通过）"
-        assert full_body["scope_trust_ready"] is False
-        assert full_body["trust_prerequisites_unmet"], "必须明示未满足的可信前置"
-        assert any("nodeid" in reason for reason in full_body["not_passed_reasons"]), \
-            f"fail-closed 原因必须入档：{full_body['not_passed_reasons']}"
-        # M1 块 A：审批前置已实现——剩余前置措辞如实更新（门禁行为不变）
-        assert any("待独立验收" in reason
-                   for reason in full_body["not_passed_reasons"]), \
-            f"剩余前置须含『待独立验收』口径：{full_body['not_passed_reasons']}"
+        assert full_body["scope_trust_ready"] is True
         full_result_id = full_body["full_result_id"]
-        # DB：行如实 passed=0；任务行 completed（清场确定）
+        # DB：行 passed=1；任务行 completed（清场确定）
         with sqlite3.connect(env.account_db) as conn:
             row = conn.execute("SELECT passed, scope FROM rule_full_regression_results "
                                "WHERE id=?", (full_result_id,)).fetchone()
-            assert row == (0, "complete_candidate_regression")
+            assert row == (1, "complete_candidate_regression")
             job = conn.execute("SELECT status FROM rule_regression_jobs "
                                "ORDER BY started_at DESC LIMIT 1").fetchone()
             assert job is not None and job[0] == "completed"
-            events = conn.execute("SELECT COUNT(*) FROM rule_release_events").fetchone()[0]
-            assert events == 0
         # 具名审核照常（链路其余环节原样）
         approved = client.post(f"{_ROOT}/candidates/{candidate['id']}/review",
                                json={"candidate_sha256": candidate["sha256"],
                                      "decision": "approve", "reason": "链路具名审核",
                                      "expected_validation_id": tested.json()["id"]}, headers=ah)
         assert approved.status_code == 200 and approved.json()["self_review"] is False
-        # **发布必须被既有门禁拒绝**（passed=0 行——发布保持事实性关闭）
+        # **发布正式解禁**（M1 闭环）：passed=1 行 + 具名审核 → 200，
+        # 代次 1→2、版本行落库、发布事件入账
         published = client.post(f"{_ROOT}/candidates/{candidate['id']}/publish",
                                 json={"candidate_sha256": candidate["sha256"],
                                       "expected_generation": 1,
@@ -236,13 +230,19 @@ def test_full_regression_fail_closed_and_publish_stays_closed(
                                       "review_id": approved.json()["id"],
                                       "full_result_id": full_result_id,
                                       "request_id": uuid.uuid4().hex}, headers=ah)
-        assert published.status_code == 422, (
-            f"fail-closed 行不得通过发布门禁（实际 {published.status_code}）：{published.text[:200]}")
+        assert published.status_code == 200, (
+            f"发布正式解禁后应成功（实际 {published.status_code}）：{published.text[:300]}")
+        pub_body = published.json()
+        assert pub_body["action"] == "publish" and pub_body["generation"] == 2, \
+            f"发布事件应为 publish 且代次 1→2：{pub_body}"
         with sqlite3.connect(env.account_db) as conn:
             events = conn.execute("SELECT COUNT(*) FROM rule_release_events").fetchone()[0]
             active = conn.execute("SELECT generation FROM rule_active_versions "
                                   "WHERE category='procurement'").fetchone()
-        assert events == 0 and active[0] == 1, "发布被拒后零事件、代次不变"
+            versions = conn.execute("SELECT COUNT(*) FROM rule_versions "
+                                    "WHERE category='procurement'").fetchone()[0]
+        assert events == 1 and active[0] == 2 and versions >= 2, \
+            "发布成功：事件/代次/版本行全落库"
 
 
 def test_full_regression_drift_generation_and_unknown_cleanup_negatives(

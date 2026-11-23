@@ -119,8 +119,8 @@ def test_full_regression_evidence_binds_environment_seal(
                                  "timeout_seconds": 300}, headers=ah)
         assert full.status_code == 200, full.text[:400]
         body = full.json()
-        assert body["passed"] is False and body["evidence_eligible"] is True, \
-            "全绿环境无漂移：应停在硬门禁（passed=False）而非证据失格"
+        assert body["passed"] is True and body["evidence_eligible"] is True, \
+            "全绿环境无漂移：门禁已放开，应产生正式凭据"
         assert body["environment_drifted"] is False, "同环境双拍必须一致"
         assert body["environment_sha256"], "响应必须带结束实拍指纹"
         with sqlite3.connect(env.account_db) as conn:

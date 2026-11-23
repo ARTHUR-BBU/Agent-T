@@ -290,10 +290,11 @@ def test_approvals_table_tampered_variants_fail_closed(tmp_path: Path) -> None:
 
 # ==================== 正式生产者接线（HTTP 链路） ====================
 
-def test_approved_baseline_technical_green_stays_fail_closed(
+def test_approved_baseline_technical_green_produces_formal_pass(
         chain_env: SimpleNamespace) -> None:  # noqa: F811 夹具参数名解析
-    """已审批基线+迷你套件全绿：evidence_eligible=True 但 passed=False
-    （硬门禁未开——剩余前置如实明示）；任务证据绑定审批 id。"""
+    """已审批基线+迷你套件全绿：evidence_eligible=True 且 passed=True
+    （硬门禁 2026-11-23 放开——用户批准，其余核验原样生效）；
+    任务证据绑定审批 id。"""
     env = chain_env
     with TestClient(app, base_url="http://127.0.0.1:8000",
                     client=("127.0.0.1", 12345)) as client:
@@ -312,13 +313,7 @@ def test_approved_baseline_technical_green_stays_fail_closed(
         assert full.status_code == 200, full.text[:400]
         body = full.json()
         assert body["evidence_eligible"] is True, "已审批+全绿：技术条件应齐备"
-        assert body["passed"] is False, "硬门禁未开：passed 必须仍 False"
-        assert any("待独立验收" in reason
-                   for reason in body["not_passed_reasons"]), \
-            body["not_passed_reasons"]
-        assert any("依赖" in reason
-                   for reason in body["not_passed_reasons"]), \
-            "剩余前置必须含依赖绑定未实现：{}".format(body["not_passed_reasons"])
+        assert body["passed"] is True, "硬门禁已放开：技术全绿应产生正式凭据"
         assert body["baseline_failure"] is None
         with sqlite3.connect(env.account_db) as conn:
             job = conn.execute(
