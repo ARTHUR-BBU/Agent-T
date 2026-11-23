@@ -40,7 +40,27 @@
     const user = session && session.user;
     $("identity").textContent = user ? `${user.display_name} · ${user.role === "admin" ? "管理员" : "普通用户"}` : "";
     show("login", !user); show("workspace", !!user && !user.must_change_password); show("logout", !!user);
-    notice(user && user.must_change_password ? "请先进入账户与规则管理修改临时密码。" : "");
+    // R1/FB-05：顶栏右侧常驻身份区（账号+角色徽标；与侧栏 display_name
+    // 文案区分，避免 get_by_text 重复命中）
+    const headerIdentity = $("header-identity");
+    if (headerIdentity) {
+      if (user) {
+        headerIdentity.replaceChildren();
+        headerIdentity.append(`${user.username} · `);
+        const roleBadge = document.createElement("span");
+        roleBadge.className = "owned-role-badge";
+        roleBadge.textContent = user.role === "admin" ? "管理员" : "普通用户";
+        headerIdentity.append(roleBadge);
+        headerIdentity.classList.remove("hidden");
+      } else {
+        headerIdentity.replaceChildren();
+        headerIdentity.classList.add("hidden");
+      }
+    }
+    // R5/FB-08：受限会话分步状态感——两态可区分（第 1/2 步 → 完成提示
+    // 由账户对话框改密成功文案承接）
+    notice(user && user.must_change_password
+      ? "第 1/2 步：修改临时密码——请进入账户与规则管理完成修改。" : "");
     if (user && !user.must_change_password) { loadCategories(); loadHistory(); }
   }
   async function request(path, options = {}) {

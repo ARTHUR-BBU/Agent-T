@@ -49,6 +49,27 @@
     if (!user || user.role !== "admin" || user.must_change_password) {
       $("account-users").replaceChildren(); $("account-reset-user").replaceChildren();
     }
+    // R1/FB-05：壳层顶栏常驻身份区+退出（任意登录状态可见，不依赖打开
+    // 业务对话框）；元素仅存在于管理页壳层（index.html），owned 页无此
+    // 挂载点——存在性守卫，不发明节点
+    const shellIdentity = document.getElementById("shell-identity");
+    const shellLogout = document.getElementById("shell-logout");
+    if (shellIdentity && shellLogout) {
+      if (user) {
+        shellIdentity.replaceChildren();
+        shellIdentity.append(`${user.username} · `);
+        const shellRoleBadge = document.createElement("span");
+        shellRoleBadge.className = "shell-role-badge";
+        shellRoleBadge.textContent = user.role === "admin" ? "管理员" : "普通用户";
+        shellIdentity.append(shellRoleBadge);
+        shellIdentity.classList.remove("hidden");
+        shellLogout.classList.remove("hidden");
+      } else {
+        shellIdentity.replaceChildren();
+        shellIdentity.classList.add("hidden");
+        shellLogout.classList.add("hidden");
+      }
+    }
     window.dispatchEvent(new CustomEvent("agent-local-account", {detail: {user: user || null}}));
     if (user && user.role === "admin" && !user.must_change_password) loadUsers().catch(messageError);
   }
@@ -124,9 +145,25 @@
     try {
       await request("/password", "POST", {current_password: $("account-current-password").value, new_password: $("account-new-password").value});
       if (session !== submittingSession) return;
-      session = null; renderSession(); accountChannel?.postMessage("changed"); message("密码已修改，请重新登录");
-    } catch (error) { messageError(error); }
+      // R5/FB-08：改密成功明确两态（与受限会话「第 1/2 步」提示区分）
+      session = null; renderSession(); accountChannel?.postMessage("changed"); message("临时密码修改完成 ✓（第 1 步完成）。请用新密码重新登录，即可正常使用。");
+    } catch (error) {
+      // FB-06/FB-08 同源：临时密码过期文案增强——后端 detail 含「过期」
+      // 字样时追加明确指引（不含则原样展示，不动后端语义）
+      if (!error.stale) {
+        const detail = error.message || "";
+        message(detail.includes("过期")
+          ? `临时密码已过期，请联系管理员重置（${detail}）` : detail);
+      }
+    }
     finally { $("account-password-form").reset(); }
+  });
+  // R1/FB-05：壳层顶栏退出——沿用既有 /logout 请求与会话清理语义
+  const shellLogoutButton = document.getElementById("shell-logout");
+  if (shellLogoutButton) shellLogoutButton.addEventListener("click", async () => {
+    const submittingSession = session;
+    try { await request("/logout", "POST"); if (session !== submittingSession) return; session = null; clearPasswords(); renderSession(); accountChannel?.postMessage("changed"); message("已退出登录"); }
+    catch (error) { messageError(error); }
   });
   $("account-logout").addEventListener("click", async () => {
     const submittingSession = session;

@@ -44,6 +44,7 @@ import pytest
 
 pw = pytest.importorskip("playwright", reason="需要 pip install playwright")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 _ENV_WHITELIST = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
@@ -268,7 +269,7 @@ def test_homepage_is_owned_workspace_with_boundary_notice(page, base_url):
         assert "正式发布尚不可用" in text, "提示条必须明确「发布尚不可用」"
         assert "合同账户隔离与真实网络外发尚未完整验证" in text, (
             "提示条必须明确「隔离与真实外发尚未完整验证」")
-    except AssertionError as exc:
+    except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
 
@@ -282,7 +283,7 @@ def test_login_then_workspace_visible(page, base_url):
         assert page.locator("#logout").is_visible(), "登录后必须出现退出入口"
         assert page.locator(".owned-notice").is_visible(), (
             "登录后能力边界提示条仍必须常驻")
-    except AssertionError as exc:
+    except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
 
@@ -309,7 +310,7 @@ def test_workspace_to_management_page_navigation(page, base_url):
         # 改有界等待可见；fetch 失败保持隐藏仍是设计口径（fail-closed）。
         try:
             expect(accounts_btn).to_be_visible(timeout=30000)
-        except AssertionError as exc:
+        except (AssertionError, PlaywrightTimeoutError) as exc:
             _fail(page, "「账户管理试用」入口必须显示（/capability available）：" + str(exc))
         accounts_btn.click()
         page.wait_for_selector("#account-dialog[open]", timeout=30000)
@@ -318,7 +319,7 @@ def test_workspace_to_management_page_navigation(page, base_url):
         assert "尚未按账户隔离" in warning.inner_text(), (
             "隔离警示必须保留原文（不夸大隔离完成度）")
         page.click("#account-close")
-    except AssertionError as exc:
+    except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
 
@@ -345,7 +346,7 @@ def test_rule_review_entry_and_no_publish_notice(page, base_url):
         # 同 #btn-local-accounts：入口经 /session 异步恢复后才显示（见上）
         try:
             expect(review_btn).to_be_visible(timeout=30000)
-        except AssertionError as exc:
+        except (AssertionError, PlaywrightTimeoutError) as exc:
             _fail(page, "登录用户必须能看到「规则审核试用」入口：" + str(exc))
         review_btn.click()
         page.wait_for_selector("#rule-review-dialog[open]", timeout=30000)
@@ -356,7 +357,7 @@ def test_rule_review_entry_and_no_publish_notice(page, base_url):
         if section.is_visible():
             assert "不能在此发布新规则" in section.inner_text(), (
                 "发布区提示必须明确「不能在此发布新规则」")
-    except AssertionError as exc:
+    except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
 
@@ -366,6 +367,11 @@ def test_management_back_link_returns_to_workspace(page, base_url):
     如实边界：落点 `/` 在演示全环境 = 账户工作台；五开关未全开时首页
     可能是旧共享页（演示说明第一节核对开关）。"""
     page.goto(base_url + "/")
+    # 第二层法医：抓 /login 响应与受限/错误提示，登录后工作台不出现时验明正身
+    login_responses = []
+    page.on("response", lambda r: login_responses.append(
+        (r.status, r.request.method))
+        if "/api/local-accounts/login" in r.url else None)
     try:
         page.fill("#username", "alice")
         page.fill("#password", "alice-owner-pass-123")
@@ -377,13 +383,19 @@ def test_management_back_link_returns_to_workspace(page, base_url):
         # 同 #btn-local-accounts：入口由异步 /capability 门控（见上）
         try:
             expect(back).to_be_visible(timeout=30000)
-        except AssertionError as exc:
+        except (AssertionError, PlaywrightTimeoutError) as exc:
             _fail(page, "账户模式可用时必须显示「返回账户工作台」入口：" + str(exc))
         back.click()
         page.wait_for_url(base_url + "/", timeout=30000)
         page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
         assert page.locator("#logout").is_visible(), "返回首页后会话必须保持"
-    except AssertionError as exc:
+    except (AssertionError, PlaywrightTimeoutError) as exc:
+        print("LOGIN_RESPONSES:", login_responses)
+        print("NOTICE_TEXT:", repr(page.locator("#message").inner_text()))
+        print("LOGIN_ERROR:", repr(page.locator("#login-error").inner_text()
+                                   if page.locator("#login-error").count() else "n/a"))
+        print("WORKSPACE_HIDDEN:", page.locator("#workspace").evaluate(
+            "el => el.classList.contains('hidden')"))
         _fail(page, str(exc))
 
 
@@ -419,5 +431,5 @@ def test_back_link_hidden_when_workspace_disabled(page, partial_url):
         back = page.locator("#btn-back-workspace")
         assert back.is_hidden(), (
             "workspace_available 非 true 时必须隐藏返回工作台按钮（不得指向旧共享首页）")
-    except AssertionError as exc:
+    except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))

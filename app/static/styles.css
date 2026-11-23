@@ -1759,6 +1759,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .shell-logo { color: #1e302e; font-size: 15px; font-weight: 700; letter-spacing: .035em; }
 .shell-brand-sub { color: #688078; font-size: 11px; font-weight: 600; margin-left: 7px; letter-spacing: .04em; }
 .shell-top-note { margin-left: auto; color: #61736c; font-size: 12px; }
+/* R1/FB-05 统一顶栏：壳层常驻身份区（账号+角色徽标）+退出（accounts.js 驱动显隐） */
+.shell-identity { color: #1e302e; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.shell-role-badge { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #e2efe9; color: #1b6559; font-size: 11px; font-weight: 600; }
+.shell-logout { border: 1px solid #cfd9d3; background: #fff; color: #33473f; border-radius: 7px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+.shell-logout:hover { background: #f0f5f2; }
 #shell-nav { background: #f8faf7; border-color: #e1e8e1; padding: 22px 15px 48px; }
 .shell-new { border-radius: 8px; min-height: 42px; font-size: 14px; margin: 0 0 10px; }
 #btn-new-review { background: #176b5d; font-size: 14px; }

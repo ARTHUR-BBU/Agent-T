@@ -1,7 +1,11 @@
 .owned-body { min-height:100vh; }
 .owned-header { display:flex; align-items:center; gap:20px; padding:14px 28px; background:var(--color-surface); border-bottom:1px solid var(--color-divider); }
-.owned-header strong { font-size:20px; margin-right:auto; }.owned-header span,.owned-muted { color:var(--color-text-secondary); font-size:14px; }
+.owned-header strong { font-size:20px; margin-right:8px; }.owned-header span,.owned-muted { color:var(--color-text-secondary); font-size:14px; }
 .owned-header a { font-size:14px; color:var(--color-accent); }
+/* R1/FB-05 统一顶栏：页名左邻 Logo；右侧身份区（账号+角色徽标）+退出常驻 */
+.owned-header-spacer { margin-left:auto; }
+.owned-header-identity { font-weight:600; white-space:nowrap; }
+.owned-header-identity .owned-role-badge { display:inline-block; margin-left:6px; padding:2px 9px; border-radius:999px; background:#e2efe9; color:#1b6559; font-size:12px; font-weight:600; }
 .owned-layout { display:grid; grid-template-columns:260px minmax(0,1fr); min-height:calc(100vh - 70px); }
 .owned-sidebar { padding:24px 18px; background:var(--color-surface); border-right:1px solid var(--color-divider); }
 .owned-sidebar h2 { font-size:16px; }.owned-sidebar .primary { width:100%; }.owned-sidebar #identity { margin:20px 0 8px; }

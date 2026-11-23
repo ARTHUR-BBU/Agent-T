@@ -12,6 +12,8 @@
     <span class="shell-brand-mark" aria-hidden="true">审</span>
     <span class="shell-logo">合同审查 <span class="shell-brand-sub">Agent-T</span></span>
     <span class="shell-top-note">审查工作台</span>
+    <span id="shell-identity" class="shell-identity hidden"></span>
+    <button id="shell-logout" class="shell-logout hidden" type="button">退出</button>
   </header>
   <div id="drawer-mask" class="hidden"></div>
   <div id="shell">
@@ -348,7 +350,7 @@
     </form>
     <div id="account-session" class="hidden">
       <div class="account-session-header"><strong id="account-identity"></strong><button type="button" id="account-logout">退出登录</button></div>
-      <p id="account-restricted" class="account-warning hidden">首次登录请先修改临时密码</p>
+      <p id="account-restricted" class="account-warning hidden">这是第 1 步（共 2 步）：用管理员给你的临时密码登录后，先把密码修改成自己的。</p>
       <form id="account-password-form" class="account-section">
         <h3>修改自己的密码</h3>
         <div class="draft-grid"><label class="field"><span>当前密码</span><input id="account-current-password" type="password" autocomplete="current-password" required /></label>
