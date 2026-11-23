@@ -322,10 +322,10 @@ def test_finish_rejects_empty_result_evidence(tmp_path):
 
 
 def test_no_app_module_imports_repository():
-    """零挂接反向检查（AST）：app 包内仅**四个受控接入点**可导入实验
+    """零挂接反向检查（AST）：app 包内仅**五个受控接入点**可导入实验
     仓库——M1 金标 validate 启动事务 / M1 第二块审核 approve 守卫 /
     M1 第二块发布 publish 守卫 / M1 第三块实验接线服务（本次明确授权
-    ）；其余任何模块（API、路由、发布路径、迁移、诊断等）一律不得导
+    ）/ M1 完整回归生产者任务行仓库；其余任何模块（API、路由、发布路
     入。白名单自身核验：每个接入点有且仅有已知的一处 from-import
     （RegressionJobRepository），接入点漂移（移除/改名/换模块/多处导
     入）立即报错——不静默放宽或留空挂白名单。边界如实：覆盖仓库内
@@ -337,7 +337,9 @@ def test_no_app_module_imports_repository():
         "rule_review_ledger.py",          # M1 第二块：审核 approve 执行守卫
         "rule_release.py",                # M1 第二块：发布 publish 执行守卫
         "rule_regression_experiment.py",  # M1 第三块：实验接线服务
-    }
+        "rule_full_regression_service.py",  # M1 完整回归生产者：任务行仓库
+    }                                       # （f35cab6 接线时白名单漏加，本文件不在
+                                            # M1 七件套门禁内故未被抓到；2026-11-23 补）
     offenders: list[str] = []
     allowed_hits: list[str] = []
     allowed_modules: set[str] = set()
@@ -369,7 +371,7 @@ def test_no_app_module_imports_repository():
             else:
                 offenders += hits
     # 白名单自身核验：接入点集合精确、每处恰一个 from-import
-    assert allowed_modules == allowed_importers and len(allowed_hits) == 4 \
+    assert allowed_modules == allowed_importers and len(allowed_hits) == 5 \
         and all(hit.endswith("from-import") for hit in allowed_hits), \
         f"金标接入点漂移，白名单需随实际接线复核：{allowed_hits}"
     assert not offenders, f"app 包内其他模块不得导入实验仓库：{offenders}"

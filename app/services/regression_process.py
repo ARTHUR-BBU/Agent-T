@@ -27,9 +27,12 @@ def run_process_tree(command: Sequence[str], *, cwd: Path, env: Mapping[str, str
     """
     if os.name != "nt":
         raise RuntimeError("当前平台尚不支持受控回归进程树")
+    # 上限与执行器 run_full_regression 同步校准（3600→7200，2026-11-23
+    # 实测全量 2301 项在交付机超 3600s）——本函数是执行器 timeout 的
+    # 必经之路，不同步则 7200 在此处被拒、校准落空
     if (not command or any(not isinstance(item, str) or not item for item in command)
             or isinstance(timeout_seconds, bool) or not isinstance(timeout_seconds, (int, float))
-            or not 0 < timeout_seconds <= 3600):
+            or not 0 < timeout_seconds <= 7200):
         raise ValueError("回归进程参数无效")
     return _run_windows(command, cwd=cwd, env=env, timeout_seconds=timeout_seconds)
 

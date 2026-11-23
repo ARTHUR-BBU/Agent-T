@@ -149,9 +149,11 @@ class RuleFullRegressionService:
             raise ValueError("候选规则编号无效")
         if process_control_uncertain():
             raise RuntimeError("上次测试进程清理状态未知，请停止服务并检查")
+        # 上限 2026-11-23 校准 3600→7200：实测全量回归（2301 项）在交付
+        # 机超 3600s，按 2 倍余量校准（默认值 1800 不动）
         if (not isinstance(timeout_seconds, int) or isinstance(timeout_seconds, bool)
-                or not 60 <= timeout_seconds <= 3600):
-            raise ValueError("回归时限无效（60–3600 秒）")
+                or not 60 <= timeout_seconds <= 7200):
+            raise ValueError("回归时限无效（60–7200 秒）")
         import os as _os
         if _os.name != "nt":
             raise RuntimeError("完整回归执行器当前仅支持 Windows（非 Windows 清场语义未实现）")
