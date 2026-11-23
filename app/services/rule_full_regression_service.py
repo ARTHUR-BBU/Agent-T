@@ -9,11 +9,13 @@
 - ②清场不确定：run_state≠completed 或 timed_out/interrupted_descendants
   → `abandon_job` 持久废弃（未处置阻断，绝不 finish completed 解除），
   **零成绩行**；
-- ③**fail-closed 硬门禁**：当前仅目录范围锚、无审批制 nodeid 基线、依
-  赖文件未绑定——`_FULL_REGRESSION_TRUST_READY=False`（常量，前置清单
-  在旁注），技术条件全部满足也**不写 passed=1**；发布门禁（只认最新行
-  passed=1）原样不动 → 发布保持事实性关闭。硬门禁是代码不是文档；
-  前置全部实现并验收后由代码改动开启，届时本文件其余核验原样生效；
+- ③**fail-closed 硬门禁**：当前依赖/环境文件级绑定未实现且前置未经
+  独立验收（M1 块 A：审批制 nodeid 基线已实现——本文件开始/记录两事
+  务均强制已审批基线前置，无基线拒绝启动、漂移持久废弃，见下）——
+  `_FULL_REGRESSION_TRUST_READY=False`（常量，前置清单在旁注），技术
+  条件全部满足也**不写 passed=1**；发布门禁（只认最新行 passed=1）原
+  样不动 → 发布保持事实性关闭。硬门禁是代码不是文档；前置全部实现
+  并验收后由代码改动开启，届时本文件其余核验原样生效；
 - ④request_id 绑定去重：`rule_full_regression_requests`
   PRIMARY KEY(actor_id,request_id)+fingerprint——同号同参=幂等回放（
   返回既有 full_result_id，不重复运行），同号异参=422，运行中同号=409。
@@ -33,6 +35,7 @@ from contextlib import closing
 from typing import Any
 
 from app.services import rule_candidate_validation as rcv
+from app.services import rule_regression_baseline
 from app.services.account_store import AccountStore
 from app.services.rule_candidate_validation import process_control_uncertain
 from app.services.rule_regression_jobs import RegressionJobRepository
@@ -50,7 +53,7 @@ _LEASE_MARGIN_SECONDS = 600
 # 保持 False；本常量为代码级开关，不靠文档 ——
 _FULL_REGRESSION_TRUST_READY = False
 _TRUST_PREREQUISITES_UNMET = (
-    "审批制完整 nodeid 收集基线未实现（现仅目录范围锚，scope 锚不证明收集完整）",
+    "审批制完整 nodeid 收集基线已实现（M1 块 A），待独立验收",
     "依赖/环境文件级绑定未实现（现清单不含依赖锁定）",
     "上述前置未经独立验收",
 )
@@ -83,6 +86,10 @@ class RuleFullRegressionService:
         RuleReleaseService(accounts)
         with closing(self.accounts._connect()) as conn, conn:
             self.create_reference_objects(conn)
+            # M1 块 A：审批制 nodeid 基线两表+审批表（既有库 legacy schema
+            # → ensure_tables fail-closed RuntimeError，如实不自动升级）
+            rule_regression_baseline.ensure_tables(conn)
+            rule_regression_baseline.ensure_approvals_table(conn)
 
     @staticmethod
     def create_reference_objects(conn: sqlite3.Connection) -> None:
@@ -182,6 +189,26 @@ class RuleFullRegressionService:
                 return self._summary(conn, prior["full_result_id"], replayed=True)
             start_generation = self.validation.unlock_generation(conn)
             start_manifest = current_full_manifest()
+            # M1 块 A：审批制基线前置（fail-closed，零任务行）——按
+            # （范围标识、输入清单指纹、候选摘要）三元组查基线，无基线
+            # 或未审批（含指纹不符=被覆盖失效）即拒绝启动；查得后把审批
+            # id 与基线指纹并入开始绑定链（evidence_json）
+            baseline_scope_sha256 = rcv.full_regression_scope_digest(
+                rcv._FULL_REGRESSION_TARGETS, rcv._FULL_REGRESSION_EXCLUDED)
+            start_baseline = rule_regression_baseline.get_expected_baseline(
+                conn, baseline_scope_sha256, start_manifest, digest)
+            start_approval = (
+                rule_regression_baseline.get_baseline_approval(
+                    conn, scope_sha256=baseline_scope_sha256,
+                    input_manifest_sha256=start_manifest,
+                    candidate_sha256=digest,
+                    nodeids_sha256=start_baseline["nodeids_sha256"])
+                if start_baseline is not None else None)
+            if start_baseline is None or start_approval is None:
+                conn.commit()
+                raise RuntimeError(
+                    "完整回归拒绝：本候选/输入环境缺少已审批的 nodeid 收集"
+                    "基线（审批制前置 fail-closed，未创建任何任务）")
             started = RegressionJobRepository.start_job(
                 conn, candidate_id=candidate_id, candidate_sha256=digest,
                 base_generation=expected_generation,
@@ -191,7 +218,11 @@ class RuleFullRegressionService:
                 evidence={"kind": _COMPLETE_REGRESSION_SCOPE,
                           "scope_version": rcv._FULL_REGRESSION_SCOPE_VERSION,
                           "targets": list(rcv._FULL_REGRESSION_TARGETS),
-                          "timeout_seconds": timeout_seconds},
+                          "timeout_seconds": timeout_seconds,
+                          "baseline_scope_sha256": baseline_scope_sha256,
+                          "baseline_nodeids_sha256": start_baseline["nodeids_sha256"],
+                          "baseline_approval_id": start_approval["approval_id"],
+                          "baseline_self_approved": start_approval["self_approved"]},
                 actor_id=actor["id"], now=time.time(),
                 lease_seconds=timeout_seconds + _LEASE_MARGIN_SECONDS)
             if not started["started"]:
@@ -251,6 +282,38 @@ class RuleFullRegressionService:
             if tuple(result.targets) != tuple(rcv._FULL_REGRESSION_TARGETS) or \
                     tuple(result.excluded) != tuple(rcv._FULL_REGRESSION_EXCLUDED):
                 not_passed.append("回归范围与服务端固定集合不一致")
+            # M1 块 A：审批复核进绑定链 + 收集集合对**已审批**基线全量比对
+            # （审批行 append-only 不会消失；基线被覆盖为不同内容 → 指纹
+            # 绑定失效 → 证据失格；收集缺失/新增/重复任一 → abandoned
+            # 持久阻断，审查②同款零成绩行）
+            record_baseline = rule_regression_baseline.get_expected_baseline(
+                conn, baseline_scope_sha256, start_manifest, digest)
+            record_approval = (
+                rule_regression_baseline.get_baseline_approval(
+                    conn, scope_sha256=baseline_scope_sha256,
+                    input_manifest_sha256=start_manifest,
+                    candidate_sha256=digest,
+                    nodeids_sha256=record_baseline["nodeids_sha256"])
+                if record_baseline is not None else None)
+            baseline_failure = None
+            if record_baseline is None or record_approval is None:
+                baseline_failure = ("已审批 nodeid 收集基线在运行期间缺失或被"
+                                    "覆盖（审批绑定失效，证据失格）")
+                not_passed.append(baseline_failure)
+            else:
+                diff = rule_regression_baseline.compare_nodeids(
+                    record_baseline["nodeids"], result.collected_nodeids,
+                    duplicate_nodeids=result.duplicate_nodeids,
+                    skipped_nodeids=result.skipped_or_xfail_nodeids)
+                if not rule_regression_baseline.comparison_ok(diff):
+                    RegressionJobRepository.abandon_job(
+                        conn, job_id=job_id, actor_id=actor["id"], now=time.time())
+                    conn.commit()
+                    raise RuntimeError(
+                        "完整回归收集集合与已审批基线不一致"
+                        f"（缺失 {len(diff['missing'])}/新增 {len(diff['extra'])}"
+                        f"/重复 {len(diff['duplicates'])} 项）：任务已持久废弃"
+                        "（未处置阻断），不落任何成绩行")
             # ②清场不确定：持久废弃（绝不 finish completed 解除）、零成绩行
             if result.run_state != "completed" or result.timed_out or result.interrupted_descendants:
                 RegressionJobRepository.abandon_job(
@@ -276,6 +339,9 @@ class RuleFullRegressionService:
                                  "record_manifest_sha256": record_manifest,
                                  "start_recovery_generation": start_generation,
                                  "record_recovery_generation": record_generation,
+                                 "baseline_scope_sha256": baseline_scope_sha256,
+                                 "baseline_approval_id": (record_approval or {}).get("approval_id"),
+                                 "baseline_failure": baseline_failure,
                                  "trust_ready": _FULL_REGRESSION_TRUST_READY})
             if finished["outcome"] == "expired":
                 conn.commit()
@@ -300,5 +366,6 @@ class RuleFullRegressionService:
                 "passed_tests": result.passed_tests, "collected_tests": result.collected_tests,
                 "skipped_tests": result.skipped_tests,
                 "not_passed_reasons": not_passed[:20],
+                "baseline_failure": baseline_failure,
                 "scope_trust_ready": _FULL_REGRESSION_TRUST_READY,
                 "trust_prerequisites_unmet": list(_TRUST_PREREQUISITES_UNMET)}

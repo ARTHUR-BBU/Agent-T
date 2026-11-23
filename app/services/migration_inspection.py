@@ -23,6 +23,9 @@ _ACCOUNT_TABLES = {
     "rule_validation_recovery_log", "rule_evidence_generations", "rule_validation_recovery_marker",
     # M1：实验性持久回归任务仓库两表（成对；见 rule_regression_jobs）
     "rule_regression_jobs", "rule_regression_jobs_marker",
+    # M1 块 A：审批制 nodeid 基线审批表（append-only；见
+    # rule_regression_baseline——迁移参考 DDL 同源）
+    "rule_regression_baseline_approvals",
     # M1 安全审查修复：完整回归生产者同号去重表（见
     # rule_full_regression_service；DDL 与迁移参考库逐字同源）
     "rule_full_regression_requests",

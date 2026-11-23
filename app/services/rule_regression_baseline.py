@@ -12,10 +12,14 @@
   复验）。
 
 诚实边界（逐条，不做冒充）：
-- **基线来源审批未实现**：冻结入口的运维流程、审批人、与仓库冻结提
-  交的锚定均不存在——本组件只提供存储 + 摘要 + 比对原语，冻结内容
-  只能称「**实验对照清单**」，不得称「可信正式基线」，不得作为任何
-  正式通过依据；组件整体为**实验性质**。
+- **审批层已实现（M1 块 A），冻结 ≠ 已审批**：`approve_baseline` 具名
+  审批落库（append-only+防篡改触发器），审批与清单指纹绑定——基线被
+  覆盖为不同内容旧审批自动失效；正式生产者（rule_full_regression_
+  service）开始前查审批、结束按已审批基线比对。**不夸大为"已可信任"
+  **：依赖/环境文件级绑定与独立验收等前置仍未完成（见
+  rule_full_regression_service._TRUST_PREREQUISITES_UNMET）；审批入口
+  本层无 HTTP/角色门禁（属后续 M2 端点矩阵块）；与仓库冻结提交的锚定
+  仍不存在。未审批的冻结内容仍只能称「实验对照清单」。
 - **键值口径（M1 键控缺口闭合）**：基线键 = (范围标识, **候选注入前
   的原工作树完整指纹**, **候选摘要**) 三元组——锚定「该输入环境下、
   该候选字节」的必跑集合。候选摘要入键（独立审核缺口修复）：不同候
@@ -60,6 +64,7 @@ import hashlib
 import json
 import sqlite3
 import time
+import uuid
 from typing import Any, Sequence
 
 # nodeids_json 单行上限（完整回归数千 nodeid × ≤2048 字符仍有界）
@@ -69,6 +74,9 @@ _MAX_NODEID_LENGTH = 2048
 
 _BASELINE_TABLE = "rule_regression_scope_baseline"
 _COLLECTED_TABLE = "rule_regression_collected_nodeids"
+# M1 块 A：审批制基线表（append-only；与基线指纹绑定——基线被覆盖为
+# 不同内容 → 旧审批因指纹不符自动失效，不改基线表 schema）
+_APPROVALS_TABLE = "rule_regression_baseline_approvals"
 
 # 可信 DDL（表 + 追加防篡改触发器；运行时建库、迁移参考库、结构核验
 # 三方同源）。基线覆盖式再冻结经 INSERT OR REPLACE（recursive_triggers
@@ -130,6 +138,40 @@ _COLLECTED_TRIGGERS = (
 )
 _SCHEMA_STATEMENTS = (_BASELINE_DDL, _COLLECTED_DDL,
                       *_BASELINE_TRIGGERS, *_COLLECTED_TRIGGERS)
+# 审批表单一权威 DDL（append-only 三触发器：UPDATE/DELETE 拒绝 + 同
+# approval_id 或同「键+清单指纹」的 INSERT OR REPLACE/重复审批拒绝——
+# 同内容覆盖产生同指纹，旧审批仍有效无需重批；不同内容=新指纹可重批）
+_APPROVALS_DDL = (
+    f"CREATE TABLE IF NOT EXISTS {_APPROVALS_TABLE} ("
+    "approval_id TEXT NOT NULL PRIMARY KEY "
+    "CHECK(length(approval_id) BETWEEN 1 AND 64), "
+    "scope_sha256 TEXT NOT NULL CHECK(length(scope_sha256)=64), "
+    "input_manifest_sha256 TEXT NOT NULL "
+    "CHECK(length(input_manifest_sha256)=64), "
+    "candidate_sha256 TEXT NOT NULL CHECK(length(candidate_sha256)=64), "
+    "nodeids_sha256 TEXT NOT NULL CHECK(length(nodeids_sha256)=64), "
+    "approver_id TEXT NOT NULL REFERENCES account_users(id), "
+    "self_approved INTEGER NOT NULL CHECK(self_approved IN (0,1)), "
+    "reason TEXT NOT NULL CHECK(length(reason) BETWEEN 1 AND 1000), "
+    "created_at REAL NOT NULL)"
+)
+_APPROVALS_TRIGGERS = (
+    f"CREATE TRIGGER rule_regression_baseline_approvals_no_update BEFORE "
+    f"UPDATE ON {_APPROVALS_TABLE} BEGIN SELECT RAISE(ABORT, "
+    "'审批记录为追加式，不允许 UPDATE'); END",
+    f"CREATE TRIGGER rule_regression_baseline_approvals_no_delete BEFORE "
+    f"DELETE ON {_APPROVALS_TABLE} BEGIN SELECT RAISE(ABORT, "
+    "'审批记录为追加式，不允许 DELETE'); END",
+    f"CREATE TRIGGER rule_regression_baseline_approvals_no_replace BEFORE "
+    f"INSERT ON {_APPROVALS_TABLE} "
+    f"WHEN EXISTS (SELECT 1 FROM {_APPROVALS_TABLE} WHERE "
+    f"approval_id=NEW.approval_id OR (scope_sha256=NEW.scope_sha256 AND "
+    f"input_manifest_sha256=NEW.input_manifest_sha256 AND "
+    f"candidate_sha256=NEW.candidate_sha256 AND "
+    f"nodeids_sha256=NEW.nodeids_sha256)) "
+    "BEGIN SELECT RAISE(ABORT, "
+    "'同一基线指纹不重复审批（重新审批须先重新冻结产生新指纹）'); END",
+)
 # 可信对象显式登记（名称, 所属表, DDL）——不做脆弱的 SQL 文本解析
 _OBJECTS: tuple[tuple[str, str, str], ...] = (
     (_BASELINE_TABLE, _BASELINE_TABLE, _BASELINE_DDL),
@@ -222,9 +264,67 @@ def ensure_tables(conn: sqlite3.Connection) -> None:
 
 
 def create_reference_objects(conn: sqlite3.Connection) -> None:
-    """迁移参考库用：建两表+触发器（与运行时 DDL 同源逐字）。"""
+    """迁移参考库用：建两表+触发器+审批表（与运行时 DDL 同源逐字——
+    M1 块 A：审批表纳入迁移参考库，未注册表的库会被旧迁移拒绝）。"""
     for statement in _SCHEMA_STATEMENTS:
         conn.execute(statement)
+    ensure_approvals_table(conn)
+
+
+_APPROVALS_CANONICAL_STORED_SQL = " ".join(
+    _norm_sql(_APPROVALS_DDL).split()).lower()
+_APPROVALS_EXPECTED_TRIGGERS = {
+    name: " ".join(_norm_sql(sql).split()).lower()
+    for name, sql in zip(
+        ("rule_regression_baseline_approvals_no_update",
+         "rule_regression_baseline_approvals_no_delete",
+         "rule_regression_baseline_approvals_no_replace"),
+        _APPROVALS_TRIGGERS)
+}
+
+
+def ensure_approvals_table(conn: sqlite3.Connection) -> None:
+    """审批表幂等建库/结构核验（调用方事务内执行；fail-closed）。
+
+    先查后建（`rule_full_regression_requests` 先例同款）：已存在同名表
+    必须与单一权威 `_APPROVALS_DDL` 的存储形态（剥 IF NOT EXISTS+空白
+    归一+小写——`sqlite_master.sql` 不含 IF NOT EXISTS）逐字比对；触发
+    器三件须齐备且逐字一致；本表上的未知触发器拒绝；任何不符
+    RuntimeError——不补空表、不删表重建、不自动补装触发器。"""
+    existing = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        (_APPROVALS_TABLE,)).fetchone()
+    if existing is None:
+        conn.execute(_APPROVALS_DDL)
+        for trigger in _APPROVALS_TRIGGERS:
+            conn.execute(trigger)
+    else:
+        stored = existing[0]
+        if (not isinstance(stored, str)
+                or " ".join(stored.split()).lower()
+                != _APPROVALS_CANONICAL_STORED_SQL):
+            raise RuntimeError(
+                f"{_APPROVALS_TABLE} 表结构不受支持：与单一权威 DDL 不符，"
+                "需离线核查（不补空表、不删表重建）")
+        triggers = conn.execute(
+            "SELECT name, sql FROM sqlite_master WHERE type='trigger' "
+            "AND tbl_name=?", (_APPROVALS_TABLE,)).fetchall()
+        seen: dict[str, str] = {}
+        for row in triggers:
+            name, sql = row[0], row[1]
+            if name not in _APPROVALS_EXPECTED_TRIGGERS:
+                raise RuntimeError(
+                    f"{_APPROVALS_TABLE} 存在未知触发器（{name}），需离线核查")
+            if (not isinstance(sql, str)
+                    or " ".join(sql.split()).lower()
+                    != _APPROVALS_EXPECTED_TRIGGERS[name]):
+                raise RuntimeError(
+                    f"{_APPROVALS_TABLE} 触发器定义不符（{name}），需离线核查")
+            seen[name] = sql
+        missing = sorted(set(_APPROVALS_EXPECTED_TRIGGERS) - set(seen))
+        if missing:
+            raise RuntimeError(
+                f"{_APPROVALS_TABLE} 防篡改触发器缺失（{missing}），需离线核查")
 
 
 def nodeids_digest(nodeids: Sequence[str]) -> str:
@@ -299,12 +399,16 @@ def freeze_expected_nodeids(conn: sqlite3.Connection, *,
                             candidate_sha256: str,
                             nodeids: Sequence[Any],
                             frozen_by: str) -> str:
-    """服务端维护入口（无 HTTP 路由；**来源审批未实现**——冻结内容只
-    能称实验对照清单，挂账）：冻结预期必跑清单。**候选摘要必填**（键
-    控缺口闭合：不同候选不共用基线，无缺省入口）。INSERT OR REPLACE
-    覆盖同键旧冻结（覆盖行为本身无审批，挂账；实验服务以开始绑定摘要
-    +结束复核拦截中途覆盖）；摘要由本模块服务端计算，调用方无法注入
-    摘要；空清单拒绝（冻结「什么都不跑」无意义）。"""
+    """服务端维护入口（无 HTTP 路由）：冻结预期必跑清单。**候选摘要必
+    填**（键控缺口闭合：不同候选不共用基线，无缺省入口）。INSERT OR
+    REPLACE 覆盖同键旧冻结（M1 块 A：审批机制已实现——覆盖为不同内容
+    产生新清单指纹，旧审批因指纹绑定自动失效，须重新审批；同内容覆盖
+    指纹不变，旧审批仍有效）；摘要由本模块服务端计算，调用方无法注入
+    摘要；空清单拒绝（冻结「什么都不跑」无意义）。**冻结 ≠ 已审批**：
+    冻结后须经 `approve_baseline` 具名审批方可作为正式完整回归对照基
+    准（依赖/环境绑定与独立验收等其他前置见
+    rule_full_regression_service._TRUST_PREREQUISITES_UNMET——审批层已
+    实现，不夸大为"已可信任"）。"""
     _validate_keys(scope_sha256, input_manifest_sha256, candidate_sha256)
     if not isinstance(frozen_by, str) or not 1 <= len(frozen_by) <= 128:
         raise ValueError("冻结人无效")
@@ -359,6 +463,75 @@ def get_expected_nodeids(conn: sqlite3.Connection, scope_sha256: str,
     baseline = get_expected_baseline(conn, scope_sha256, input_manifest_sha256,
                                      candidate_sha256)
     return None if baseline is None else baseline["nodeids"]
+
+
+def approve_baseline(conn: sqlite3.Connection, *,
+                     scope_sha256: str, input_manifest_sha256: str,
+                     candidate_sha256: str, approver_id: str,
+                     reason: str) -> dict[str, Any]:
+    """M1 块 A：具名审批冻结基线（append-only 落库；本层无 HTTP 路由、
+    无角色门禁——角色面属后续 M2 端点矩阵块，本层以 approver_id 具名 +
+    append-only + 指纹绑定闭合「覆盖无审批」挂账）。
+
+    前置校验：基线存在且行内清单摘要核验通过（get_expected_baseline，
+    损坏 fail-closed）；审批理由非空。`self_approved` 如实置位：审批人
+    == 冻结人（frozen_by）时为 1。同键+同清单指纹重复审批被触发器拒绝
+    （同内容覆盖指纹不变 → 旧审批仍有效，无需重批）。"""
+    _validate_keys(scope_sha256, input_manifest_sha256, candidate_sha256)
+    if not isinstance(approver_id, str) or not 1 <= len(approver_id) <= 64:
+        raise ValueError("审批人无效")
+    if (not isinstance(reason, str)
+            or not 1 <= len(reason.strip()) <= 1000):
+        raise ValueError("审批理由必填（1–1000 字符）")
+    baseline = get_expected_baseline(conn, scope_sha256, input_manifest_sha256,
+                                     candidate_sha256)
+    if baseline is None:
+        raise ValueError("基线不存在，不能审批（先冻结再审批）")
+    frozen_by = conn.execute(
+        f"SELECT frozen_by FROM {_BASELINE_TABLE} "
+        "WHERE scope_sha256=? AND input_manifest_sha256=? "
+        "AND candidate_sha256=?",
+        (scope_sha256, input_manifest_sha256, candidate_sha256)).fetchone()
+    nodeids_sha256 = baseline["nodeids_sha256"]
+    self_approved = 1 if (frozen_by is not None
+                          and frozen_by[0] == approver_id) else 0
+    approval_id = uuid.uuid4().hex
+    conn.execute(
+        f"INSERT INTO {_APPROVALS_TABLE} "
+        "(approval_id,scope_sha256,input_manifest_sha256,candidate_sha256,"
+        "nodeids_sha256,approver_id,self_approved,reason,created_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",
+        (approval_id, scope_sha256, input_manifest_sha256, candidate_sha256,
+         nodeids_sha256, approver_id, self_approved, reason.strip(),
+         time.time()))
+    return {"approval_id": approval_id, "nodeids_sha256": nodeids_sha256,
+            "self_approved": bool(self_approved),
+            "approver_id": approver_id}
+
+
+def get_baseline_approval(conn: sqlite3.Connection, *,
+                          scope_sha256: str, input_manifest_sha256: str,
+                          candidate_sha256: str,
+                          nodeids_sha256: str) -> dict[str, Any] | None:
+    """读审批态：**同键+同清单指纹**的最新审批行；指纹不符（基线被覆盖
+    为不同内容）→ None——旧审批自动失效（指纹绑定闭合）。无匹配返回
+    None（未审批）。"""
+    _validate_keys(scope_sha256, input_manifest_sha256, candidate_sha256)
+    if (not isinstance(nodeids_sha256, str)
+            or len(nodeids_sha256) != 64):
+        raise ValueError("清单指纹无效")
+    row = conn.execute(
+        f"SELECT approval_id,approver_id,self_approved,reason,created_at "
+        f"FROM {_APPROVALS_TABLE} WHERE scope_sha256=? AND "
+        "input_manifest_sha256=? AND candidate_sha256=? AND "
+        "nodeids_sha256=? ORDER BY created_at DESC, rowid DESC LIMIT 1",
+        (scope_sha256, input_manifest_sha256, candidate_sha256,
+         nodeids_sha256)).fetchone()
+    if row is None:
+        return None
+    return {"approval_id": row["approval_id"], "approver_id": row["approver_id"],
+            "self_approved": bool(row["self_approved"]), "reason": row["reason"],
+            "created_at": row["created_at"], "nodeids_sha256": nodeids_sha256}
 
 
 def record_collected_nodeids(conn: sqlite3.Connection, *, result_id: str,

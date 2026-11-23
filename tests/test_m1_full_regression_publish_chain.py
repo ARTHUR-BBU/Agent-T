@@ -3,9 +3,11 @@
 
 主链路：HTTP 初始化→甲提交候选→甲金标（离线替身）→管理员完整回归
 （真实子进程执行器+受控迷你套件）→**fail-closed：恒 passed=false**（
-审查③硬门禁——目录范围锚/无审批 nodeid 基线/依赖未绑定，前置验收前
-禁止任何 passed=1 正式凭据）→发布以既有门禁拒绝（422）——**发布保持
-事实性关闭**。
+审查③硬门禁——M1 块 A 后审批制 nodeid 基线已实现（探针冻结+具名审批
+进链路），剩余前置=依赖绑定未实现+未经独立验收，验收前禁止任何
+passed=1 正式凭据）→发布以既有门禁拒绝（422）——**发布保持事实性关
+闭**。所有正式运行均须先冻结+审批与执行器收集集一致的基线（审批制前
+置 fail-closed：无已审批基线 → 拒绝启动零任务行）。
 
 审查修复负例（隔离合成库）：
 - 输入漂移：开始/记录环境清单不一致 → 证据失格（passed=0 + 漂移原因）；
@@ -19,7 +21,8 @@
 
 其余负向：非管理员 403 / 代次绑定失效 422 零任务行 / 试验关闭 404。
 边界如实：不声称网络/依赖沙箱；执行器边界沿其 docstring 继承；非
-Windows 拒绝由执行器专项覆盖。
+Windows 拒绝由执行器专项覆盖。审批状态机/审批表防篡改/正式链路审批
+专项见 tests/test_m1_baseline_approval.py（夹具与本文件同源复用）。
 """
 from __future__ import annotations
 
@@ -27,6 +30,7 @@ import hashlib
 import os
 import sqlite3
 import uuid
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -118,6 +122,62 @@ def _prepare_candidate(client: TestClient, env: SimpleNamespace) -> tuple[dict, 
     return submitted.json(), ah
 
 
+# —— M1 块 A：审批制基线测试辅助（冻结+具名审批；nodeids 须与执行器
+# 实际收集集合一致——真实执行器用探针跑一次发现收集集，受控假执行器
+# 用固定集合）——
+def _baseline_scope_digest() -> str:
+    return rcv.full_regression_scope_digest(
+        rcv._FULL_REGRESSION_TARGETS, rcv._FULL_REGRESSION_EXCLUDED)
+
+
+def _freeze_and_approve(env: SimpleNamespace, *, candidate_sha256: str,
+                        nodeids: list[str],
+                        manifest: str | None = None) -> str:
+    from app.services import rule_regression_baseline as rrb
+    from app.services.rule_release import current_full_manifest
+
+    scope = _baseline_scope_digest()
+    if manifest is None:
+        manifest = current_full_manifest()
+    with closing(sqlite3.connect(env.account_db)) as conn:
+        conn.row_factory = sqlite3.Row
+        conn.execute("BEGIN IMMEDIATE")
+        rrb.ensure_tables(conn)
+        rrb.ensure_approvals_table(conn)
+        rrb.freeze_expected_nodeids(
+            conn, scope_sha256=scope, input_manifest_sha256=manifest,
+            candidate_sha256=candidate_sha256, nodeids=nodeids,
+            frozen_by="maintenance")
+        admin_id = conn.execute(
+            "SELECT id FROM account_users WHERE username='m1chainadmin'").fetchone()[0]
+        approval = rrb.approve_baseline(
+            conn, scope_sha256=scope, input_manifest_sha256=manifest,
+            candidate_sha256=candidate_sha256, approver_id=admin_id,
+            reason="链路测试审批（隔离合成库）")
+        conn.commit()
+    return approval["approval_id"]
+
+
+def _candidate_snapshot_from_db(env: SimpleNamespace, candidate_id: str):
+    """从临时库取候选字节构造快照（真实执行器探针用）。"""
+    from app.services.rule_snapshot import RuleSnapshot
+
+    with sqlite3.connect(env.account_db) as conn:
+        row = conn.execute(
+            "SELECT c.content, c.category FROM rule_candidates c "
+            "WHERE c.id=?", (candidate_id,)).fetchone()
+    digest = hashlib.sha256(row[0]).hexdigest()
+    return RuleSnapshot(row[1], row[0], digest[:12])
+
+
+def _probe_collected_nodeids(env: SimpleNamespace, candidate: dict) -> list[str]:
+    """真实执行器跑一次发现收集集合（同 tmp_path 下两次运行收集集确
+    定一致——冻结+审批须先于正式运行，以此为凭）。"""
+    snapshot = _candidate_snapshot_from_db(env, candidate["id"])
+    probe = rcv.run_full_regression(snapshot, timeout_seconds=300)
+    return list(probe.collected_nodeids)
+
+
 def test_full_regression_fail_closed_and_publish_stays_closed(
         chain_env: SimpleNamespace) -> None:
     """主链路（审查③）：技术条件全绿仍 passed=false（硬门禁）；发布保持关闭。"""
@@ -129,6 +189,12 @@ def test_full_regression_fail_closed_and_publish_stays_closed(
         candidate, ah = _prepare_candidate(client, env)
         tested = client.post(f"{_ROOT}/candidates/{candidate['id']}/validate", headers=uh)
         assert tested.status_code == 200 and tested.json()["passed"] is True, tested.text[:300]
+        # M1 块 A：冻结+审批与执行器实际收集集合一致的基线（真实执行器
+        # 探针跑一次发现收集集；同 tmp_path 下两次运行收集集一致）
+        collected = _probe_collected_nodeids(env, candidate)
+        assert collected, "探针必须收集到迷你套件 nodeid"
+        _freeze_and_approve(env, candidate_sha256=candidate["sha256"],
+                            nodeids=collected)
         # 完整回归（真实子进程+受控迷你套件）：技术全绿但 fail-closed
         full = client.post(f"{_ROOT}/candidates/{candidate['id']}/full-regression",
                            json={"expected_generation": 1, "request_id": uuid.uuid4().hex,
@@ -141,6 +207,10 @@ def test_full_regression_fail_closed_and_publish_stays_closed(
         assert full_body["trust_prerequisites_unmet"], "必须明示未满足的可信前置"
         assert any("nodeid" in reason for reason in full_body["not_passed_reasons"]), \
             f"fail-closed 原因必须入档：{full_body['not_passed_reasons']}"
+        # M1 块 A：审批前置已实现——剩余前置措辞如实更新（门禁行为不变）
+        assert any("待独立验收" in reason
+                   for reason in full_body["not_passed_reasons"]), \
+            f"剩余前置须含『待独立验收』口径：{full_body['not_passed_reasons']}"
         full_result_id = full_body["full_result_id"]
         # DB：行如实 passed=0；任务行 completed（清场确定）
         with sqlite3.connect(env.account_db) as conn:
@@ -188,7 +258,16 @@ def test_full_regression_drift_generation_and_unknown_cleanup_negatives(
         candidate, _ah = _prepare_candidate(client, env)
 
         # —— 输入漂移：开始清单≠记录清单 → 证据失格 passed=0 + 漂移原因 ——
+        # （M1 块 A：真实执行器探针一次发现收集集合——同一 tmp_path 下
+        # 各次运行收集集一致；漂移与代次两用例的冻结均复用该集合。
+        # 漂移冻结用与开始一致的清单指纹 _GOLD_MANIFEST——补丁序列
+        # [开始, 记录]=[GOLD, c*64]；漂移核验发生在记录事务）
+        probe_nodeids = _probe_collected_nodeids(env, candidate)
+        assert probe_nodeids, "探针必须收集到迷你套件 nodeid"
         seq = iter((_GOLD_MANIFEST, "c" * 64))
+        _freeze_and_approve(env, candidate_sha256=candidate["sha256"],
+                            nodeids=probe_nodeids,
+                            manifest=_GOLD_MANIFEST)
         with monkeypatch.context() as mp:
             mp.setattr(rfrs, "current_full_manifest", lambda: next(seq))
             drifted = client.post(f"{_ROOT}/candidates/{candidate['id']}/full-regression",
@@ -201,6 +280,10 @@ def test_full_regression_drift_generation_and_unknown_cleanup_negatives(
             drift_body["not_passed_reasons"]
 
         # —— 代次变化：恢复代次运行期 0→1 → 证据失格 ——
+        # （M1 块 A：本用例无清单补丁（真实清单）——须按真实清单指纹
+        # 冻结+审批，否则开始事务缺已审批基线直接拒绝、命中不了代次分支）
+        _freeze_and_approve(env, candidate_sha256=candidate["sha256"],
+                            nodeids=probe_nodeids)
         gens = iter((0, 1))
         with monkeypatch.context() as mp:
             mp.setattr(RuleValidationService, "unlock_generation",
@@ -216,6 +299,8 @@ def test_full_regression_drift_generation_and_unknown_cleanup_negatives(
 
         # —— 未知清场：run_state=incomplete_preserved → 409 + 持久废弃 +
         # 零成绩行 + 后续启动被未处置 abandoned 阻断 ——
+        # （M1 块 A：collected_nodeids 与上一步真实清单冻结基线一致——
+        # 使基线比对通过、真正命中清场分支，而非基线不一致分支）
         def _unclean_run(candidate_snapshot, *, timeout_seconds: int = 1800):
             return FullRegressionResult(
                 category=candidate_snapshot.category,
@@ -231,7 +316,8 @@ def test_full_regression_drift_generation_and_unknown_cleanup_negatives(
                 passed_tests=0, collected_tests=2, skipped_tests=0, xfail_tests=0,
                 xpass_tests=0, failed_test_ids=(), skipped_test_ids=(),
                 exit_code=None, timed_out=True, interrupted_descendants=True,
-                duration_seconds=1.0, run_state="incomplete_preserved")
+                duration_seconds=1.0, run_state="incomplete_preserved",
+                collected_nodeids=tuple(probe_nodeids))
 
         rows_before = sqlite3.connect(env.account_db).execute(
             "SELECT COUNT(*) FROM rule_full_regression_results").fetchone()[0]
@@ -282,6 +368,11 @@ def test_full_regression_request_id_dedup_and_other_negatives(
             RegressionJobRepository.ensure_repository(conn)
             assert conn.execute("SELECT COUNT(*) FROM rule_regression_jobs").fetchone()[0] == 0
             conn.commit()
+        # M1 块 A：同号首跑=真实执行器——先探针冻结+审批（真实清单、
+        # 收集集与执行器一致），否则开始事务缺已审批基线直接拒绝
+        probe_nodeids = _probe_collected_nodeids(env, candidate)
+        _freeze_and_approve(env, candidate_sha256=candidate["sha256"],
+                            nodeids=probe_nodeids)
         # 同号同参：第二次=幂等回放（同 full_result_id、不重复运行）
         same_id = uuid.uuid4().hex
         first = client.post(f"{_ROOT}/candidates/{candidate['id']}/full-regression",
@@ -330,8 +421,14 @@ def test_blocked_start_leaves_no_request_placeholder_and_retry_after_disposal(
                                      "timeout_seconds": 300}, headers=ah)
 
         # 制造未处置 abandoned（清场不确定持久废弃路径——既有负例同源）
+        # M1 块 A：开始事务先过审批基线前置——探针冻结+审批（真实清单）；
+        # _unclean_run 的收集集与冻结基线一致（命中清场分支而非基线不
+        # 一致分支）；解除阻断后的重试（真实执行器）复用同一基线
         from app.services import rule_candidate_validation as rcv
         from app.services.rule_candidate_validation import FullRegressionResult
+        probe_nodeids = _probe_collected_nodeids(env, candidate)
+        _freeze_and_approve(env, candidate_sha256=candidate["sha256"],
+                            nodeids=probe_nodeids)
 
         def _unclean_run(snapshot, *, timeout_seconds: int = 1800):
             return FullRegressionResult(
@@ -348,7 +445,8 @@ def test_blocked_start_leaves_no_request_placeholder_and_retry_after_disposal(
                 passed_tests=0, collected_tests=2, skipped_tests=0, xfail_tests=0,
                 xpass_tests=0, failed_test_ids=(), skipped_test_ids=(),
                 exit_code=None, timed_out=True, interrupted_descendants=True,
-                duration_seconds=1.0, run_state="incomplete_preserved")
+                duration_seconds=1.0, run_state="incomplete_preserved",
+                collected_nodeids=tuple(probe_nodeids))
 
         blocked_id, retry_id = uuid.uuid4().hex, uuid.uuid4().hex
         with monkeypatch.context() as mp:
