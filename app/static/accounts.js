@@ -69,19 +69,28 @@
       const actions = document.createElement("div"); actions.className = "account-user-actions";
       const toggle = document.createElement("button"); toggle.type = "button"; toggle.textContent = user.active ? "停用" : "启用";
       toggle.addEventListener("click", async () => {
+        // FB-02 高危操作二次确认：明示操作对象与后果，确认才执行
+        const action = user.active ? "停用账户" : "启用账户";
+        if (!window.confirm(`确认对账户【${user.username}】执行【${action}】？该操作立即生效。`)) return;
         toggle.disabled = true;
         try { await request(`/users/${encodeURIComponent(user.id)}/active`, "POST", {active: !user.active}); message("账户状态已更新"); await loadUsers(); }
         catch (error) { messageError(error); toggle.disabled = false; }
       });
       const role = document.createElement("button"); role.type = "button"; role.textContent = user.role === "admin" ? "设为普通用户" : "设为管理员";
       role.addEventListener("click", async () => {
+        // FB-02 高危操作二次确认：明示操作对象与后果，确认才执行
+        const action = user.role === "admin" ? "设为普通用户" : "设为管理员";
+        if (!window.confirm(`确认对账户【${user.username}】执行【${action}】？该操作立即生效。`)) return;
         role.disabled = true;
         try { await request(`/users/${encodeURIComponent(user.id)}/role`, "POST", {role: user.role === "admin" ? "user" : "admin"}); message("账户角色已更新"); await loadUsers(); }
         catch (error) { messageError(error); role.disabled = false; }
       });
       actions.append(toggle, role); row.append(info, actions); list.append(row);
       if (session && user.id !== session.user.id) {
-        const option = document.createElement("option"); option.value = user.id; option.textContent = `${user.display_name}（${user.username}）`; select.append(option);
+        const option = document.createElement("option"); option.value = user.id; option.textContent = `${user.display_name}（${user.username}）`;
+        // FB-02：重置密码确认文案需要账号名（display_name 之外的登录名）
+        option.dataset.username = user.username;
+        select.append(option);
       }
     }
     if (!data.users.length) list.textContent = "暂无账户";
@@ -126,6 +135,9 @@
   });
   $("account-create-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    // FB-02 高危操作二次确认：明示账号与角色，确认才执行（取消不清理表单）
+    const createRoleLabel = $("account-create-role").value === "admin" ? "管理员" : "普通用户";
+    if (!window.confirm(`确认对账户【${$("account-create-username").value}】执行【创建账户（角色：${createRoleLabel}）】？该操作立即生效。`)) return;
     try {
       await request("/users", "POST", {username: $("account-create-username").value, display_name: $("account-create-name").value, password: $("account-create-password").value, role: $("account-create-role").value});
       $("account-create-form").reset(); message("账户已创建，请安全地将临时密码交给使用者"); await loadUsers();
@@ -134,6 +146,11 @@
   });
   $("account-reset-form").addEventListener("submit", async (event) => {
     event.preventDefault();
+    // FB-02 高危操作二次确认：明示目标账户（账号名取自选中项 dataset）
+    const resetSelect = $("account-reset-user");
+    const resetOption = resetSelect.selectedOptions[0];
+    const targetUsername = resetOption ? (resetOption.dataset.username || resetOption.textContent) : "";
+    if (!window.confirm(`确认对账户【${targetUsername}】执行【重置密码】？该操作立即生效。新临时密码将立即生效。`)) return;
     try {
       await request(`/users/${encodeURIComponent($("account-reset-user").value)}/password`, "POST", {new_password: $("account-reset-password").value, admin_password: $("account-reset-admin-password").value});
       message("临时密码已重置，请安全地交给使用者"); await loadUsers();

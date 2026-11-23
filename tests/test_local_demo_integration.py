@@ -119,6 +119,15 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         assert capability["workspace_available"] is True
         context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
         page = context.new_page()
+        # FB-02：高危操作二次确认弹窗——Playwright 默认 dismiss 会让建户
+        # 被取消；此处自动接受并断言确认文案含操作对象（账号）
+        dialog_messages: list[str] = []
+
+        def _handle_dialog(dialog) -> None:
+            dialog_messages.append(dialog.message)
+            dialog.accept()
+
+        page.on("dialog", _handle_dialog)
 
         # ---- 管理员：登录 → 建普通用户 → 初始化基线 → 退出 ----
         _login(page, base_url, "admin", "DemoAdmin#2026")
@@ -127,6 +136,10 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         page.locator("#account-create-name").fill("演示用户")
         page.locator("#account-create-password").fill("DemoUser#2026a")
         page.locator("#account-create-form button[type=submit]").click()
+        # FB-02：确认弹窗必须出现且明示操作对象与角色
+        assert any("确认对账户【demouser】执行【创建账户（角色：普通用户）】" in message
+                   for message in dialog_messages), (
+            f"创建账户必须先弹确认窗（明示账号/角色）：{dialog_messages}")
         # 限定在账户列表容器内断言（codex 复跑 R3：裸 get_by_text 会同时
         # 匹配 strong 与重置下拉 option，触发 strict mode）
         page.locator("#account-users").get_by_text("演示用户").wait_for(timeout=15000)
@@ -140,7 +153,8 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         assert page.locator("#rule-review-init-category option").count() >= 1
         page.locator("#rule-review-init-category").select_option("procurement")
         page.locator("#rule-review-init button[type=submit]").click()
-        page.get_by_text("试用基线已初始化，尚未发布").wait_for()
+        # FB-04：成功提示必须带品类显示名（不再是固定文案）
+        page.get_by_text("【采购合同】试用基线已初始化，尚未发布").wait_for()
         page.locator("#rule-review-close").click()
         page.locator("#btn-local-accounts").click()
         page.locator("#account-logout").click()
@@ -214,18 +228,18 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
             base_url + "/api/local-accounts/login",
             data=json.dumps({"username": "admin", "password": "DemoAdmin#2026"}).encode(),
             headers={"Content-Type": "application/json", "Origin": base_url}, method="POST")
-        with opener.open(login_req, timeout=10) as response:
+        with opener.open(login_req, timeout=30) as response:
             session_info = json.loads(response.read())
         csrf = session_info["csrf_token"]
         list_req = urllib.request.Request(base_url + "/api/local-accounts/rules/candidates",
                                           headers={"X-CSRF-Token": csrf, "Origin": base_url})
-        with opener.open(list_req, timeout=10) as response:
+        with opener.open(list_req, timeout=30) as response:
             items = json.loads(response.read())["candidates"]
         assert len(items) == 1
         detail_req = urllib.request.Request(
             base_url + f"/api/local-accounts/rules/candidates/{items[0]['id']}",
             headers={"X-CSRF-Token": csrf, "Origin": base_url})
-        with opener.open(detail_req, timeout=10) as response:
+        with opener.open(detail_req, timeout=30) as response:
             detail = json.loads(response.read())
         publish_body = json.dumps({
             "candidate_sha256": detail["sha256"],
@@ -242,7 +256,7 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
                      "Origin": base_url})
         # 验证**具体**的完整回归缺失（ValueError→422+报文），而非泛 403
         with pytest.raises(urllib.error.HTTPError) as excinfo:
-            opener.open(publish_req, timeout=10)
+            opener.open(publish_req, timeout=30)
         assert excinfo.value.code == 422
         assert "完整回归" in excinfo.value.read().decode("utf-8")
     finally:

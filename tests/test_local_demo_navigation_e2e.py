@@ -278,7 +278,7 @@ def test_login_then_workspace_visible(page, base_url):
         page.fill("#username", "alice")
         page.fill("#password", "alice-owner-pass-123")
         page.click("#login button[type=submit]")
-        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
         assert page.locator("#logout").is_visible(), "登录后必须出现退出入口"
         assert page.locator(".owned-notice").is_visible(), (
             "登录后能力边界提示条仍必须常驻")
@@ -294,9 +294,13 @@ def test_workspace_to_management_page_navigation(page, base_url):
         page.fill("#username", "alice")
         page.fill("#password", "alice-owner-pass-123")
         page.click("#login button[type=submit]")
-        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        # 30s 预算=Playwright 库默认（本文件所有等待统一）：合并跑三套件时
+        # 本机资源竞争下 10s 曾不足（2026-11-20：四次合并跑各 tripped 一个
+        # 不同超时边界，单跑均过；有界放宽非掩盖——断言语义不变，仅预算
+        # 回归库默认口径）。
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
         page.click("a[href='/account-management']")
-        page.wait_for_url("**/account-management", timeout=10000)
+        page.wait_for_url("**/account-management", timeout=30000)
         assert "合同审查" in page.title(), "管理页应为本机审查工作台外壳"
         accounts_btn = page.locator("#btn-local-accounts")
         # 入口由 accounts.js 异步 fetch /capability 成功后才移除 hidden；
@@ -304,11 +308,11 @@ def test_workspace_to_management_page_navigation(page, base_url):
         # （2026-11-17 根因定位：连跑 pass/pass/fail，失败轮 102s≈正常 5 倍）。
         # 改有界等待可见；fetch 失败保持隐藏仍是设计口径（fail-closed）。
         try:
-            expect(accounts_btn).to_be_visible(timeout=10000)
+            expect(accounts_btn).to_be_visible(timeout=30000)
         except AssertionError as exc:
             _fail(page, "「账户管理试用」入口必须显示（/capability available）：" + str(exc))
         accounts_btn.click()
-        page.wait_for_selector("#account-dialog[open]", timeout=10000)
+        page.wait_for_selector("#account-dialog[open]", timeout=30000)
         warning = page.locator("#account-dialog .account-warning").first
         assert warning.is_visible(), "账户对话框的隔离警示必须可见"
         assert "尚未按账户隔离" in warning.inner_text(), (
@@ -326,25 +330,25 @@ def test_rule_review_entry_and_no_publish_notice(page, base_url):
         page.fill("#username", "alice")
         page.fill("#password", "alice-owner-pass-123")
         page.click("#login button[type=submit]")
-        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
         page.click("a[href='/account-management']")
-        page.wait_for_url("**/account-management", timeout=10000)
+        page.wait_for_url("**/account-management", timeout=30000)
         # 会话恢复链路（演示真实路径）：打开账户对话框触发 /session →
         # renderSession → rules_review 同步 →「规则审核试用」显示
         page.click("#btn-local-accounts")
-        page.wait_for_selector("#account-dialog[open]", timeout=10000)
-        page.wait_for_selector("#account-identity:not(:empty)", timeout=10000)
+        page.wait_for_selector("#account-dialog[open]", timeout=30000)
+        page.wait_for_selector("#account-identity:not(:empty)", timeout=30000)
         assert "普通用户" in page.locator("#account-identity").inner_text(), (
             "管理页应经共享 Cookie 恢复 alice 会话")
         page.click("#account-close")
         review_btn = page.locator("#btn-rule-review")
         # 同 #btn-local-accounts：入口经 /session 异步恢复后才显示（见上）
         try:
-            expect(review_btn).to_be_visible(timeout=10000)
+            expect(review_btn).to_be_visible(timeout=30000)
         except AssertionError as exc:
             _fail(page, "登录用户必须能看到「规则审核试用」入口：" + str(exc))
         review_btn.click()
-        page.wait_for_selector("#rule-review-dialog[open]", timeout=10000)
+        page.wait_for_selector("#rule-review-dialog[open]", timeout=30000)
         warning = page.locator("#rule-review-dialog .account-warning").first
         assert warning.is_visible(), "规则审核对话框的能力边界警示必须可见"
         assert "不会改变现有审查规则" in warning.inner_text()
@@ -366,18 +370,18 @@ def test_management_back_link_returns_to_workspace(page, base_url):
         page.fill("#username", "alice")
         page.fill("#password", "alice-owner-pass-123")
         page.click("#login button[type=submit]")
-        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
         page.click("a[href='/account-management']")
-        page.wait_for_url("**/account-management", timeout=10000)
+        page.wait_for_url("**/account-management", timeout=30000)
         back = page.locator("#btn-back-workspace")
         # 同 #btn-local-accounts：入口由异步 /capability 门控（见上）
         try:
-            expect(back).to_be_visible(timeout=10000)
+            expect(back).to_be_visible(timeout=30000)
         except AssertionError as exc:
             _fail(page, "账户模式可用时必须显示「返回账户工作台」入口：" + str(exc))
         back.click()
-        page.wait_for_url(base_url + "/", timeout=10000)
-        page.wait_for_selector("#workspace:not(.hidden)", timeout=10000)
+        page.wait_for_url(base_url + "/", timeout=30000)
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
         assert page.locator("#logout").is_visible(), "返回首页后会话必须保持"
     except AssertionError as exc:
         _fail(page, str(exc))
@@ -411,7 +415,7 @@ def test_back_link_hidden_when_workspace_disabled(page, partial_url):
     try:
         # 先等同一 capability 回调把「账户管理试用」显示出来——证明响应
         # 已到达并被处理，再断言返回按钮隐藏（防初始 hidden 假通过）
-        page.wait_for_selector("#btn-local-accounts:not(.hidden)", timeout=10000)
+        page.wait_for_selector("#btn-local-accounts:not(.hidden)", timeout=30000)
         back = page.locator("#btn-back-workspace")
         assert back.is_hidden(), (
             "workspace_available 非 true 时必须隐藏返回工作台按钮（不得指向旧共享首页）")

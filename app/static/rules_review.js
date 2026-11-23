@@ -258,10 +258,18 @@
   $("rule-review-init").addEventListener("submit", async (event) => {
     event.preventDefault(); const button = event.submitter; button.disabled = true;
     // codex R5：清单未加载完成（空值/禁用）时不发起初始化
-    const category = $("rule-review-init-category").value;
+    const initSelect = $("rule-review-init-category");
+    const category = initSelect.value;
     if (!category) { button.disabled = false; return; }
-    try { await req("/initialize", "POST", {category}); message("试用基线已初始化，尚未发布"); await loadVersions(); }
-    catch (error) { reportError(error); } finally { button.disabled = false; }
+    // FB-04：品类显示名取当次选中项；发送前清空上一次提示（成功/失败
+    // 互斥刷新，不残留）；成功/失败文案均带品类名
+    const initLabel = (initSelect.selectedOptions[0] && initSelect.selectedOptions[0].textContent) || category;
+    message("");
+    try { await req("/initialize", "POST", {category}); message(`【${initLabel}】试用基线已初始化，尚未发布`); await loadVersions(); }
+    catch (error) {
+      if (!error.stale) message(`【${initLabel}】试用基线初始化失败：${error.message}`);
+    }
+    finally { button.disabled = false; }
   });
   $("rule-review-form").addEventListener("submit", async (event) => {
     event.preventDefault(); const version = currentVersion(), operation = $("rule-review-operation").value;

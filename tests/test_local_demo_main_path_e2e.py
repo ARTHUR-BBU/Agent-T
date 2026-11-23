@@ -11,7 +11,7 @@ UI 建账户/UI 初始化基线）——演示脚本的完整用户可见主路�
   ② 管理员在**工作台首页**登录（此前从未测过）→「账户与规则管理」→
      管理页 → 账户管理对话框（隔离警示原文）→ UI 建演示用户甲/乙；
   ③ 规则审核对话框（「不会改变现有审查规则」）→ UI **逐品类**初始化
-     基线（「试用基线已初始化，尚未发布」×4）；
+     基线（「【品类名】试用基线已初始化，尚未发布」×4——FB-04 带品类名）；
   ④「返回账户工作台」链接回首页（会话保持）→ 登出；
   ⑤ 甲首登改密（临时密码→新密码，真实接口断言）→ 重登 → 工作台可见；
   ⑥ 乙同流程 → 甲/乙各自历史列表为空。
@@ -52,6 +52,9 @@ from playwright.sync_api import sync_playwright  # noqa: E402
 ROOT = Path(__file__).resolve().parents[1]
 _ADMIN_PASSWORD = "DemoAdmin#2026"
 _CATEGORIES = ("procurement", "lease", "nda", "technical_service")
+# FB-04：成功提示带品类显示名（label 来自 config/checklist_*.yaml 单一权威）
+_CATEGORY_LABELS = {"procurement": "采购合同", "lease": "租赁合同",
+                    "nda": "保密协议（NDA）", "technical_service": "技术服务"}
 
 
 # 服务子进程环境白名单：不透传任何继承变量（模型密钥、BASIC_AUTH、代
@@ -214,6 +217,15 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
     assert "尚未按账户隔离" in warning.inner_text(), (
         "账户对话框隔离警示原文必须可见（脚本 四.2）")
     page.get_by_text("演示管理员 · 管理员").wait_for(timeout=15000)
+    # FB-02：高危操作二次确认弹窗——Playwright 默认 dismiss 会取消建户；
+    # 自动接受并记录文案（后续断言确认窗出现且明示操作对象）
+    dialog_messages: list[str] = []
+
+    def _handle_dialog(dialog) -> None:
+        dialog_messages.append(dialog.message)
+        dialog.accept()
+
+    page.on("dialog", _handle_dialog)
 
     # ---- UI 建演示用户甲/乙（脚本 一b.2/三）----
     created: dict[str, tuple[str, str]] = {
@@ -230,6 +242,10 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
                 timeout=15000) as create_response:
             page.locator("#account-create-form button[type=submit]").click()
         assert create_response.value.ok, f"{username} 创建请求必须成功"
+        # FB-02：确认弹窗必须出现且明示操作对象与角色
+        assert any(f"确认对账户【{username}】执行【创建账户（角色：普通用户）】" in message
+                   for message in dialog_messages), (
+            f"{username} 创建必须先弹确认窗（明示账号/角色）：{dialog_messages}")
         page.locator("#account-users").get_by_text(
             display).wait_for(timeout=15000)
     page.click("#account-close")
@@ -260,7 +276,10 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
             f"实际 {init_payload.get('category')}")
         assert init_payload.get("generation") == 1, (
             f"{category} 必须是首次初始化（generation=1）")
-        page.get_by_text("试用基线已初始化，尚未发布").wait_for(timeout=15000)
+        # FB-04：成功提示必须带品类显示名（不再是固定文案）
+        page.get_by_text(
+            f"【{_CATEGORY_LABELS[category]}】试用基线已初始化，尚未发布"
+        ).wait_for(timeout=15000)
     page.click("#rule-review-close")
     # 持久化核对（临时账户库直查）：四个品类基线均落库 generation=1
     with closing(sqlite3.connect(demo_db_path)) as db:
