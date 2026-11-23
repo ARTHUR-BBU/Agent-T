@@ -20,6 +20,8 @@ from pathlib import Path
 import httpx
 import pytest
 
+from app.services.isolated_python_env import python_import_paths
+
 pw = pytest.importorskip("playwright", reason="需要 pip install playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
@@ -41,7 +43,9 @@ def base_url():
     """拉起无 Key 模式的 uvicorn 子进程（评审行为确定：评分未开通、追问未开通）。
     全量回归高负载下偶发启动抖动：失败自动换端口重试（最多 3 次）。"""
     env = {k: v for k, v in os.environ.items() if k not in _LLM_KEY_VARS}
-    env["PYTHONPATH"] = str(ROOT)
+    # M1-D：不只注入 ROOT——uvicorn 孙进程要 import yaml 等 user site 依赖
+    # （覆写会丢掉全部注入路径；配方真源=isolated_python_env）
+    env["PYTHONPATH"] = os.pathsep.join(python_import_paths(ROOT))
     env["PYTHONIOENCODING"] = "utf-8"
     env["BLIND_SPOT_ENABLED"] = "true"
     # 限频关闭（阶段 0.5）：子进程不继承 conftest 的 autouse 关闭——

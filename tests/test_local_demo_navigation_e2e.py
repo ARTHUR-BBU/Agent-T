@@ -46,10 +46,16 @@ pw = pytest.importorskip("playwright", reason="需要 pip install playwright")
 from playwright.sync_api import expect, sync_playwright  # noqa: E402
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError  # noqa: E402
 
+# M1-D：配方真源=isolated_python_env（本文件为服务进程超集口径）
+from app.services.isolated_python_env import python_import_paths  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
+# 环境白名单（卫生措施）。M1-D：在助手 _BASE_ALLOWLIST 之上保留服务
+# 进程特有键并补齐用户目录三键（HOMEDRIVE/HOMEPATH/SYSTEMDRIVE）
 _ENV_WHITELIST = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
                   "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES",
-                  "PROGRAMDATA", "USERPROFILE")
+                  "PROGRAMDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+                  "SYSTEMDRIVE")
 
 _SERVER_ENV_TEMPLATE = {
     "OWNED_LLM_EXECUTION": "1",
@@ -105,7 +111,9 @@ def _server_env(base: Path) -> dict[str, str]:
     网络/文件访问）。"""
     env = {key: value for key, value in os.environ.items()
            if key.upper() in _ENV_WHITELIST}
-    env["PYTHONPATH"] = str(ROOT)
+    # M1-D：不只注入 ROOT——服务子进程与其孙进程都要 import user site
+    # 依赖（覆写丢路径是 2026-11-24 实测故障面之一）
+    env["PYTHONPATH"] = os.pathsep.join(python_import_paths(ROOT))
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     env["ACCOUNT_DB_PATH"] = str(base / "account.sqlite")

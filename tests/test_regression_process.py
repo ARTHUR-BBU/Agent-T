@@ -7,18 +7,22 @@ from pathlib import Path
 
 import pytest
 
+from app.services.isolated_python_env import isolated_python_env, python_import_paths
 from app.services.regression_process import run_process_tree
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="Windows Job Object 专项")
 
 
-def _env():
-    return {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if key in os.environ}
+def _env(tmp_path: Path) -> dict[str, str]:
+    # M1-D：配方真源=isolated_python_env（合成进程同样拿自给环境；
+    # 注入键对 -c 合成脚本断言无影响）
+    return isolated_python_env(tmp_path, store_db_path=tmp_path / "unused-store.sqlite",
+                               temp_path=tmp_path)
 
 
 def test_normal_and_failing_exit(tmp_path):
-    success = run_process_tree([sys.executable, "-c", "pass"], cwd=tmp_path, env=_env(), timeout_seconds=10)
-    failed = run_process_tree([sys.executable, "-c", "raise SystemExit(7)"], cwd=tmp_path, env=_env(), timeout_seconds=10)
+    success = run_process_tree([sys.executable, "-c", "pass"], cwd=tmp_path, env=_env(tmp_path), timeout_seconds=10)
+    failed = run_process_tree([sys.executable, "-c", "raise SystemExit(7)"], cwd=tmp_path, env=_env(tmp_path), timeout_seconds=10)
     assert (success.exit_code, success.timed_out) == (0, False)
     assert (failed.exit_code, failed.timed_out) == (7, False)
     assert not success.interrupted_descendants and not failed.interrupted_descendants
@@ -51,7 +55,7 @@ while not pathlib.Path(sys.argv[1]).exists():
 if sys.argv[5] == 'wait': time.sleep(30)
 """
     result = run_process_tree([sys.executable, "-c", script, str(ready), str(marker), str(locked), grandchild,
-                               "wait" if parent_wait else "exit"], cwd=tmp_path, env=_env(), timeout_seconds=3)
+                               "wait" if parent_wait else "exit"], cwd=tmp_path, env=_env(tmp_path), timeout_seconds=3)
     assert ready.read_text() == "ready"
     if parent_wait:
         assert result.timed_out and result.exit_code is None
@@ -76,14 +80,14 @@ if sys.argv[5] == 'wait': time.sleep(30)
 
 def test_invalid_timeout_and_command_fail_before_start(tmp_path):
     with pytest.raises(ValueError):
-        run_process_tree([], cwd=tmp_path, env=_env(), timeout_seconds=1)
+        run_process_tree([], cwd=tmp_path, env=_env(tmp_path), timeout_seconds=1)
     with pytest.raises(ValueError):
-        run_process_tree([sys.executable], cwd=tmp_path, env=_env(), timeout_seconds=0)
+        run_process_tree([sys.executable], cwd=tmp_path, env=_env(tmp_path), timeout_seconds=0)
 
 
 def test_large_output_does_not_block_process_tree(tmp_path):
     script = "import sys; sys.stdout.write('x' * 2000000); sys.stderr.write('y' * 2000000)"
-    result = run_process_tree([sys.executable, "-c", script], cwd=tmp_path, env=_env(), timeout_seconds=15)
+    result = run_process_tree([sys.executable, "-c", script], cwd=tmp_path, env=_env(tmp_path), timeout_seconds=15)
     assert (result.exit_code, result.timed_out) == (0, False)
 
 
@@ -97,7 +101,9 @@ def test_parent_crash_closes_job_and_stops_descendant(tmp_path):
                   "from app.services.regression_process import run_process_tree; "
                   "run_process_tree([sys.executable,'-c',sys.argv[3],sys.argv[1],sys.argv[2]], "
                   "cwd=Path(sys.argv[4]),env=os.environ,timeout_seconds=30)")
-    env = {**_env(), "PYTHONPATH": str(root)}
+    # M1-D：PYTHONPATH 走共享导入路径（root 首位不变，user site 一并注入
+    # ——supervisor 与其孙进程都能 import 应用依赖）
+    env = {**_env(tmp_path), "PYTHONPATH": os.pathsep.join(python_import_paths(root))}
     proc = subprocess.Popen([sys.executable, "-c", supervisor, str(ready), str(marker), child, str(tmp_path)],
                             cwd=root, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:

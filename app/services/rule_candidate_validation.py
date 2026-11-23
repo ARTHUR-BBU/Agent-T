@@ -10,12 +10,10 @@ import hashlib
 import importlib.metadata
 import json
 import os
-import site
 import shutil
 import stat
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import threading
 import time
@@ -25,6 +23,11 @@ from pathlib import Path
 from typing import Any
 
 from app.services import checklist
+from app.services.isolated_python_env import (
+    _CANARY_IMPORTS,
+    assert_environment_self_contained,
+    isolated_python_env,
+)
 from app.services.rule_snapshot import RuleSnapshot
 from app.services.regression_process import run_process_tree
 
@@ -212,14 +215,16 @@ def run_gold_checks(candidate: RuleSnapshot, *, timeout_seconds: int = 120) -> G
             shutil.copyfile(path, config_dir / path.name)
         (config_dir / f"checklist_{candidate.category}.yaml").write_bytes(candidate.config_bytes)
         initial_config = _config_manifest(config_dir)
-        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if key in os.environ}
-        package_paths = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib"), site.getusersitepackages()}
-        import_paths = [str(_ROOT)] + sorted(str(path) for path in package_paths if path and Path(path).is_dir())
-        env.update(PYTHONPATH=os.pathsep.join(import_paths), PYTHONUTF8="1", PYTHONNOUSERSITE="1",
-                   AGENT_RULE_CANDIDATE_CHECK="1",
-                   PYTHONPYCACHEPREFIX=str(temp_path / "pycache"),
-                   PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", STORE_DB_PATH=str(temp_path / "reviews.sqlite"),
-                   TEMP=str(temp_path), TMP=str(temp_path))
+        # M1-D：沙箱配方唯一真源=isolated_python_env（白名单含用户目录/
+        # 浏览器定位变量，user site 按 scheme 静态计算不受 NOUSERSITE
+        # 影响——孙进程自拼环境才能 import 成功）。启动前金丝雀以孙进程
+        # 视角 fail-closed 验依赖可导入：2026-11-24 真实全量 7151s 后才
+        # 发现环境不自给（20 个失败），不能再烧两小时才发现
+        env = isolated_python_env(_ROOT, store_db_path=temp_path / "reviews.sqlite",
+                                  temp_path=temp_path,
+                                  extra={"AGENT_RULE_CANDIDATE_CHECK": "1",
+                                         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
+        assert_environment_self_contained(env, _CANARY_IMPORTS)
         result_file = temp_path / "pytest-result.json"
         script = """
 import json, sys
@@ -612,14 +617,15 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
                                        _bounded_digest(target), category)
         config_dir = workspace_root / "config"
         initial_config = _bounded_config_manifest(config_dir)
-        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if key in os.environ}
-        package_paths = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib"), site.getusersitepackages()}
-        import_paths = [str(workspace_root)] + sorted(str(path) for path in package_paths if path and Path(path).is_dir())
-        env.update(PYTHONPATH=os.pathsep.join(import_paths), PYTHONUTF8="1", PYTHONNOUSERSITE="1",
-                   AGENT_RULE_CANDIDATE_CHECK="1",
-                   PYTHONPYCACHEPREFIX=str(temp_path / "pycache"),
-                   PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", STORE_DB_PATH=str(temp_path / "reviews.sqlite"),
-                   TEMP=str(temp_path), TMP=str(temp_path))
+        # M1-D：同金标路径——配方唯一真源=isolated_python_env；金丝雀在
+        # 启动子进程前以孙进程视角 fail-closed（2026-11-24 真实全量
+        # 7151s 后才发现环境不自给，此处让同类故障几秒内显式失败）
+        env = isolated_python_env(workspace_root,
+                                  store_db_path=temp_path / "reviews.sqlite",
+                                  temp_path=temp_path,
+                                  extra={"AGENT_RULE_CANDIDATE_CHECK": "1",
+                                         "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
+        assert_environment_self_contained(env, _CANARY_IMPORTS)
         meta_file = temp_path / "inject-meta.json"
         result_file = temp_path / "pytest-result.json"
         spec_file = temp_path / "run-spec.json"

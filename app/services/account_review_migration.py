@@ -12,17 +12,16 @@ import errno
 import json
 import os
 import re
-import site
 import sqlite3
 import subprocess
 import sys
-import sysconfig
 import tempfile
 import time
 from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from typing import Any
 
+from app.services.isolated_python_env import python_import_paths
 from app.services.migration_inspection import _ACCOUNT_TABLES, _REVIEW_TABLES, _snapshot
 from app.services.owned_ask_attempts import (_ATTEMPTS_SCHEMA, _PENDING_UNIQUE_INDEX)
 
@@ -73,9 +72,13 @@ with revision._connect() as conn:
 
 
 def _reference(account: Path, review: Path, temp: Path) -> None:
+    # M1-D：导入路径改为共享助手 python_import_paths——user site 按
+    # scheme 静态计算（原 site.getusersitepackages() 在 NOUSERSITE=1 的
+    # 沙箱子进程里返回 None → 参考孙进程 import yaml 失败，2026-11-24
+    # 真实全量实证）。-I -S 与 argv 注入机制保持不变（-I 忽略
+    # PYTHON* 环境变量，imports 靠脚本内 sys.path 注入生效）
     env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if key in os.environ}
-    package_paths = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib"), site.getusersitepackages()}
-    imports = [str(_ROOT)] + sorted(str(path) for path in package_paths if path and Path(path).is_dir())
+    imports = python_import_paths(_ROOT)
     env.update(STORE_DB_PATH=str(review), PYTHONPATH=os.pathsep.join(imports), PYTHONUTF8="1",
                PYTHONPYCACHEPREFIX=str(temp / "pycache"), PYTHONNOUSERSITE="1")
     result = subprocess.run([sys.executable, "-I", "-S", "-B", "-c", _REFERENCE_SCRIPT, str(account), json.dumps(imports)], cwd=_ROOT,

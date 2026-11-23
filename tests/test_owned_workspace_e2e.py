@@ -58,16 +58,23 @@ from pathlib import Path
 
 import pytest
 
+# M1-D：配方真源=isolated_python_env（本文件为服务进程超集口径）
+from app.services.isolated_python_env import python_import_paths
+
 pw = pytest.importorskip("playwright", reason="需要 pip install playwright")
 from playwright.sync_api import sync_playwright  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCX_TYPE = ("application/vnd.openxmlformats-officedocument"
              ".wordprocessingml.document")
-# 环境白名单（卫生措施；非网络/文件系统沙箱——见模块 docstring）
+# 环境白名单（卫生措施；非网络/文件系统沙箱——见模块 docstring）。
+# M1-D：在助手 _BASE_ALLOWLIST 之上保留服务进程特有键（PROGRAMFILES/
+# PROGRAMDATA——Chromium/系统资源定位），并补齐用户目录三键
+# （HOMEDRIVE/HOMEPATH/SYSTEMDRIVE——user site 静态解析依赖）
 _ENV_WHITELIST = ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT",
                   "TEMP", "TMP", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES",
-                  "PROGRAMDATA", "USERPROFILE")
+                  "PROGRAMDATA", "USERPROFILE", "HOMEDRIVE", "HOMEPATH",
+                  "SYSTEMDRIVE")
 # 唯一合成哨兵（进种子行 note，随报告进 docx 正文）
 _MARK_A = "E2E-哨兵-甲A-付款条款独有标记"
 _MARK_B = "E2E-哨兵-甲B-第二份合同独有标记"
@@ -186,7 +193,9 @@ def _server_env(base: Path) -> dict[str, str]:
     文件系统沙箱**；不声称服务进程绝无网络/文件访问）。"""
     env = {key: value for key, value in os.environ.items()
            if key.upper() in _ENV_WHITELIST}
-    env["PYTHONPATH"] = str(ROOT)
+    # M1-D：不只注入 ROOT——服务子进程与其孙进程都要 import user site
+    # 依赖（覆写丢路径是 2026-11-24 实测故障面之一）
+    env["PYTHONPATH"] = os.pathsep.join(python_import_paths(ROOT))
     env["PYTHONIOENCODING"] = "utf-8"
     env["PYTHONUTF8"] = "1"
     env["ACCOUNT_DB_PATH"] = str(base / "account.sqlite")

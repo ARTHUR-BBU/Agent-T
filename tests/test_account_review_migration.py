@@ -1,5 +1,7 @@
 """Experimental offline migration tests use synthetic, isolated databases only."""
 import hashlib
+import json
+import os
 import sqlite3
 
 import pytest
@@ -345,17 +347,33 @@ def test_migration_preserves_candidate_validation_review_and_guards(source_datab
 
 
 def test_reference_subprocess_does_not_execute_sitecustomize(tmp_path, monkeypatch):
-    import site
+    import sysconfig as sysconfig_module
     from app.services import account_review_migration as migration
+    from app.services import isolated_python_env as env_module
 
-    user_site = site.getusersitepackages()
-    system_site = migration.sysconfig.get_path("purelib")
+    real_get_path = sysconfig_module.get_path
     custom = tmp_path / "custom-site"
     custom.mkdir()
     marker = tmp_path / "site-ran"
     (custom / "sitecustomize.py").write_text(f"open({str(marker)!r}, 'w').write('ran')\n", encoding="utf-8")
-    monkeypatch.setattr(migration.site, "getusersitepackages", lambda: str(custom))
-    monkeypatch.setattr(migration.sysconfig, "get_path", lambda key: system_site if key == "purelib" else user_site)
+
+    # M1-D：新配方 user site 由共享助手按 scheme 静态计算——patch 助手
+    # 模块的 sysconfig.get_path 注入含 sitecustomize 的自定义目录（保持
+    # 原测试意图：参考进程 -I -S 下 sitecustomize 不执行）
+    user_scheme = "nt_user" if os.name == "nt" else "posix_user"
+    real_user_site = sysconfig_module.get_path("purelib", scheme=user_scheme)
+
+    def fake_get_path(name, scheme=None, vars=None):
+        if scheme in ("nt_user", "posix_user"):
+            return str(custom)
+        if name == "platlib":
+            # 旧测试同款手法：真实 user site 从 platlib 分支保留——否则
+            # -I -S 的参考进程找不到 user site 里的 PyYAML（本机部署形态）
+            # ，"建库失败"会把 sitecustomize 断言面整个盖掉
+            return real_user_site
+        return real_get_path(name)
+
+    monkeypatch.setattr(env_module.sysconfig, "get_path", fake_get_path)
     monkeypatch.setenv("STORE_DB_PATH", str(tmp_path / "reference-review.sqlite"))
     calls = []
     real_run = migration.subprocess.run
@@ -368,6 +386,9 @@ def test_reference_subprocess_does_not_execute_sitecustomize(tmp_path, monkeypat
     migration._reference(tmp_path / "reference-account.sqlite", tmp_path / "reference-review.sqlite", tmp_path)
     assert not marker.exists()
     assert "-I" in calls[0] and "-S" in calls[0] and "-B" in calls[0]
+    # 自定义 user site 必须出现在 argv 注入列表里（证明被测路径真实覆盖）
+    # argv 是 json.dumps(imports)（反斜杠/非 ASCII 已转义），须解析后比对
+    assert str(custom) in json.loads(calls[0][-1])
 
 
 def test_migration_rejects_partial_validation_tables(source_databases, tmp_path):

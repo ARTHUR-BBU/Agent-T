@@ -1,11 +1,8 @@
 """Candidate inputs are copied; child processes actually load the substituted rules."""
 import hashlib
 import json
-import os
-import site
 import subprocess
 import sys
-import sysconfig
 import time
 import urllib.error
 import urllib.parse
@@ -13,6 +10,8 @@ import urllib.request
 
 import pytest
 
+# M1-D：沙箱配方唯一真源=isolated_python_env（本文件原手搓配方已收编）
+from app.services.isolated_python_env import isolated_python_env
 from app.services.rule_candidate_builder import build_candidate
 from app.services.rule_snapshot import capture_rule_snapshot
 from app.services.candidate_workspace import prepare_candidate_workspace
@@ -29,11 +28,12 @@ def test_isolated_child_process_reads_candidate_and_source_stays_unchanged():
         copy_root = workspace.root
         assert not (copy_root / ".env").exists()
         assert (copy_root / "config" / "checklist_procurement.yaml").read_bytes() == candidate.config_bytes
-        env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if key in os.environ}
-        package_paths = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib"), site.getusersitepackages()}
-        import_paths = [str(copy_root)] + sorted(str(path) for path in package_paths if path and os.path.isdir(path))
-        env.update(PYTHONPATH=os.pathsep.join(import_paths), PYTHONUTF8="1", PYTHONNOUSERSITE="1",
-                   PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", STORE_DB_PATH=str(copy_root / "test-review.sqlite"))
+        # M1-D：配方真源=isolated_python_env（白名单含用户目录/浏览器定位
+        # 变量；user site 静态计算；temp 收敛到工作区内随测试清理）
+        env = isolated_python_env(copy_root,
+                                  store_db_path=copy_root / "test-review.sqlite",
+                                  temp_path=copy_root,
+                                  extra={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
         script = """
 import json
 from pathlib import Path
@@ -152,20 +152,24 @@ def test_candidate_is_used_by_real_http_review_process():
     with prepare_candidate_workspace(candidate) as workspace:
         root = workspace.root
         target = root / "config" / "checklist_procurement.yaml"
-        package_paths = {sysconfig.get_path("purelib"), sysconfig.get_path("platlib"), site.getusersitepackages()}
-        import_paths = [str(root)] + sorted(str(path) for path in package_paths if path and os.path.isdir(path))
 
         def run_review(snapshot, name):
             target.write_bytes(snapshot.config_bytes)
             runtime = root / f"runtime-{name}"
             runtime.mkdir()
             port_file = runtime / "port.txt"
-            env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP") if key in os.environ}
-            env.update(PYTHONPATH=os.pathsep.join(import_paths), PYTHONUTF8="1", PYTHONNOUSERSITE="1",
-                       STORE_DB_PATH=str(root / f"review-{name}.sqlite"), OWNED_LLM_EXECUTION="0",
-                       PRECHECK_ENABLED="false", CATEGORY_SUGGEST_ENABLED="false", QUALITY_ENABLED="false",
-                       OBJECTIONS_ENABLED="false", RATE_LIMIT_UPLOAD_PER_MINUTE="0", TEMP=str(runtime), TMP=str(runtime),
-                       TEST_PORT_FILE=str(port_file))
+            # M1-D：配方真源=isolated_python_env（temp 收敛到 runtime，
+            # STORE_DB_PATH 按名字隔离；白名单含 user site 所需变量）
+            env = isolated_python_env(root,
+                                      store_db_path=root / f"review-{name}.sqlite",
+                                      temp_path=runtime,
+                                      extra={"OWNED_LLM_EXECUTION": "0",
+                                             "PRECHECK_ENABLED": "false",
+                                             "CATEGORY_SUGGEST_ENABLED": "false",
+                                             "QUALITY_ENABLED": "false",
+                                             "OBJECTIONS_ENABLED": "false",
+                                             "RATE_LIMIT_UPLOAD_PER_MINUTE": "0",
+                                             "TEST_PORT_FILE": str(port_file)})
             script = """
 import os, socket
 from pathlib import Path

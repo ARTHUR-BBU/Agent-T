@@ -15,11 +15,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
-import site
 import subprocess
 import sys
-import sysconfig
 import threading
 import time
 import uuid
@@ -29,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from app.services.account_store import AccountStore, AuthenticationError, AuthorizationError
+from app.services.isolated_python_env import isolated_python_env
 from app.services.rule_candidate_validation import GoldCheckResult, current_input_manifest
 from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_release import RuleReleaseService
@@ -422,21 +420,15 @@ out.write_text(json.dumps(result), encoding="utf-8")
 """
 
 
-def _child_env() -> dict:
-    """子进程环境：凭据白名单（不含密钥类变量）+ 显式 site 路径拼入
-    PYTHONPATH（PYTHONNOUSERSITE=1 下 PyYAML 位于 user site 的既有同款
-    缓解口径）。"""
-    env = {key: os.environ[key] for key in
-           ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP",
-            "TMP", "APPDATA") if key in os.environ}
-    package_paths = {sysconfig.get_path("purelib"),
-                     sysconfig.get_path("platlib"),
-                     site.getusersitepackages()}
-    import_paths = [str(_ROOT)] + sorted(str(p) for p in package_paths
-                                         if p and Path(p).is_dir())
-    env.update(PYTHONPATH=os.pathsep.join(import_paths), PYTHONUTF8="1",
-               PYTHONNOUSERSITE="1")
-    return env
+def _child_env(temp_dir: Path) -> dict:
+    """子进程环境（M1-D：配方唯一真源=isolated_python_env）——凭据/
+    配置类变量天然不在白名单；user site 按 scheme 静态计算
+    （PYTHONNOUSERSITE=1 下 PyYAML 所在 user site 仍可定位）；temp
+    收敛到调用方 tmp_path（store_db_path 仅为占位——竞速脚本库路径
+    全走 argv，不读该键）。"""
+    return isolated_python_env(_ROOT,
+                               store_db_path=temp_dir / "unused-store.sqlite",
+                               temp_path=temp_dir)
 
 
 def _log_tail(path: Path, limit: int = 600) -> str:
@@ -449,7 +441,7 @@ def _log_tail(path: Path, limit: int = 600) -> str:
 def _run_race(tmp_path, specs, readies, go, outputs) -> list[dict]:
     """双向屏障竞速：ready→go 两级；启动期提前退出即报（退出码+日志尾
     部）；finally kill+wait 清理。"""
-    env = _child_env()
+    env = _child_env(tmp_path)
     procs: list = []
     handles: list = []
     try:

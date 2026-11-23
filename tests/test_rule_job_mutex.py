@@ -10,11 +10,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import site
 import sqlite3
 import subprocess
 import sys
-import sysconfig
 import time
 import uuid
 from contextlib import closing
@@ -25,6 +23,7 @@ import pytest
 from app.services import rule_job_mutex
 from app.services import rule_validation_service as rvs
 from app.services.account_store import AccountStore
+from app.services.isolated_python_env import isolated_python_env
 from app.services.rule_candidate_validation import GoldCheckResult
 from app.services.rule_regression_jobs import RegressionJobRepository
 from app.services.rule_snapshot import capture_rule_snapshot
@@ -417,22 +416,12 @@ def test_real_cross_process_bidirectional_mutex(tmp_path, monkeypatch):
         conn.execute("BEGIN IMMEDIATE")
         RegressionJobRepository.ensure_repository(conn)
 
-    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR",
-                                            "COMSPEC", "PATHEXT", "TEMP",
-                                            "TMP", "APPDATA")
-           if key in os.environ}
-    # 与既有 gold runner 同口径（凭据白名单保持不变）：显式把 site
-    # 路径拼进 PYTHONPATH——PYTHONNOUSERSITE=1 下本机 PyYAML 位于
-    # user site，经 site.getusersitepackages() 直接定位
-    package_paths = {sysconfig.get_path("purelib"),
-                     sysconfig.get_path("platlib"),
-                     site.getusersitepackages()}
-    import_paths = [str(_ROOT)] + sorted(str(p) for p in package_paths
-                                         if p and Path(p).is_dir())
-    env.update(PYTHONPATH=os.pathsep.join(import_paths), PYTHONUTF8="1",
-               PYTHONNOUSERSITE="1",
-               STORE_DB_PATH=str(tmp_path / "reviews.sqlite"),
-               PYTEST_DISABLE_PLUGIN_AUTOLOAD="1")
+    # M1-D：配方唯一真源=isolated_python_env（白名单含用户目录/浏览器
+    # 定位变量；user site 按 scheme 静态计算——NOUSERSITE=1 下也能定位
+    # 本机 PyYAML 所在的 user site）；凭据剔除循环保留（双保险）
+    env = isolated_python_env(_ROOT, store_db_path=tmp_path / "reviews.sqlite",
+                              temp_path=tmp_path,
+                              extra={"PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1"})
     for name in list(env):
         if "API_KEY" in name.upper() or "BASIC_AUTH" in name.upper():
             env.pop(name)
