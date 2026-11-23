@@ -5,7 +5,9 @@
   清单、开始/记录环境清单相等（运行期漂移即拒）、候选注入
   （injection_verified ∧ injected==candidate ∧ probe_differs）、范围
   （targets/excluded 与服务端常量逐值相等）、输入完整性、配置清单一致
-  、恢复代次运行期不变（变化即拒）——任一不满足即 evidence 失格；
+  、恢复代次运行期不变（变化即拒）、依赖/环境封条（M1 块 B：开始/
+  结束双拍解释器可执行文件哈希+三方包清单指纹，不一致即证据失格）——
+  任一不满足即 evidence 失格；
 - ②清场不确定：run_state≠completed 或 timed_out/interrupted_descendants
   → `abandon_job` 持久废弃（未处置阻断，绝不 finish completed 解除），
   **零成绩行**；
@@ -35,6 +37,7 @@ from contextlib import closing
 from typing import Any
 
 from app.services import rule_candidate_validation as rcv
+from app.services import regression_environment
 from app.services import rule_regression_baseline
 from app.services.account_store import AccountStore
 from app.services.rule_candidate_validation import process_control_uncertain
@@ -54,7 +57,8 @@ _LEASE_MARGIN_SECONDS = 600
 _FULL_REGRESSION_TRUST_READY = False
 _TRUST_PREREQUISITES_UNMET = (
     "审批制完整 nodeid 收集基线已实现（M1 块 A），待独立验收",
-    "依赖/环境文件级绑定未实现（现清单不含依赖锁定）",
+    "依赖/环境文件级绑定已实现（M1 块 B：解释器哈希+三方包清单实拍"
+    "指纹，开始/结束双拍比对），待独立验收",
     "上述前置未经独立验收",
 )
 
@@ -170,6 +174,10 @@ class RuleFullRegressionService:
                     or active["sha256"] != row["base_sha256"]):
                 raise ValueError("规则基线代次已变化，完整回归绑定失效")
 
+        # M1 块 B：依赖/环境文件级绑定——开始实拍（紧贴开始事务前：
+        # capture 只读解释器文件与包元数据、不读库，放事务外避免秒级
+        # 持锁 BEGIN IMMEDIATE；digest 并入开始 evidence_json）
+        start_environment = regression_environment.capture_environment_manifest()
         # —— 开始事务：绑定核验 + 同号去重 + 互斥登记 ——
         with closing(self.accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -222,7 +230,8 @@ class RuleFullRegressionService:
                           "baseline_scope_sha256": baseline_scope_sha256,
                           "baseline_nodeids_sha256": start_baseline["nodeids_sha256"],
                           "baseline_approval_id": start_approval["approval_id"],
-                          "baseline_self_approved": start_approval["self_approved"]},
+                          "baseline_self_approved": start_approval["self_approved"],
+                          "environment_sha256": start_environment["environment_sha256"]},
                 actor_id=actor["id"], now=time.time(),
                 lease_seconds=timeout_seconds + _LEASE_MARGIN_SECONDS)
             if not started["started"]:
@@ -252,6 +261,9 @@ class RuleFullRegressionService:
         # ——保守持久阻断，如实不自动解除）——
         result = rcv.run_full_regression(snapshot, timeout_seconds=timeout_seconds)
         full_result_id = uuid.uuid4().hex
+        # M1 块 B：结束实拍（紧贴记录事务前，同开始侧口径——两次实拍
+        # 比对即「考场环境封条」核验；不缓存，杜绝过期快照）
+        record_environment = regression_environment.capture_environment_manifest()
         # —— 记录事务：绑定复验 + 全维核验（审查①）+ 清场不确定持久废弃
         # （审查②）+ 诚实落行 + fail-closed 硬门禁（审查③）——
         with closing(self.accounts._connect()) as conn, conn:
@@ -267,6 +279,13 @@ class RuleFullRegressionService:
             # ①漂移/注入/范围/完整性/代次核验——任一失格即证据失格
             if record_manifest != start_manifest:
                 not_passed.append("环境清单运行期漂移（开始≠记录）")
+            # M1 块 B：依赖/环境封条核验——开始/结束双拍 digest 不一致
+            # 即运行期环境漂移（解释器可执行文件或三方包清单变化），按
+            # 既有漂移语义证据失格（passed=0 + 原因入档），不新造废弃类别
+            if (record_environment["environment_sha256"]
+                    != start_environment["environment_sha256"]):
+                not_passed.append("回归执行环境运行期漂移（解释器/依赖清单"
+                                  "开始≠结束，封条不一致）")
             if result.input_manifest_sha256 != start_manifest:
                 not_passed.append("执行器输入清单与开始清单不一致")
             if record_generation != start_generation:
@@ -342,6 +361,8 @@ class RuleFullRegressionService:
                                  "baseline_scope_sha256": baseline_scope_sha256,
                                  "baseline_approval_id": (record_approval or {}).get("approval_id"),
                                  "baseline_failure": baseline_failure,
+                                 "environment_sha256_start": start_environment["environment_sha256"],
+                                 "environment_sha256_record": record_environment["environment_sha256"],
                                  "trust_ready": _FULL_REGRESSION_TRUST_READY})
             if finished["outcome"] == "expired":
                 conn.commit()
@@ -367,5 +388,8 @@ class RuleFullRegressionService:
                 "skipped_tests": result.skipped_tests,
                 "not_passed_reasons": not_passed[:20],
                 "baseline_failure": baseline_failure,
+                "environment_sha256": record_environment["environment_sha256"],
+                "environment_drifted": (record_environment["environment_sha256"]
+                                        != start_environment["environment_sha256"]),
                 "scope_trust_ready": _FULL_REGRESSION_TRUST_READY,
                 "trust_prerequisites_unmet": list(_TRUST_PREREQUISITES_UNMET)}
