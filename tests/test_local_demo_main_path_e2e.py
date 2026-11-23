@@ -738,6 +738,9 @@ def test_demo_file_upload_items_with_valid_synthetic_scorecard(
     # 行引句含同名片段而命中多行）——
     items = page.locator("#items .owned-item")
     expect(items).to_have_count(12, timeout=15000)
+    # R4/FB-07 报告化：顶部档位汇总横幅（确定性口径：恰 1 需关注 + 11 通过）
+    expect(page.locator(".owned-report-summary")).to_contain_text(
+        "共 12 条审查项：通过 11 · 需关注 1", timeout=15000)
 
     def _item_row(name: str):
         return items.filter(has=page.locator("strong", has_text=name))

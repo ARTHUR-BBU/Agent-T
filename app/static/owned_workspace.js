@@ -4,6 +4,10 @@
   let session = null, generation = 0, selection = 0, categories = [], pending = null, busy = false, timer = null;
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
   const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  // R4/FB-07 详情页报告化：档位四态常量（checklist.py 单一权威）→ 徽标
+  // 配色类名映射；排列风险优先（需关注→未找到→通过→本类不适用）
+  const STATUS_CLASS = {"通过": "pass", "需关注": "attention", "未找到": "notfound", "本类不适用": "na"};
+  const STATUS_ORDER = ["需关注", "未找到", "通过", "本类不适用"];
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("agent-t-account-session") : null;
   const show = (id, yes) => $(id).classList.toggle("hidden", !yes);
   const notice = (text) => { $("message").textContent = text; };
@@ -107,11 +111,53 @@
         const exportable = data.status === "done";
         show("export-actions", exportable); $("export-report").disabled = !exportable;
         $("items").replaceChildren();
-        if (data.status === "done") for (const item of (Array.isArray(data.items) ? data.items : [])) {
-          const row = document.createElement("div"), title = document.createElement("strong"), detail = document.createElement("p");
-          row.className = "owned-item"; title.textContent = item.name || item.id || "检查项";
-          detail.textContent = [item.status, item.note, item.quote].filter((v) => typeof v === "string" && v).join(" · ");
-          row.append(title, detail); $("items").append(row);
+        if (data.status === "done") {
+          // R4/FB-07 详情页报告化：数据同源（items API/DOCX 生成器零改动），
+          // 仅渲染层对齐 DOCX 报告版式——顶部档位汇总横幅 + 条目卡片化
+          // （档位徽标/正文突出/引句弱化），风险优先排序（JS sort 稳定，
+          // 同档位保持 API 原序）。如实边界：现数据无独立条款定位字段，
+          // 不做示意稿中的"条款右上角"元素（字段不存在不硬造）。
+          const items = (Array.isArray(data.items) ? data.items : []).slice();
+          const counts = {};
+          for (const item of items) {
+            const cls = STATUS_CLASS[item.status];
+            if (cls) counts[item.status] = (counts[item.status] || 0) + 1;
+          }
+          const banner = document.createElement("div"); banner.className = "owned-report-banner";
+          for (const status of STATUS_ORDER) {
+            const badge = document.createElement("span");
+            badge.className = `owned-badge owned-badge-${STATUS_CLASS[status]}`;
+            badge.textContent = `${status} ${counts[status] || 0}`;
+            banner.append(badge);
+          }
+          const summary = document.createElement("p"); summary.className = "owned-report-summary";
+          summary.textContent = `共 ${items.length} 条审查项：通过 ${counts["通过"] || 0} · 需关注 ${counts["需关注"] || 0} · 未找到 ${counts["未找到"] || 0} · 本类不适用 ${counts["本类不适用"] || 0}`;
+          banner.append(summary);
+          $("items").append(banner);
+          items.sort((a, b) => {
+            const ra = STATUS_ORDER.indexOf(a.status), rb = STATUS_ORDER.indexOf(b.status);
+            return (ra === -1 ? STATUS_ORDER.length : ra) - (rb === -1 ? STATUS_ORDER.length : rb);
+          });
+          for (const item of items) {
+            const cls = STATUS_CLASS[item.status] || "notfound";
+            const card = document.createElement("div");
+            card.className = `owned-item owned-card owned-card-${cls}`;
+            const head = document.createElement("div"); head.className = "owned-card-head";
+            const badge = document.createElement("span");
+            badge.className = `owned-badge owned-badge-${cls}`;
+            badge.textContent = typeof item.status === "string" ? item.status : "";
+            const name = document.createElement("strong"); name.textContent = item.name || item.id || "检查项";
+            head.append(badge, name); card.append(head);
+            if (item.note) {
+              const note = document.createElement("p"); note.className = "owned-card-note";
+              note.textContent = item.note; card.append(note);
+            }
+            if (item.quote) {
+              const quote = document.createElement("blockquote"); quote.className = "owned-card-quote";
+              quote.textContent = `原文：${item.quote}`; card.append(quote);
+            }
+            $("items").append(card);
+          }
         }
         if (data.status === "processing") timer = setTimeout(poll, 2000);
       } catch (e) { if (current === selection) error(e); }
@@ -213,10 +259,21 @@
     } catch (e) { error(e); }
     finally { if (epoch === generation && submittingSession === session) { busy = false; $("submit").disabled = !categories.length; } }
   }
+  // FB-06：登录失败表单内联错误行（红字/aria-live）——后端 detail 原文
+  // 展示；输入即清空旧错误；顶部 #message 全局提示条保留不动。
+  const loginError = (text) => {
+    const line = $("login-error");
+    line.textContent = text;
+    line.hidden = !text;
+  };
+  $("username").addEventListener("input", () => loginError(""));
+  $("password").addEventListener("input", () => loginError(""));
   $("login").addEventListener("submit", async (event) => {
     event.preventDefault(); const button = event.currentTarget.querySelector("button"); if (button.disabled) return; button.disabled = true;
-    try { const value = await request("/login", {method:"POST", body:{username:$("username").value, password:$("password").value}}); setSession(value); channel?.postMessage("changed"); }
-    catch (e) { error(e); } finally { $("password").value = ""; button.disabled = false; }
+    loginError("");
+    try { const value = await request("/login", {method:"POST", body:{username:$("username").value, password:$("password").value}}); setSession(value); loginError(""); channel?.postMessage("changed"); }
+    catch (e) { if (!e.stale) loginError(e.message || "登录失败，请重试"); }
+    finally { $("password").value = ""; button.disabled = false; }
   });
   $("logout").addEventListener("click", async () => { try { await request("/logout", {method:"POST"}); setSession(null); channel?.postMessage("changed"); } catch (e) { error(e); } });
   $("category").addEventListener("change", renderStances);

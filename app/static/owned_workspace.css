@@ -13,5 +13,23 @@
 .owned-form input,.owned-form textarea,.owned-form select { width:100%; padding:11px 12px; border:1px solid var(--color-divider); border-radius:8px; background:white; font:inherit; font-weight:400; }
 .owned-form textarea { resize:vertical; line-height:1.6; }.owned-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
 .owned-item { padding:16px 0; border-top:1px solid var(--color-divider); }.owned-item strong { font-size:16px; }.owned-item p { margin:6px 0; font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* R4/FB-07 详情页报告化：档位横幅+徽标+卡片化（数据同源，仅渲染层） */
+.owned-report-banner { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 16px; margin:0 0 18px; background:var(--color-surface); border:1px solid var(--color-divider); border-radius:8px; }
+.owned-report-banner .owned-report-summary { flex-basis:100%; margin:0; font-size:14px; color:var(--color-text-secondary); }
+.owned-badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:600; }
+.owned-badge-pass { color:#1d6b37; background:#e2f3e6; }
+.owned-badge-attention { color:#8a5a06; background:#fdf0d3; }
+.owned-badge-notfound { color:#5f6570; background:#eceef1; }
+.owned-badge-na { color:#98a0aa; background:#f5f6f8; font-weight:400; }
+.owned-card { margin:0 0 14px; padding:14px 16px; background:white; border:1px solid var(--color-divider); border-left-width:4px; border-radius:8px; }
+.owned-card-pass { border-left-color:#1d6b37; }
+.owned-card-attention { border-left-color:#d98f0e; }
+.owned-card-notfound { border-left-color:#8a919b; }
+.owned-card-na { border-left-color:#c9ced6; opacity:.72; }
+.owned-card-head { display:flex; align-items:center; gap:10px; }
+.owned-card-note { margin:8px 0 0; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.owned-card-quote { margin:10px 0 0; padding:8px 12px; border-left:3px solid var(--color-divider); background:#f7f8fa; color:var(--color-text-secondary); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* FB-06：登录失败表单内联错误行（红字醒目；输入即清空） */
+.owned-login-error { margin:12px 0 0; padding:10px 12px; color:#9b2c25; background:#fbeeed; border-radius:8px; font-size:14px; font-weight:600; }
 .owned-actions { display:flex; flex-wrap:wrap; gap:10px; }.owned-content #message { color:#9b2c25; }
 @media (max-width:700px) { .owned-layout { grid-template-columns:1fr; }.owned-sidebar { border-right:0; border-bottom:1px solid var(--color-divider); }.owned-header { flex-wrap:wrap; gap:10px; }.owned-fields { grid-template-columns:1fr; gap:0; } }
