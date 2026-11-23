@@ -1764,6 +1764,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 .shell-role-badge { display: inline-block; margin-left: 6px; padding: 2px 8px; border-radius: 999px; background: #e2efe9; color: #1b6559; font-size: 11px; font-weight: 600; }
 .shell-logout { border: 1px solid #cfd9d3; background: #fff; color: #33473f; border-radius: 7px; padding: 5px 12px; font: inherit; font-size: 13px; cursor: pointer; }
 .shell-logout:hover { background: #f0f5f2; }
+/* R2/R3 批次三：对话框 Tab 化（原生实现，账户管理+规则审核共用） */
+.account-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 2px; border-bottom: 1px solid #d8e0da; }
+.account-tab-button { border: 1px solid transparent; border-bottom: 0; background: transparent; padding: 8px 14px; font: inherit; font-size: 14px; cursor: pointer; border-radius: 8px 8px 0 0; color: #33473f; }
+.account-tab-button:hover { background: #f0f5f2; }
+.account-tab-button.account-tab-active { background: #fff; border-color: #d8e0da; border-bottom: 1px solid #fff; margin-bottom: -1px; font-weight: 600; color: #1b6559; }
+.account-tab-hint { margin: 8px 0 0; color: #61736c; font-size: 12px; }
 #shell-nav { background: #f8faf7; border-color: #e1e8e1; padding: 22px 15px 48px; }
 .shell-new { border-radius: 8px; min-height: 42px; font-size: 14px; margin: 0 0 10px; }
 #btn-new-review { background: #176b5d; font-size: 14px; }

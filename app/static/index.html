@@ -316,7 +316,19 @@
     <p class="account-warning">候选和审核结果不会改变现有审查规则。测试仅覆盖当前品类金标，不代表完整回归或法律审核。显示名称来自当前账户资料，不代表实名认证。</p>
     <p id="rule-validation-block-warning" class="account-warning hidden" role="status">规则测试已暂停或状态尚未确认，请检查此前测试进程及工作区。</p>
     <p id="rule-review-message" role="status" aria-live="polite"></p>
-    <form id="rule-review-init" class="account-section hidden"><h3>初始化试用基线</h3><p class="draft-hint">从当前规则文件创建本机审核基线；不会发布规则。</p><div class="draft-actions"><select id="rule-review-init-category" aria-label="要初始化的合同类型"></select><button type="submit" class="secondary">初始化基线</button></div></form>
+    <!-- R3/FB-03 批次三：Tab 化（原生实现）——初始化基线（仅管理员）/
+         提交候选 / 审核队列 / 版本与回滚（发布试验开启的管理员）。Tab
+         按钮显隐由 rules_review.js 沿用既有角色与 releaseEnabled 判断
+         驱动；默认落点=管理员「审核队列」/普通用户「提交候选」 -->
+    <div class="account-tabs" role="tablist">
+      <button type="button" id="rule-tab-init" class="account-tab-button hidden">初始化基线</button>
+      <button type="button" id="rule-tab-candidates" class="account-tab-button">提交候选</button>
+      <button type="button" id="rule-tab-queue" class="account-tab-button hidden">审核队列</button>
+      <button type="button" id="rule-tab-release" class="account-tab-button hidden">版本与回滚</button>
+    </div>
+    <p class="account-tab-hint" id="rule-tab-hint-user">普通用户仅见自己的候选；管理员可审核全部候选。</p>
+    <p class="account-tab-hint hidden" id="rule-tab-hint-admin">管理员可审核全部候选；初始化基线与版本回滚仅管理员可用，发布尚未接通。</p>
+    <form id="rule-review-init" class="account-section hidden"><h3>初始化试用基线</h3><p class="draft-hint">仅管理员可初始化；从当前规则文件创建本机审核基线，不会发布规则。</p><div class="draft-actions"><select id="rule-review-init-category" aria-label="要初始化的合同类型"></select><button type="submit" class="secondary">初始化基线</button></div></form>
     <form id="rule-review-form" class="account-section"><h3>提交新候选</h3>
       <div class="draft-grid"><label class="field"><span>试用基线</span><select id="rule-review-version" required></select></label>
       <label class="field"><span>变更方式</span><select id="rule-review-operation"><option value="add">新增检查项</option><option value="edit">修改名称和说明</option><option value="disable">建议停用</option><option value="enable">建议启用</option></select></label>
@@ -332,31 +344,44 @@
       <label class="field"><span>变更理由</span><textarea id="rule-review-reason" maxlength="500" rows="2" required></textarea></label>
       <button id="rule-review-submit" type="submit" class="primary">提交候选</button>
     </form>
-    <section class="account-section"><h3>审核队列</h3><p class="draft-hint">普通用户查看自己的候选；管理员可查看并审核全部候选。</p><div id="rule-review-list"></div><button type="button" id="rule-review-more" class="secondary hidden">加载更多</button></section>
-    <section id="rule-release-section" class="account-section hidden"><h3>本机试验版本与回滚</h3><p class="draft-hint">回滚影响此后新发起的本机试验审查；历史审查保持原版本。完整候选回归尚未接通，不能在此发布新规则。</p><div id="rule-release-events"></div><form id="rule-rollback-form"><label class="field"><span>回滚至历史版本</span><select id="rule-rollback-target" required></select></label><label class="field"><span>回滚理由</span><textarea id="rule-rollback-reason" maxlength="1000" required></textarea></label><button class="secondary" type="submit" id="rule-rollback-submit">回滚本机试验版本</button></form></section>
-    <section id="rule-review-detail" class="account-section hidden"><h3>候选详情</h3><div id="rule-review-detail-body"></div><div class="draft-actions"><button type="button" id="rule-review-validate">运行品类金标</button></div>
+    <section id="rule-review-queue-section" class="account-section hidden"><h3>审核队列</h3><p class="draft-hint">普通用户查看自己的候选；管理员可查看并审核全部候选。</p><div id="rule-review-list"></div><button type="button" id="rule-review-more" class="secondary hidden">加载更多</button>
+      <section id="rule-review-detail" class="account-section hidden"><h3>候选详情</h3><div id="rule-review-detail-body"></div><div class="draft-actions"><button type="button" id="rule-review-validate">运行品类金标</button></div>
       <form id="rule-review-decision" class="hidden"><label class="field"><span>审核理由</span><textarea id="rule-review-reason-decision" maxlength="1000" rows="2" required></textarea></label><div class="draft-actions"><button type="submit" name="decision" value="approve" class="primary">审核通过</button><button type="submit" name="decision" value="reject">退回</button></div></form>
+      </section>
     </section>
+    <section id="rule-release-section" class="account-section hidden"><h3>本机试验版本与回滚</h3><p class="draft-hint">回滚影响此后新发起的本机试验审查；历史审查保持原版本。完整候选回归尚未接通，不能在此发布新规则。</p><div id="rule-release-events"></div><form id="rule-rollback-form"><label class="field"><span>回滚至历史版本</span><select id="rule-rollback-target" required></select></label><label class="field"><span>回滚理由</span><textarea id="rule-rollback-reason" maxlength="1000" required></textarea></label><button class="secondary" type="submit" id="rule-rollback-submit">回滚本机试验版本</button></form></section>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
     <div class="proposal-header"><h2 id="account-title">账户管理试用</h2><button type="button" id="account-close">关闭</button></div>
     <p class="account-warning">仅供本机使用。现有合同和审查记录尚未按账户隔离，请勿用于多人处理真实合同。</p>
     <p id="account-message" role="status" aria-live="polite"></p>
-    <form id="account-login-form" class="account-section">
-      <h3>登录账户</h3>
-      <label class="field"><span>账号</span><input id="account-login-username" autocomplete="username" required /></label>
-      <label class="field"><span>密码</span><input id="account-login-password" type="password" autocomplete="current-password" required /></label>
-      <button type="submit" class="primary">登录</button>
-    </form>
-    <div id="account-session" class="hidden">
-      <div class="account-session-header"><strong id="account-identity"></strong><button type="button" id="account-logout">退出登录</button></div>
-      <p id="account-restricted" class="account-warning hidden">这是第 1 步（共 2 步）：用管理员给你的临时密码登录后，先把密码修改成自己的。</p>
-      <form id="account-password-form" class="account-section">
-        <h3>修改自己的密码</h3>
-        <div class="draft-grid"><label class="field"><span>当前密码</span><input id="account-current-password" type="password" autocomplete="current-password" required /></label>
-        <label class="field"><span>新密码（至少 12 个字符）</span><input id="account-new-password" type="password" autocomplete="new-password" minlength="12" required /></label></div>
-        <button type="submit" class="secondary">修改密码</button>
+    <!-- R2/FB-01 批次三：Tab 化（原生实现）——我的账户 / 账户列表（仅
+         管理员）/ 重置密码（仅管理员）；Tab 按钮显隐由 accounts.js
+         renderSession 沿用既有角色判断驱动 -->
+    <div class="account-tabs" role="tablist">
+      <button type="button" id="account-tab-mine-button" class="account-tab-button">我的账户</button>
+      <button type="button" id="account-tab-list-button" class="account-tab-button hidden">账户列表</button>
+      <button type="button" id="account-tab-reset-button" class="account-tab-button hidden">重置密码</button>
+    </div>
+    <div id="account-tab-mine" class="account-tab-panel">
+      <form id="account-login-form" class="account-section">
+        <h3>登录账户</h3>
+        <label class="field"><span>账号</span><input id="account-login-username" autocomplete="username" required /></label>
+        <label class="field"><span>密码</span><input id="account-login-password" type="password" autocomplete="current-password" required /></label>
+        <button type="submit" class="primary">登录</button>
       </form>
+      <div id="account-session" class="hidden">
+        <div class="account-session-header"><strong id="account-identity"></strong><button type="button" id="account-logout">退出登录</button></div>
+        <p id="account-restricted" class="account-warning hidden">这是第 1 步（共 2 步）：用管理员给你的临时密码登录后，先把密码修改成自己的。</p>
+        <form id="account-password-form" class="account-section">
+          <h3>修改自己的密码</h3>
+          <div class="draft-grid"><label class="field"><span>当前密码</span><input id="account-current-password" type="password" autocomplete="current-password" required /></label>
+          <label class="field"><span>新密码（至少 12 个字符）</span><input id="account-new-password" type="password" autocomplete="new-password" minlength="12" required /></label></div>
+          <button type="submit" class="secondary">修改密码</button>
+        </form>
+      </div>
+    </div>
+    <div id="account-tab-list" class="account-tab-panel hidden">
       <section id="account-admin" class="account-section hidden">
         <h3>账户列表</h3><div id="account-users" aria-live="polite"></div>
         <form id="account-create-form" class="account-section">
@@ -367,14 +392,16 @@
           <label class="field"><span>角色</span><select id="account-create-role"><option value="user">普通用户</option><option value="admin">管理员</option></select></label></div>
           <button type="submit" class="secondary">创建账户</button>
         </form>
-        <form id="account-reset-form" class="account-section">
-          <h3>重置账户密码</h3><p class="draft-hint">需要验证你的管理员密码；被重置者需用新临时密码重新登录并修改。</p>
-          <div class="draft-grid"><label class="field"><span>账户</span><select id="account-reset-user" required></select></label>
-          <label class="field"><span>新临时密码</span><input id="account-reset-password" type="password" autocomplete="new-password" minlength="12" required /></label>
-          <label class="field"><span>你的管理员密码</span><input id="account-reset-admin-password" type="password" autocomplete="current-password" required /></label></div>
-          <button type="submit" class="secondary">重置密码</button>
-        </form>
       </section>
+    </div>
+    <div id="account-tab-reset" class="account-tab-panel hidden">
+      <form id="account-reset-form" class="account-section">
+        <h3>重置账户密码</h3><p class="draft-hint">需要验证你的管理员密码；被重置者需用新临时密码重新登录并修改。</p>
+        <div class="draft-grid"><label class="field"><span>账户</span><select id="account-reset-user" required></select></label>
+        <label class="field"><span>新临时密码</span><input id="account-reset-password" type="password" autocomplete="new-password" minlength="12" required /></label>
+        <label class="field"><span>你的管理员密码</span><input id="account-reset-admin-password" type="password" autocomplete="current-password" required /></label></div>
+        <button type="submit" class="secondary">重置密码</button>
+      </form>
     </div>
   </dialog>
   <dialog id="rule-drafts-dialog" aria-labelledby="rule-drafts-title">

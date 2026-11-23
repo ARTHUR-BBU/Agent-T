@@ -132,6 +132,8 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         # ---- 管理员：登录 → 建普通用户 → 初始化基线 → 退出 ----
         _login(page, base_url, "admin", "DemoAdmin#2026")
         page.get_by_text("演示管理员 · 管理员").wait_for()
+        # R2 批次三 Tab 化：创建账户在「账户列表」Tab（仅管理员）
+        page.locator("#account-tab-list-button").click()
         page.locator("#account-create-username").fill("demouser")
         page.locator("#account-create-name").fill("演示用户")
         page.locator("#account-create-password").fill("DemoUser#2026a")
@@ -146,6 +148,8 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         page.locator("#account-close").click()
 
         page.locator("#btn-rule-review").click()
+        # R3 批次三 Tab 化：初始化基线在「初始化基线」Tab（仅管理员）
+        page.locator("#rule-tab-init").click()
         # codex R4：初始化品类来自可信文件清单端点（异步加载）——先等下拉
         # 就绪并显式断言非空，再选择；此前空库时此处为空导致演示链路死锁
         page.wait_for_function(
@@ -212,6 +216,8 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         page.get_by_text("人工审核已记录，尚未发布").wait_for()
 
         # ---- 发布不可用：UI 明示 + 无发布按钮 + API 无完整回归即拒绝 ----
+        # R3 批次三 Tab 化：版本与回滚在「版本与回滚」Tab（仅管理员）
+        page.locator("#rule-tab-release").click()
         page.locator("#rule-release-section").wait_for(state="visible")
         release_text = page.locator("#rule-release-section").inner_text()
         assert "完整候选回归尚未接通，不能在此发布新规则" in release_text

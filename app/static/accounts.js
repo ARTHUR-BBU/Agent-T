@@ -36,6 +36,32 @@
   function message(value) { $("account-message").textContent = value; }
   function messageError(error) { if (!error.stale) message(error.message); }
   function show(id, visible) { $(id).classList.toggle("hidden", !visible); }
+  // R2/FB-01 批次三：账户对话框 Tab 化（原生实现，无第三方库）——
+  // 我的账户 / 账户列表（仅管理员）/ 重置密码（仅管理员）。Tab 按钮
+  // 显隐沿用 renderSession 既有角色判断；面板切换仅 hidden toggle。
+  const ACCOUNT_TABS = [
+    {button: "account-tab-mine-button", panel: "account-tab-mine", adminOnly: false},
+    {button: "account-tab-list-button", panel: "account-tab-list", adminOnly: true},
+    {button: "account-tab-reset-button", panel: "account-tab-reset", adminOnly: true},
+  ];
+  let activeAccountTab = "account-tab-mine";
+  function syncAccountTabs() {
+    const user = session && session.user;
+    const adminReady = !!user && user.role === "admin" && !user.must_change_password;
+    for (const tab of ACCOUNT_TABS) {
+      const allowed = !tab.adminOnly || adminReady;
+      $(tab.button).classList.toggle("hidden", !allowed);
+      // 角色变化后落在不可用 Tab → 回「我的账户」（默认落点）
+      if (!allowed && activeAccountTab === tab.panel) activeAccountTab = "account-tab-mine";
+    }
+    for (const tab of ACCOUNT_TABS) {
+      $(tab.panel).classList.toggle("hidden", tab.panel !== activeAccountTab);
+      $(tab.button).classList.toggle("account-tab-active", tab.panel === activeAccountTab);
+    }
+  }
+  for (const tab of ACCOUNT_TABS) {
+    $(tab.button).addEventListener("click", () => { activeAccountTab = tab.panel; syncAccountTabs(); });
+  }
   function clearPasswords() {
     $("account-dialog").querySelectorAll('input[type="password"]').forEach((field) => { field.value = ""; });
   }
@@ -71,6 +97,7 @@
       }
     }
     window.dispatchEvent(new CustomEvent("agent-local-account", {detail: {user: user || null}}));
+    syncAccountTabs();
     if (user && user.role === "admin" && !user.must_change_password) loadUsers().catch(messageError);
   }
 
@@ -122,7 +149,7 @@
     clearPasswords();
   });
   $("btn-local-accounts").addEventListener("click", async () => {
-    message(""); $("account-dialog").showModal();
+    message(""); activeAccountTab = "account-tab-mine"; $("account-dialog").showModal();
     const startingSession = session;
     try { const current = await request("/session"); if (session === startingSession) session = current; }
     catch (_) { if (session === startingSession) session = null; }
@@ -145,8 +172,10 @@
     try {
       await request("/password", "POST", {current_password: $("account-current-password").value, new_password: $("account-new-password").value});
       if (session !== submittingSession) return;
-      // R5/FB-08：改密成功明确两态（与受限会话「第 1/2 步」提示区分）
-      session = null; renderSession(); accountChannel?.postMessage("changed"); message("临时密码修改完成 ✓（第 1 步完成）。请用新密码重新登录，即可正常使用。");
+      // R5/FB-08：改密成功明确两态（与受限会话「第 1/2 步」提示区分）；
+      // FB-09：成功后落回「我的账户」Tab——登录表单 + 顶部成功提示同屏，
+      // 界面不再误示"仍在强制改密"（退出按钮随会话消失是正确行为）
+      session = null; activeAccountTab = "account-tab-mine"; renderSession(); accountChannel?.postMessage("changed"); message("临时密码修改完成 ✓（第 1 步完成）。请用新密码重新登录，即可正常使用。");
     } catch (error) {
       // FB-06/FB-08 同源：临时密码过期文案增强——后端 detail 含「过期」
       // 字样时追加明确指引（不含则原样展示，不动后端语义）

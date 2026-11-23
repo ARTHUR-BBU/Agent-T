@@ -4,6 +4,40 @@
   const accounts = window.AgentLocalAccounts;
   let versions = [], selected = null, detailSeq = 0, listSeq = 0, catalogSeq = 0, listLoading = false, nextBefore = null, pendingSubmission = null, previousUser = null, decisionPending = false;
   let releaseEnabled = false, releaseTargets = [], pendingRollback = null, validationBlocked = true, validationRunning = false;
+  // R3/FB-03 批次三：规则审核对话框 Tab 化（原生实现）——初始化基线
+  // （仅管理员）/ 提交候选 / 审核队列 / 版本与回滚（发布试验开启的管理
+  // 员）。按钮显隐沿用既有角色与 releaseEnabled 判断；默认落点=管理员
+  // 「审核队列」/普通用户「提交候选」（与工作流优先级一致，切换仅
+  // hidden toggle）。
+  const RULE_TABS = [
+    {button: "rule-tab-init", panel: "rule-review-init", allowed: () => currentUser().role === "admin"},
+    {button: "rule-tab-candidates", panel: "rule-review-form", allowed: () => true},
+    {button: "rule-tab-queue", panel: "rule-review-queue-section", allowed: () => true},
+    {button: "rule-tab-release", panel: "rule-release-section", allowed: () => releaseEnabled},
+  ];
+  let activeRuleTab = "rule-review-form";
+  function syncRuleTabs() {
+    const user = currentUser();
+    const hintUser = $("rule-tab-hint-user"), hintAdmin = $("rule-tab-hint-admin");
+    if (hintUser && hintAdmin) {
+      hintUser.classList.toggle("hidden", !!user && user.role === "admin");
+      hintAdmin.classList.toggle("hidden", !user || user.role !== "admin");
+    }
+    if (!user) return;
+    for (const tab of RULE_TABS) {
+      const allowed = tab.allowed();
+      $(tab.button).classList.toggle("hidden", !allowed);
+      // 角色变化后落在不可用 Tab → 回「提交候选」（普通用户默认落点）
+      if (!allowed && activeRuleTab === tab.panel) activeRuleTab = "rule-review-form";
+    }
+    for (const tab of RULE_TABS) {
+      $(tab.panel).classList.toggle("hidden", tab.panel !== activeRuleTab);
+      $(tab.button).classList.toggle("account-tab-active", tab.panel === activeRuleTab);
+    }
+  }
+  for (const tab of RULE_TABS) {
+    $(tab.button).addEventListener("click", () => { activeRuleTab = tab.panel; syncRuleTabs(); });
+  }
   const show = (id, visible) => $(id).classList.toggle("hidden", !visible);
   function setValidationBlocked(value, reason = "unknown") {
     validationBlocked = value;
@@ -85,7 +119,7 @@
     const validationReason = data.validation_state === "running" ? "running" : data.validation_blocked === true ? "blocked" : "unknown";
     setValidationBlocked(data.validation_blocked !== false, validationReason);
     releaseEnabled = data.release_trial_available === true && user.role === "admin";
-    show("rule-release-section", releaseEnabled);
+    syncRuleTabs();
     const select = $("rule-review-version"), previous = select.value;
     select.replaceChildren(); option(select, "", "请选择已初始化的基线");
     for (const version of versions) option(select, version.category, `${version.label} · 第 ${version.generation} 版`);
@@ -185,6 +219,9 @@
     setValidationBlocked(true); message(""); $("rule-review-dialog").showModal(); show("rule-review-detail", false);
     const isAdmin = currentUser().role === "admin";
     show("rule-review-init", isAdmin);
+    // R3：默认落点=管理员「审核队列」/普通用户「提交候选」
+    activeRuleTab = isAdmin ? "rule-review-queue-section" : "rule-review-form";
+    syncRuleTabs();
     const initSelect = $("rule-review-init-category");
     const initButton = $("rule-review-init").querySelector("button[type=submit]");
     // codex R5/R6：每次打开独立序号——关闭、重开、切换账号都会使在途清单

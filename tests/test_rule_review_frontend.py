@@ -194,6 +194,8 @@ def test_candidate_review_uses_current_account_and_shows_scope(desktop_page, bas
     page.locator("#account-close").click()
     page.locator("#btn-rule-review").click()
     page.get_by_text("候选和审核结果不会改变现有审查规则").wait_for()
+    # R3 批次三：管理员默认落点=审核队列，候选表单在「提交候选」Tab
+    page.locator("#rule-tab-candidates").click()
     page.locator("#rule-review-version").select_option("procurement")
     field = page.locator("#rule-review-item-id").bounding_box()
     close = page.locator("#rule-review-close").bounding_box()
@@ -520,6 +522,8 @@ def test_admin_rollback_warns_when_refresh_fails(desktop_page, base_url):  # noq
     page.get_by_text("管理员 · 管理员").wait_for()
     page.locator("#account-close").click()
     page.locator("#btn-rule-review").click()
+    # R3 批次三：回滚区在「版本与回滚」Tab（管理员默认落点=审核队列）
+    page.locator("#rule-tab-release").click()
     page.get_by_text("仅显示最近 100 条记录或版本", exact=False).wait_for()
     page.locator("#rule-rollback-target").select_option(old_id)
     page.locator("#rule-rollback-reason").fill("恢复上一版本")
@@ -561,9 +565,13 @@ def test_real_local_candidate_gold_and_named_self_review(pw_browser, tmp_path): 
         page.get_by_text("管理员甲 · 管理员").wait_for()
         page.locator("#account-close").click()
         page.locator("#btn-rule-review").click()
+        # R3 批次三 Tab 化：初始化基线/提交候选分属两个 Tab
+        page.locator("#rule-tab-init").click()
         page.locator("#rule-review-init-category").select_option("procurement")
         page.locator("#rule-review-init button[type=submit]").click()
-        page.get_by_text("试用基线已初始化，尚未发布").wait_for()
+        # FB-04：成功提示带品类显示名（此前本用例断言旧固定文案，同步）
+        page.get_by_text("【采购合同】试用基线已初始化，尚未发布").wait_for()
+        page.locator("#rule-tab-candidates").click()
         page.locator("#rule-review-version").select_option("procurement")
         page.locator("#rule-review-item-id").fill("custom_delivery")
         page.locator("#rule-review-name").fill("交付清单")
@@ -576,6 +584,8 @@ def test_real_local_candidate_gold_and_named_self_review(pw_browser, tmp_path): 
         page.locator("#rule-review-ack").check()
         page.locator("#rule-review-submit").click()
         page.get_by_text("候选已提交，尚未发布").wait_for()
+        # R3 批次三 Tab 化：候选详情（金标/审核）在「审核队列」Tab 内
+        page.locator("#rule-tab-queue").click()
         page.locator("#rule-review-validate").click()
         page.get_by_text("品类金标通过；仍需人工审核和完整回归").wait_for(timeout=180000)
         page.locator("#rule-review-reason-decision").fill("核对了测试结果")
@@ -656,6 +666,8 @@ def test_non_admin_init_form_hidden_and_catalog_not_fetched(desktop_page, base_u
     page.get_by_text("用户 · 普通用户").wait_for()
     page.locator("#account-close").click()
     page.locator("#btn-rule-review").click()
+    # R3 批次三 Tab 化：普通用户默认落点=提交候选，队列断言先切「审核队列」
+    page.locator("#rule-tab-queue").click()
     page.get_by_text("暂无候选").wait_for()
     assert page.locator("#rule-review-init").is_hidden()
     assert not catalog_calls  # 普通用户不请求管理员专用清单端点

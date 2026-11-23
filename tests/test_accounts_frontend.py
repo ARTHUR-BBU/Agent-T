@@ -81,6 +81,8 @@ def test_admin_list_uses_text_and_session_bound_requests(desktop_page, base_url)
     page.on("dialog", lambda dialog: (dialogs.append(dialog.message), dialog.accept()))
     page.goto(base_url, wait_until="domcontentloaded")
     page.locator("#btn-local-accounts").click()
+    # R2 批次三 Tab 化：账户列表在「账户列表」Tab（默认落点=我的账户）
+    page.locator("#account-tab-list-button").click()
     page.get_by_text("<img src=x onerror=alert(1)>", exact=True).wait_for()
     assert page.locator("#account-users img").count() == 0
     page.locator("#account-users").get_by_role("button", name="停用").click()
@@ -118,6 +120,8 @@ def test_real_local_account_creation_and_first_login(pw_browser, tmp_path):  # n
         page.locator("#account-login-username").fill("admin")
         page.locator("#account-login-password").fill("testing-password-123")
         page.locator("#account-login-form button[type=submit]").click()
+        # R2 批次三 Tab 化：创建账户在「账户列表」Tab（仅管理员）
+        page.locator("#account-tab-list-button").click()
         page.locator("#account-create-username").fill("alice")
         page.locator("#account-create-name").fill("用户甲")
         page.locator("#account-create-password").fill("temporary-password-123")
@@ -126,6 +130,8 @@ def test_real_local_account_creation_and_first_login(pw_browser, tmp_path):  # n
         page.on("dialog", lambda dialog: dialog.accept())
         page.locator("#account-create-form button[type=submit]").click()
         page.get_by_text("账户已创建，请安全地将临时密码交给使用者").wait_for()
+        # R2 批次三：退出按钮在「我的账户」Tab，先切回
+        page.locator("#account-tab-mine-button").click()
         page.locator("#account-logout").click()
         page.locator("#account-login-username").fill("alice")
         page.locator("#account-login-password").fill("temporary-password-123")

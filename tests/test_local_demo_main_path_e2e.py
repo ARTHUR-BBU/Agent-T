@@ -228,6 +228,9 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
     page.on("dialog", _handle_dialog)
 
     # ---- UI 建演示用户甲/乙（脚本 一b.2/三）----
+    # R2 批次三 Tab 化：创建账户在「账户列表」Tab（仅管理员，默认落点=
+    # 我的账户）
+    page.locator("#account-tab-list-button").click()
     created: dict[str, tuple[str, str]] = {
         "demojia": ("演示用户甲", "DemoJia#temp-2026a"),
         "demoyi": ("演示用户乙", "DemoYi#temp-2026a"),
@@ -256,6 +259,8 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
     # 以残留文案假通过；循环后经临时库核对四基线均持久化
     page.click("#btn-rule-review")
     page.wait_for_selector("#rule-review-dialog[open]", timeout=10000)
+    # R3 批次三 Tab 化：初始化基线在「初始化基线」Tab（仅管理员）
+    page.locator("#rule-tab-init").click()
     rule_warning = page.locator("#rule-review-dialog .account-warning").first
     assert "不会改变现有审查规则" in rule_warning.inner_text(), (
         "规则审核对话框能力边界警示原文必须可见")
