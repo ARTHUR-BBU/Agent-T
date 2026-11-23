@@ -345,7 +345,41 @@ class RuleFullRegressionService:
                     conn, job_id=job_id, actor_id=actor["id"], now=time.time())
                 conn.commit()
                 raise RuntimeError("回归进程清场不确定/超时：任务已持久废弃（未处置阻断），不落任何成绩行")
-            evidence_eligible = (result.passed is True and not not_passed)
+            # M1-E：skip 审批白名单豁免（块 A 延续）——执行器保守语义
+            # 不变（见 skip 一律记 unapproved_skip，rcv 不改）；豁免在
+            # 服务层凭块 A 基线审批行具名生效：绑定 approval_id，基线
+            # 重新审批 → 新 approval_id → 旧 skip 审批自动失效。只有
+            # 「unapproved_skip 是执行器唯一不通过原因」时豁免才能救通过
+            # （其余①核验/清场/失败短码原样拦），其余 fail-closed 语义
+            # 一个不少
+            rcv_reasons = set(result.not_passed_reasons)
+            skip_exempt = False
+            exemption = None
+            if ("unapproved_skip" in rcv_reasons and record_approval is not None
+                    and baseline_failure is None):
+                exemption = rule_regression_baseline.skip_exemption(
+                    conn,
+                    baseline_approval_id=record_approval["approval_id"],
+                    skipped_nodeids=result.skipped_or_xfail_nodeids)
+                skip_exempt = (exemption["unapproved_count"] == 0
+                               and bool(result.skipped_or_xfail_nodeids))
+            not_passed = [r for r in not_passed
+                          if not (skip_exempt and r == "unapproved_skip")]
+            if exemption is not None and not skip_exempt:
+                not_passed.append(
+                    f"未审批跳过 {exemption['unapproved_count']} 项（审批白名单外）")
+            technical_pass = result.passed is True or (
+                skip_exempt and rcv_reasons <= {"unapproved_skip"})
+            evidence_eligible = technical_pass and not not_passed
+            # 豁免摘要（明细在 rule_regression_skip_approvals 表，证据只
+            # 落 id 与计数）；显式 if 收窄类型（条件与豁免段一致——
+            # exemption 非 None ⇒ record_approval 非 None）
+            skip_exemption_summary = None
+            if exemption is not None and record_approval is not None:
+                skip_exemption_summary = {
+                    "baseline_approval_id": record_approval["approval_id"],
+                    "applied_count": len(exemption["applied"]),
+                    "approved_count": len(exemption["approved"])}
             # ③fail-closed 硬门禁：技术条件齐备也不产生正式通过凭据
             passed = evidence_eligible and _FULL_REGRESSION_TRUST_READY
             if evidence_eligible and not passed:
@@ -369,6 +403,9 @@ class RuleFullRegressionService:
                                  "baseline_failure": baseline_failure,
                                  "environment_sha256_start": start_environment["environment_sha256"],
                                  "environment_sha256_record": record_environment["environment_sha256"],
+                                 # M1-E：skip 豁免摘要（明细在
+                                 # rule_regression_skip_approvals 表，不入证据）
+                                 "skip_exemption": skip_exemption_summary,
                                  "trust_ready": _FULL_REGRESSION_TRUST_READY})
             if finished["outcome"] == "expired":
                 conn.commit()
@@ -397,5 +434,7 @@ class RuleFullRegressionService:
                 "environment_sha256": record_environment["environment_sha256"],
                 "environment_drifted": (record_environment["environment_sha256"]
                                         != start_environment["environment_sha256"]),
+                # M1-E：skip 豁免摘要（明细在表里，不塞全文）
+                "skip_exemption": skip_exemption_summary,
                 "scope_trust_ready": _FULL_REGRESSION_TRUST_READY,
                 "trust_prerequisites_unmet": list(_TRUST_PREREQUISITES_UNMET)}

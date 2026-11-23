@@ -26,6 +26,9 @@ _ACCOUNT_TABLES = {
     # M1 块 A：审批制 nodeid 基线审批表（append-only；见
     # rule_regression_baseline——迁移参考 DDL 同源）
     "rule_regression_baseline_approvals",
+    # M1 块 E：skip 审批白名单表（append-only，绑定基线审批行；见
+    # rule_regression_baseline——迁移参考 DDL 同源）
+    "rule_regression_skip_approvals",
     # M1 安全审查修复：完整回归生产者同号去重表（见
     # rule_full_regression_service；DDL 与迁移参考库逐字同源）
     "rule_full_regression_requests",

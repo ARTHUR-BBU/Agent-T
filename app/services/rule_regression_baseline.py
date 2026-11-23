@@ -65,6 +65,7 @@ import json
 import sqlite3
 import time
 import uuid
+from collections.abc import Mapping
 from typing import Any, Sequence
 
 # nodeids_json 单行上限（完整回归数千 nodeid × ≤2048 字符仍有界）
@@ -282,6 +283,50 @@ _APPROVALS_EXPECTED_TRIGGERS = {
         _APPROVALS_TRIGGERS)
 }
 
+# —— M1-E：skip 审批白名单表（块 A 延续，与审批表同款风格：append-only
+# 三触发器、sha/长度校验、单一权威 DDL 三方同源）——
+# 执行器保守语义不变（见 skip 一律记 unapproved_skip）；豁免在服务层凭
+# 本表生效：绑定**基线审批行**（approval_id），基线重新审批 → 新
+# approval_id → 旧 skip 审批自动失效。理由必填且去空白后 ≥8 字。
+_SKIP_APPROVALS_TABLE = "rule_regression_skip_approvals"
+_SKIP_APPROVALS_DDL = (
+    f"CREATE TABLE IF NOT EXISTS {_SKIP_APPROVALS_TABLE} ("
+    "id TEXT NOT NULL PRIMARY KEY CHECK(length(id) BETWEEN 1 AND 64), "
+    "baseline_approval_id TEXT NOT NULL "
+    "CHECK(length(baseline_approval_id) BETWEEN 1 AND 64), "
+    "nodeid TEXT NOT NULL CHECK(length(nodeid) BETWEEN 1 AND "
+    f"{_MAX_NODEID_LENGTH}), "
+    "reason TEXT NOT NULL CHECK(length(trim(reason))>=8), "
+    "approved_by TEXT NOT NULL CHECK(length(approved_by) BETWEEN 1 AND 64), "
+    "created_at REAL NOT NULL, "
+    "UNIQUE(baseline_approval_id, nodeid))"
+)
+_SKIP_APPROVALS_TRIGGERS = (
+    f"CREATE TRIGGER rule_regression_skip_approvals_no_update BEFORE "
+    f"UPDATE ON {_SKIP_APPROVALS_TABLE} BEGIN SELECT RAISE(ABORT, "
+    "'skip 审批记录为追加式，不允许 UPDATE'); END",
+    f"CREATE TRIGGER rule_regression_skip_approvals_no_delete BEFORE "
+    f"DELETE ON {_SKIP_APPROVALS_TABLE} BEGIN SELECT RAISE(ABORT, "
+    "'skip 审批记录为追加式，不允许 DELETE'); END",
+    f"CREATE TRIGGER rule_regression_skip_approvals_no_replace BEFORE "
+    f"INSERT ON {_SKIP_APPROVALS_TABLE} "
+    f"WHEN EXISTS (SELECT 1 FROM {_SKIP_APPROVALS_TABLE} WHERE "
+    f"id=NEW.id OR (baseline_approval_id=NEW.baseline_approval_id AND "
+    f"nodeid=NEW.nodeid)) "
+    "BEGIN SELECT RAISE(ABORT, "
+    "'同一基线审批不重复批准同一跳过项（修改须重新走基线审批）'); END",
+)
+_SKIP_APPROVALS_CANONICAL_STORED_SQL = " ".join(
+    _norm_sql(_SKIP_APPROVALS_DDL).split()).lower()
+_SKIP_APPROVALS_EXPECTED_TRIGGERS = {
+    name: " ".join(_norm_sql(sql).split()).lower()
+    for name, sql in zip(
+        ("rule_regression_skip_approvals_no_update",
+         "rule_regression_skip_approvals_no_delete",
+         "rule_regression_skip_approvals_no_replace"),
+        _SKIP_APPROVALS_TRIGGERS)
+}
+
 
 def ensure_approvals_table(conn: sqlite3.Connection) -> None:
     """审批表幂等建库/结构核验（调用方事务内执行；fail-closed）。
@@ -325,6 +370,51 @@ def ensure_approvals_table(conn: sqlite3.Connection) -> None:
         if missing:
             raise RuntimeError(
                 f"{_APPROVALS_TABLE} 防篡改触发器缺失（{missing}），需离线核查")
+    # M1-E：skip 审批白名单表与审批表同生命周期（幂等建库/结构核验
+    # ——所有 ensure_approvals_table 调用点自动覆盖，不漏）。必须在
+    # if/else 之后：新建分支与已存在分支都要走到（Claude 首版只挂在
+    # 已存在分支，审批表新建的库 skip 表缺失——Hermes 门禁抓到）
+    ensure_skip_approvals_table(conn)
+
+
+def ensure_skip_approvals_table(conn: sqlite3.Connection) -> None:
+    """skip 审批表幂等建库/结构核验（ensure_approvals_table 末尾自动调
+    用；调用方事务内执行；fail-closed——先查后建、逐字比对、未知触发
+    器拒绝，与 ensure_approvals_table 同款口径，不补空表、不删表重建）。"""
+    existing = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        (_SKIP_APPROVALS_TABLE,)).fetchone()
+    if existing is None:
+        conn.execute(_SKIP_APPROVALS_DDL)
+        for trigger in _SKIP_APPROVALS_TRIGGERS:
+            conn.execute(trigger)
+        return
+    stored = existing[0]
+    if (not isinstance(stored, str)
+            or " ".join(stored.split()).lower()
+            != _SKIP_APPROVALS_CANONICAL_STORED_SQL):
+        raise RuntimeError(
+            f"{_SKIP_APPROVALS_TABLE} 表结构不受支持：与单一权威 DDL 不符，"
+            "需离线核查（不补空表、不删表重建）")
+    triggers = conn.execute(
+        "SELECT name, sql FROM sqlite_master WHERE type='trigger' "
+        "AND tbl_name=?", (_SKIP_APPROVALS_TABLE,)).fetchall()
+    seen: dict[str, str] = {}
+    for row in triggers:
+        name, sql = row[0], row[1]
+        if name not in _SKIP_APPROVALS_EXPECTED_TRIGGERS:
+            raise RuntimeError(
+                f"{_SKIP_APPROVALS_TABLE} 存在未知触发器（{name}），需离线核查")
+        if (not isinstance(sql, str)
+                or " ".join(sql.split()).lower()
+                != _SKIP_APPROVALS_EXPECTED_TRIGGERS[name]):
+            raise RuntimeError(
+                f"{_SKIP_APPROVALS_TABLE} 触发器定义不符（{name}），需离线核查")
+        seen[name] = sql
+    missing = sorted(set(_SKIP_APPROVALS_EXPECTED_TRIGGERS) - set(seen))
+    if missing:
+        raise RuntimeError(
+            f"{_SKIP_APPROVALS_TABLE} 防篡改触发器缺失（{missing}），需离线核查")
 
 
 def nodeids_digest(nodeids: Sequence[str]) -> str:
@@ -532,6 +622,117 @@ def get_baseline_approval(conn: sqlite3.Connection, *,
     return {"approval_id": row["approval_id"], "approver_id": row["approver_id"],
             "self_approved": bool(row["self_approved"]), "reason": row["reason"],
             "created_at": row["created_at"], "nodeids_sha256": nodeids_sha256}
+
+
+def approve_skips(conn: sqlite3.Connection, *,
+                  baseline_approval_id: str, skips: Mapping[str, str],
+                  approver_id: str, now: float | None = None) -> dict[str, Any]:
+    """M1-E：对**已审批基线**具名批准允许跳过的测试清单（append-only）。
+
+    fail-closed 前置：①审批行存在且 self_approved=0（自审批基线不得批
+    skip——批准人与冻结人相同等于单方面给自己开豁免，如实拒绝）；②每
+    个 nodeid 必须在该审批**当前绑定**的基线 nodeids 集合内（基线被覆
+    盖为不同内容 → 指纹不符 → RuntimeError 要求先重新冻结并审批基线；
+    越界项 RuntimeError 列出前 3 个）；③理由去空白后 ≥8 字（≤1000，与
+    基线审批理由同上限）；④同一 (approval_id,nodeid) 重复 → RuntimeError
+    （append-only 不覆盖——要改清单就重新走基线审批）。
+    返回 {"baseline_approval_id", "count", "skips": {nodeid: reason}}。"""
+    if not isinstance(baseline_approval_id, str) or not 1 <= len(baseline_approval_id) <= 64:
+        raise ValueError("基线审批标识无效")
+    if not isinstance(approver_id, str) or not 1 <= len(approver_id) <= 64:
+        raise ValueError("审批人无效")
+    if not isinstance(skips, Mapping) or not skips:
+        raise ValueError("skip 清单无效（须为非空 nodeid→理由映射）")
+    approval = conn.execute(
+        f"SELECT scope_sha256, input_manifest_sha256, candidate_sha256, "
+        f"nodeids_sha256, self_approved FROM {_APPROVALS_TABLE} "
+        "WHERE approval_id=?", (baseline_approval_id,)).fetchone()
+    if approval is None:
+        raise RuntimeError("基线审批行不存在，不能批准跳过（fail-closed）")
+    if approval["self_approved"]:
+        raise RuntimeError(
+            "自审批基线不得批准跳过白名单（冻结人与审批人相同，"
+            "单方面给自己开豁免——fail-closed）")
+    baseline = get_expected_baseline(conn, approval["scope_sha256"],
+                                     approval["input_manifest_sha256"],
+                                     approval["candidate_sha256"])
+    if (baseline is None
+            or baseline["nodeids_sha256"] != approval["nodeids_sha256"]):
+        raise RuntimeError(
+            "基线已被覆盖或缺失，审批绑定失效——先重新冻结并审批基线，"
+            "再对新审批行批准跳过清单")
+    allowed = set(baseline["nodeids"])
+    outside = sorted(str(nodeid) for nodeid in skips
+                     if str(nodeid) not in allowed)
+    if outside:
+        raise RuntimeError(
+            "跳过项不在基线 nodeids 集合内（fail-closed，前 3 项："
+            f"{outside[:3]}）——白名单只能豁免基线内实际收集到的测试")
+    cleaned: dict[str, str] = {}
+    for nodeid, reason in skips.items():
+        nodeid = str(nodeid)
+        if not nodeid or len(nodeid) > _MAX_NODEID_LENGTH:
+            raise ValueError(f"nodeid 无效：{nodeid[:50]}")
+        if (not isinstance(reason, str) or not 8 <= len(reason.strip()) <= 1000):
+            raise ValueError(
+                f"跳过理由必填（去空白后 8–1000 字符）：{nodeid[:50]}")
+        cleaned[nodeid] = reason.strip()
+    stamped = time.time() if now is None else float(now)
+    for nodeid, reason in cleaned.items():
+        duplicate = conn.execute(
+            f"SELECT 1 FROM {_SKIP_APPROVALS_TABLE} WHERE "
+            "baseline_approval_id=? AND nodeid=?",
+            (baseline_approval_id, nodeid)).fetchone()
+        if duplicate is not None:
+            raise RuntimeError(
+                f"同一基线审批已批准过该跳过项（append-only 不覆盖，"
+                f"前缀：{nodeid[:80]}）——要改清单须重新走基线审批")
+        conn.execute(
+            f"INSERT INTO {_SKIP_APPROVALS_TABLE} "
+            "(id, baseline_approval_id, nodeid, reason, approved_by, created_at) "
+            "VALUES (?,?,?,?,?,?)",
+            (uuid.uuid4().hex, baseline_approval_id, nodeid, reason,
+             approver_id, stamped))
+    return {"baseline_approval_id": baseline_approval_id,
+            "count": len(cleaned), "skips": dict(cleaned)}
+
+
+def get_skip_approvals(conn: sqlite3.Connection, *,
+                       baseline_approval_id: str) -> dict[str, str]:
+    """读某基线审批行的跳过白名单（nodeid→reason）。读取时核验行完整
+    （nodeid/reason 非空字符串——损坏 fail-closed RuntimeError，不静默
+    当空名单）。"""
+    if (not isinstance(baseline_approval_id, str)
+            or not 1 <= len(baseline_approval_id) <= 64):
+        raise ValueError("基线审批标识无效")
+    result: dict[str, str] = {}
+    for row in conn.execute(
+            f"SELECT nodeid, reason FROM {_SKIP_APPROVALS_TABLE} WHERE "
+            "baseline_approval_id=? ORDER BY nodeid", (baseline_approval_id,)):
+        nodeid, reason = row[0], row[1]
+        if (not isinstance(nodeid, str) or not nodeid
+                or not isinstance(reason, str) or not reason.strip()):
+            raise RuntimeError(
+                "skip 审批行损坏（nodeid/reason 非法，fail-closed）")
+        result[nodeid] = reason
+    return result
+
+
+def skip_exemption(conn: sqlite3.Connection, *,
+                   baseline_approval_id: str,
+                   skipped_nodeids: Sequence[str]) -> dict[str, Any]:
+    """对实跑上报的 skipped/xfail 清单做白名单豁免判定（纯读，无副作用）。
+
+    返回 {"approved": nodeid→理由（该审批全部白名单）, "applied": 实跑
+    跳过且已批准（排序）, "unapproved": 实跑跳过未批准（排序）,
+    "unapproved_count": int}——执行器保守语义不变（仍记 unapproved_skip），
+    豁免判定由服务层凭本函数结果执行。"""
+    approved = get_skip_approvals(conn, baseline_approval_id=baseline_approval_id)
+    skipped = [str(nodeid) for nodeid in (skipped_nodeids or ())]
+    applied = sorted(nodeid for nodeid in skipped if nodeid in approved)
+    unapproved = sorted(nodeid for nodeid in skipped if nodeid not in approved)
+    return {"approved": approved, "applied": applied,
+            "unapproved": unapproved, "unapproved_count": len(unapproved)}
 
 
 def record_collected_nodeids(conn: sqlite3.Connection, *, result_id: str,
