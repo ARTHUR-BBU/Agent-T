@@ -523,12 +523,12 @@ def run_full_regression(candidate: RuleSnapshot, *, timeout_seconds: int = 1800)
     if _PROCESS_CONTROL_UNCERTAIN.is_set():
         raise RuntimeError("上次测试进程清理状态未知，请停止服务并检查")
     # 纯参数校验先于平台拒绝（调用方错误与平台无关，次序经双审修正）
-    # 上限 2026-11-23 校准 3600→7200：实测全量回归（2301 项，含 E2E/
-    # 子进程/嵌套沙箱）在交付机超 3600s（run_state=incomplete_preserved
-    # 超时被杀），上限按 2 倍余量校准；默认值 1800 不动
+    # 上限 2026-11-24 校准 7200→16000：执行器忠实彩排（同子进程脚本+同环境）
+    # 全量 2314 项含 E2E 全部真跑，空载实测 10183s（7200 上限下只跑到 66%），
+    # 按 1.5 倍余量校准；默认值 1800 不动
     if (not isinstance(timeout_seconds, int) or isinstance(timeout_seconds, bool)
-            or not 60 <= timeout_seconds <= 7200):
-        raise ValueError("回归时限无效（60–7200 秒）")
+            or not 60 <= timeout_seconds <= 16000):
+        raise ValueError("回归时限无效（60–16000 秒）")
     category = candidate.category
     known_categories = {path.stem.removeprefix("checklist_")
                         for path in checklist.CONFIG_DIR.glob("checklist_*.yaml")}

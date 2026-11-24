@@ -194,8 +194,8 @@ def test_executor_flags_input_integrity_drift(tmp_path, monkeypatch):
 
 
 def test_executor_rejects_invalid_timeout():
-    """时限边界（2026-11-23 校准 3600→7200）：上界外 7201 拒绝。"""
-    for bad in (0, 59, 7201, True):
+    """时限边界（2026-11-24 校准 7200→16000）：上界外 16001 拒绝。"""
+    for bad in (0, 59, 16001, True):
         with pytest.raises(ValueError):
             rcv.run_full_regression(_candidate_snapshot(), timeout_seconds=bad)
     # 故意传 str 验证运行期拒绝（静态类型豁免：类型错误即本用例标的）
@@ -205,15 +205,15 @@ def test_executor_rejects_invalid_timeout():
 
 
 def test_executor_accepts_calibrated_timeout_upper_bounds(tmp_path, monkeypatch):
-    """上界接受（2026-11-23 校准依据：实测全量回归 2301 项在交付机超
-    3600s——上限按 2 倍余量校准为 7200）：3600 与 7200 均须**通过参数
-    校验**。校验次序=timeout→品类→平台拒绝，故用合法快照+清空配置目录
-    触发"品类不存在"错误、以错误消息区分「参数已放行」——不触执行器主体，
-    平台无关安全（旧上限 3600 仍是合法值，一并保留接受断言）。"""
+    """上界接受（2026-11-24 校准依据：执行器忠实彩排全量 2314 项空载实测
+    10183s，7200 上限下只跑到 66%——按 1.5 倍余量校准为 16000）：7200 与
+    16000 均须**通过参数校验**。校验次序=timeout→品类→平台拒绝，故用合法
+    快照+清空配置目录触发"品类不存在"错误、以错误消息区分「参数已放行」
+    ——不触执行器主体，平台无关安全（旧上限 7200 仍是合法值，一并保留）。"""
     from app.services import checklist
     candidate = _candidate_snapshot()  # 先从真实配置目录建合法快照
     monkeypatch.setattr(checklist, "CONFIG_DIR", tmp_path)  # 再清空→品类不存在
-    for good in (3600, 7200):
+    for good in (7200, 16000):
         with pytest.raises(ValueError, match="没有已存在的规则配置"):
             rcv.run_full_regression(candidate, timeout_seconds=good)
 

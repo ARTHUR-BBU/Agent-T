@@ -44,8 +44,11 @@ def _full_manifest_paths(base: Path, *, max_files: int | None = None) -> list[Pa
         if max_files is not None and len(paths) > max_files:
             raise RuntimeError("回归输入文件数量超限")
     ignored_dirs = {"__pycache__", ".pytest_cache", ".ruff_cache", ".git"}
+    # docs 是回归输入的一部分：留档名册（docs/m65/run*.json）、校准集（docs/b23/*.jsonl）、
+    # 验收文档等被测试直接读取；2026-11-24 真实全量沙箱复现证实缺 docs 会让 13+ 用例
+    # 在沙箱内必然失败（f12 门禁、m65 终验回放、b23 阈值报告）。
     for name in ("app", "config", "tests", "fixtures", "fixtures-real", "fixtures-tisvc",
-                 "fixtures-classification", "scripts", "tools"):
+                 "fixtures-classification", "scripts", "tools", "docs"):
         root = base / name
         if root.is_symlink() or getattr(root, "is_junction", lambda: False)():
             raise RuntimeError("回归输入目录不能是链接")

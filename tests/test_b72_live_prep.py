@@ -10,7 +10,17 @@ import json
 import pathlib
 from unittest import mock
 
+import pytest
+
 from tools.m7 import adversarial_runner as runner
+
+
+@pytest.fixture(autouse=True)
+def _head_without_git(monkeypatch):
+    """run_live 只拿 `git rev-parse HEAD` 记台账溯源字段（caller_head）；本文件用例验的是
+    记账/降级逻辑、服务端全是 mock，溯源助手同等待遇。回归沙箱副本按清单复制不含 .git，
+    真 git 在那里结构性不可用（2026-11-24 全量沙箱 6 例 exit 128 实证）。"""
+    monkeypatch.setattr(runner, "subprocess_head", lambda: "0" * 40)
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 FIXTURES = REPO / "fixtures" / "m7"

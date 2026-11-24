@@ -60,7 +60,7 @@ _TEXT_MAX = 128
 _SHA_LEN = 64
 _JSON_MAX_BYTES = 65536
 _TIME_MAX = 10 ** 11
-_LEASE_MAX = 21600  # 6 小时：执行器上限 7200s（2026-11-23 校准）+ 充足余量
+_LEASE_MAX = 21600  # 6 小时：执行器上限 16000s（2026-11-24 校准）+ 600s 租约余量仍在界内
 
 # —— 可信完整定义（建库与结构校验共用同一份，杜绝「只看名字」冒充）——
 _TRIGGER_DEFINITIONS: dict[str, tuple[str, str]] = {

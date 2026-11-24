@@ -73,9 +73,9 @@ class FullRegressionInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     expected_generation: int = Field(ge=1, strict=True)
     request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
-    # 上限 2026-11-23 校准 3600→7200：实测全量回归（2301 项，含 E2E/
-    # 子进程/嵌套沙箱）在交付机超 3600s，上限按 2 倍余量校准
-    timeout_seconds: int = Field(ge=60, le=7200, strict=True)
+    # 上限 2026-11-24 校准 7200→16000：执行器忠实彩排（同子进程脚本+同环境，
+    # 2314 项含 E2E 全部真跑）空载实测 10183s，7200 下只跑到 66%；按 1.5 倍余量校准
+    timeout_seconds: int = Field(ge=60, le=16000, strict=True)
 
 
 def _accounts(request: Request, *, write: bool = False) -> tuple[AccountStore, str]:
@@ -163,7 +163,7 @@ def run_candidate_full_regression(candidate_id: str, body: FullRegressionInput, 
     """完整回归正式生产者（发布域同闸：试验+五开关+管理员）。
 
     同步运行受控执行器（真实子进程，时限 body.timeout_seconds 上限
-    7200s——2026-11-23 按交付机实测全量 2301 项超 3600s 校准）；
+    16000s——2026-11-24 按执行器忠实彩排实测全量 2314 项 10183s 校准）；
     passed=false 时如实返回（HTTP 200 携带 passed=false 摘要）
     ——发布门禁只认最新行 passed=1，失败行天然阻断。互斥阻断/租约过期
     → 409（RuntimeError）；参数/绑定失效 → 422。"""
