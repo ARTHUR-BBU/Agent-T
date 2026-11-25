@@ -1,6 +1,8 @@
 """测试共享工具。"""
 from __future__ import annotations
 
+import hashlib
+import os
 import time
 
 
@@ -11,6 +13,49 @@ def create_active_account(store, admin_token, username, display_name, password, 
     token = store.login(username, temporary)
     store.change_password(token, temporary, password)
     return user
+
+
+def candidate_check() -> bool:
+    """是否运行在候选规则回归沙箱内（执行器注入 AGENT_RULE_CANDIDATE_CHECK=1）。
+
+    沙箱内活配置=被测候选本身：钉死条目集合/条数的断言按 test_nda_gold 先例
+    只钉基线下界——候选新增条目不是主链路回归。
+    """
+    return os.getenv("AGENT_RULE_CANDIDATE_CHECK") == "1"
+
+
+def fresh_add_draft(base_sha256: str, **overrides) -> dict:
+    """与当前活配置不冲突的 procurement「新增检查项」草稿（测试候选防撞）。
+
+    发布机制类测试（提交/校验/审核/发布/完整回归链路）验的是机制，不是某个
+    具体编号；但草稿字段写死后，在候选回归沙箱内会与被测候选本身撞车
+    （沙箱活配置已含「交付清单」→ 422 编号已存在/名称重复/关键词重复）。
+    做法用真校验器 build_candidate 试错：撞了就给编号/名称/关键词同加序号
+    后缀（正例随关键词同步替换），不绕过任何产品校验。
+    """
+    from app.services.rule_candidate_builder import build_candidate
+    from app.services.rule_snapshot import capture_rule_snapshot
+
+    base = {"category": "procurement", "operation": "add", "item_id": "delivery_checklist",
+            "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
+            "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
+            "negative": "仅安排验收"}
+    base.update(overrides)
+    snapshot = capture_rule_snapshot(base["category"])
+    trial_sha = hashlib.sha256(snapshot.config_bytes).hexdigest()
+    for n in range(1, 60):
+        draft = dict(base)
+        if n > 1:
+            draft["item_id"] = f'{base["item_id"]}_{n}'
+            draft["name"] = f'{base["name"]}{n}'
+            draft["literal"] = f'{base["literal"]}{n}'
+            draft["positive"] = base["positive"].replace(base["literal"], draft["literal"])
+        try:
+            build_candidate(snapshot, {**draft, "base_sha256": trial_sha})
+        except ValueError:
+            continue
+        return {**draft, "base_sha256": base_sha256}
+    raise AssertionError("60 次仍找不到不冲突的测试候选字段")
 
 
 def wait_review_done(client, review_id: str, timeout: float = 30.0) -> dict:

@@ -41,7 +41,7 @@ from app.main import app  # noqa: E402
 from app.services import rule_candidate_validation as rcv  # noqa: E402
 from app.services.account_store import AccountStore  # noqa: E402
 from app.services.rule_candidate_validation import FullRegressionResult, GoldCheckResult  # noqa: E402
-from tests.helpers import create_active_account  # noqa: E402
+from tests.helpers import create_active_account, fresh_add_draft  # noqa: E402
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="完整回归执行器进程树控制为 Windows 专用")
 
@@ -55,7 +55,8 @@ _MINI_SUITE = '''
 def test_candidate_reached_engine():
     from app.services.checklist import load_checklist
     ids = {item["id"] for item in load_checklist("procurement")["items"]}
-    assert "delivery_checklist" in ids
+    # 候选编号由 fresh_add_draft 按活配置防撞（沙箱内可能带序号后缀）
+    assert any(i.startswith("delivery_checklist") for i in ids)
 
 
 def test_plain_pass():
@@ -110,10 +111,8 @@ def _prepare_candidate(client: TestClient, env: SimpleNamespace) -> tuple[dict, 
     init = client.post(f"{_ROOT}/initialize", json={"category": "procurement"}, headers=ah)
     assert init.status_code == 200, init.text[:200]
     base_sha256 = init.json()["sha256"]
-    draft = {"category": "procurement", "operation": "add", "item_id": "delivery_checklist",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
-             "negative": "仅安排验收", "base_sha256": base_sha256}
+    # 候选回归沙箱内活配置已含被测候选（同为「交付清单」）：草稿按活配置防撞
+    draft = fresh_add_draft(base_sha256)
     submitted = client.post(f"{_ROOT}/candidates",
                             json={"draft": draft, "expected_generation": 1,
                                   "request_id": uuid.uuid4().hex,

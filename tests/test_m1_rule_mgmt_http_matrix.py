@@ -37,7 +37,7 @@ from fastapi.testclient import TestClient
 from app.main import app  # noqa: E402
 from app.services.account_store import AccountStore  # noqa: E402
 from app.services.rule_candidate_validation import GoldCheckResult  # noqa: E402
-from tests.helpers import create_active_account  # noqa: E402
+from tests.helpers import create_active_account, fresh_add_draft  # noqa: E402
 
 _ADMIN_PASSWORD = "m1-admin-pass-123"
 _USER_PASSWORD = "m1-user-pass-123"
@@ -108,10 +108,7 @@ def _initialize_baseline(env: SimpleNamespace) -> str:
 
 
 def _submit_candidate(env: SimpleNamespace, base_sha256: str, item_id: str = "custom_delivery") -> dict:
-    draft = {"category": "procurement", "operation": "add", "item_id": item_id,
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
-             "negative": "仅安排验收", "base_sha256": base_sha256}
+    draft = fresh_add_draft(base_sha256, item_id=item_id)
     payload = {"draft": draft, "expected_generation": 1,
                "request_id": uuid.uuid4().hex, "examples_acknowledged": True}
     with _client() as client:
@@ -174,10 +171,7 @@ def test_deactivated_and_restricted_sessions_on_rules(rule_matrix_env: SimpleNam
     env = rule_matrix_env
     base_sha256 = _initialize_baseline(env)
     cid = "a" * 32
-    draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
-             "negative": "仅安排验收", "base_sha256": base_sha256}
+    draft = fresh_add_draft(base_sha256, item_id="custom_delivery")
     submit_payload = {"draft": draft, "expected_generation": 1,
                       "request_id": uuid.uuid4().hex, "examples_acknowledged": True}
     review_body = {"candidate_sha256": "0" * 64, "decision": "approve",
@@ -253,10 +247,7 @@ def test_admin_self_review_positive_and_publish_no_fake_success(
 
     env = rule_matrix_env
     base_sha256 = _initialize_baseline(env)
-    draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
-             "negative": "仅安排验收", "base_sha256": base_sha256}
+    draft = fresh_add_draft(base_sha256, item_id="custom_delivery")
     payload = {"draft": draft, "expected_generation": 1,
                "request_id": uuid.uuid4().hex, "examples_acknowledged": True}
     with pytest.MonkeyPatch.context() as mp:

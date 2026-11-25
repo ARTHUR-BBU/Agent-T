@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from app.main import app
 from app.services.account_store import AccountStore
 from app.services.rule_candidate_validation import GoldCheckResult
-from tests.helpers import create_active_account
+from tests.helpers import create_active_account, fresh_add_draft
 
 
 def _login_client(client, name, password):
@@ -59,10 +59,7 @@ def test_account_bound_candidate_and_review_flow(tmp_path, monkeypatch):
         catalog = user.get(url + "/versions", headers=uh)
         assert catalog.status_code == 200 and catalog.json()["effective_in_reviews"] is False
         assert catalog.json()["versions"][0]["generation"] == 1
-        draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-                 "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-                 "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
-                 "negative": "仅安排验收", "base_sha256": version["sha256"]}
+        draft = fresh_add_draft(version["sha256"], item_id="custom_delivery")
         payload = {"draft": draft, "expected_generation": 1, "request_id": uuid.uuid4().hex,
                    "examples_acknowledged": True}
         assert user.post(url + "/candidates", json={**payload, "submitted_by": "forged"}, headers=uh).status_code == 422

@@ -11,6 +11,7 @@ from app.services.account_review_migration import _check_schema, _objects, creat
 from app.services.rule_snapshot import capture_rule_snapshot
 from app.services.rule_versions import RuleVersionStore
 from app.services.store import ReviewStore
+from tests.helpers import fresh_add_draft
 
 
 @pytest.fixture
@@ -256,10 +257,8 @@ def test_migration_preserves_candidate_validation_review_and_guards(source_datab
                                exit_code=0, output_sha256="b" * 64)
 
     monkeypatch.setattr(rule_validation_service, "run_gold_checks", runner)
-    draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确范围",
-             "segment": "B", "literal": "交付清单", "positive": "按照交付清单验收",
-             "negative": "进行验收", "base_sha256": version["sha256"]}
+    draft = fresh_add_draft(version["sha256"], item_id="custom_delivery", reason="明确范围",
+                            positive="按照交付清单验收", negative="进行验收")
     candidate = RuleSubmissionService(accounts).submit(token, draft, expected_generation=1, request_id=uuid.uuid4().hex)
     validation = RuleValidationService(accounts).validate(token, candidate["id"])
     decision = RuleReviewLedger(accounts, versioned=True).review(token, candidate["id"], candidate["sha256"],

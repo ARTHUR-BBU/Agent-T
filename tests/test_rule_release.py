@@ -14,7 +14,7 @@ from app.services.rule_snapshot import capture_rule_snapshot
 from app.services.rule_submission import RuleSubmissionService
 from app.services.rule_validation_service import RuleValidationService
 from app.services.rule_versions import RuleVersionStore
-from tests.helpers import create_active_account
+from tests.helpers import create_active_account, fresh_add_draft
 
 
 def test_full_manifest_detects_test_configuration_changes(tmp_path, monkeypatch):
@@ -103,10 +103,7 @@ def setup_release(tmp_path, monkeypatch):
     token = accounts.login("alice", "alice-password-123")
     snapshot = capture_rule_snapshot("procurement")
     initial = RuleVersionStore(accounts).initialize(admin_token, "procurement", snapshot.config_bytes)
-    draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
-             "negative": "仅安排验收", "base_sha256": hashlib.sha256(snapshot.config_bytes).hexdigest()}
+    draft = fresh_add_draft(hashlib.sha256(snapshot.config_bytes).hexdigest(), item_id="custom_delivery")
     candidate = RuleSubmissionService(accounts).submit(token, draft, expected_generation=1, request_id=uuid.uuid4().hex)
 
     def runner(candidate_snapshot):
