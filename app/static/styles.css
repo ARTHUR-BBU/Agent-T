@@ -1933,3 +1933,7 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   /* 输入控件不是正文；移动端使用 16px，避免输入时浏览器自动放大。 */
   #ask-workbench #ask-input { font-size: 16px; }
 }
+
+/* FB-10：账户模式下管理页不提供旧上传工作台（上传在账户工作台 /） */
+body.account-mode #ws-empty { display: none !important; }
+body.account-mode #account-mode-notice { display: block !important; }

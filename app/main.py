@@ -8,7 +8,7 @@ import logging
 import os
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
@@ -236,6 +236,24 @@ if STATIC_DIR.is_dir():
     app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
+_BODY_TAG = "<body>"
+_BODY_ACCOUNT_MODE = '<body class="account-mode">'
+
+
+def _account_shell() -> HTMLResponse:
+    """旧共享外壳（index.html）在账户边界生效时的出页口径。
+
+    旧合同接口是否 404 由 AccountModeBoundaryMiddleware 按 store_module._ACCOUNT_MODE
+    判定；页面是否停用旧上传入口必须用同一个判定——否则异步探测慢/失败时死表单照常显示。
+    标记由服务端在出页时打好：首屏生效，不依赖任何前端请求。
+    """
+    html = (STATIC_DIR / "index.html").read_text(encoding="utf-8")
+    if html.count(_BODY_TAG) != 1:
+        # 宁可 500，也不出「看起来能用、点了必 404」的页面
+        raise RuntimeError("index.html 的 <body> 标记不唯一，账户模式下无法停用旧上传入口")
+    return HTMLResponse(html.replace(_BODY_TAG, _BODY_ACCOUNT_MODE))
+
+
 @app.get("/health")
 def health():
     return {"ok": True}
@@ -243,12 +261,23 @@ def health():
 
 @app.get("/")
 def index():
-    index_path = STATIC_DIR / ("owned_workspace.html" if owned_review_maintenance.enabled() else "index.html")
-    if index_path.exists():
-        return FileResponse(index_path)
+    if owned_review_maintenance.enabled():
+        index_path = STATIC_DIR / "owned_workspace.html"
+        if index_path.exists():
+            return FileResponse(index_path)
+    elif store_module._ACCOUNT_MODE == "1":
+        # 账户边界已生效（旧合同接口 404）但账户工作台未全开：
+        # 首页仍是旧外壳，旧上传入口同样是死的——与 /account-management 同口径停用
+        return _account_shell()
+    else:
+        index_path = STATIC_DIR / "index.html"
+        if index_path.exists():
+            return FileResponse(index_path)
     return {"message": "合同审查 Agent MVP", "docs": "/docs"}
 
 
 @app.get("/account-management")
 def account_management():
+    if store_module._ACCOUNT_MODE == "1":
+        return _account_shell()
     return FileResponse(STATIC_DIR / "index.html")

@@ -765,3 +765,95 @@ def test_fk_scan_truncation_reported_at_cap(jobs, monkeypatch, caplog):  # noqa:
                        if r.name == "app.services.owned_review_maintenance")
     assert "全库扫描已截断" in joined, "超 500 上限必须如实报告截断"
     assert "owned_llm_attempts" in joined
+
+
+# ---- FB-11：巡检把「新库还没开张」当预期态，不再每 30 秒刷 ERROR ----
+
+def _fresh_account_db(tmp_path):
+    """新建只有账户表的库（reviews/owned_review_jobs 要等首次上传才建）。
+    bootstrap_admin 即停——这就是「还没开张」的最小真实状态。"""
+    from app.services.account_store import AccountStore
+    accounts = AccountStore(tmp_path / "fresh.sqlite")
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    return accounts
+
+
+def _run_loop_for(seconds: float, monkeypatch) -> None:
+    """真 run 循环跑约 seconds 秒；stop 由 threading.Timer 置位（经
+    call_soon_threadsafe 桥接，不跨线程直接碰 asyncio.Future）。"""
+    monkeypatch.setattr(maintenance, "_INTERVAL_SECONDS", 0.01)
+
+    async def scenario():
+        loop = asyncio.get_running_loop()
+        stop = asyncio.Event()
+        timer = threading.Timer(seconds, lambda: loop.call_soon_threadsafe(stop.set))
+        timer.start()
+        try:
+            await asyncio.wait_for(maintenance.run(stop), timeout=10)
+        finally:
+            timer.join()
+
+    asyncio.run(scenario())
+
+
+def test_run_reports_uninitialized_db_once_as_warning(tmp_path, monkeypatch, caplog):
+    """FB-11 t1：尚未初始化的库是预期态——循环约 0.3 秒内零 ERROR，
+    「尚未初始化/等待首次上传」的 WARNING 恰 1 条（只提示一次，不刷屏）。"""
+    import logging
+    accounts = _fresh_account_db(tmp_path)
+    monkeypatch.setattr(maintenance, "_database_path", lambda: accounts.path)
+    with caplog.at_level(logging.WARNING, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.3, monkeypatch)
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    warnings = [r for r in records if r.levelno == logging.WARNING
+                and ("尚未初始化" in r.getMessage() or "等待首次上传" in r.getMessage())]
+    assert errors == [], "预期态不得按 ERROR 报告（假警报淹真警报）"
+    assert len(warnings) == 1, "同一连续状态只提示一次"
+    assert "等待首次上传" in warnings[0].getMessage()
+
+
+def test_run_keeps_erroring_every_round_for_missing_database(tmp_path, monkeypatch, caplog):
+    """FB-11 t2：库文件不存在仍是真故障——照旧每轮 ERROR「账户任务恢复失败」。"""
+    import logging
+    missing = tmp_path / "missing.sqlite"
+    monkeypatch.setattr(maintenance, "_database_path", lambda: missing)
+    with caplog.at_level(logging.ERROR, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.3, monkeypatch)
+    errors = [r for r in caplog.records
+              if r.name == "app.services.owned_review_maintenance"
+              and r.levelno == logging.ERROR]
+    assert len(errors) >= 2, "真故障必须每轮上报"
+    assert all("账户任务恢复失败" in r.getMessage() for r in errors)
+
+
+def test_recover_once_still_raises_for_uninitialized_database(tmp_path, monkeypatch):
+    """FB-11 t3：日志降级不改 recover_once 的 fail-closed 契约——照抛，match 原文。"""
+    accounts = _fresh_account_db(tmp_path)
+    monkeypatch.setattr(maintenance, "_database_path", lambda: accounts.path)
+    with pytest.raises(RuntimeError, match="账户数据库尚未初始化"):
+        maintenance.recover_once()
+
+
+def test_run_does_not_mistake_lookalike_messages_for_expected_state(tmp_path, monkeypatch, caplog):
+    """FB-11 t4：字样相近的其它 RuntimeError 是真故障——必须照旧每轮 ERROR。
+
+    预期态只认 recover_once 前置检查那一句原文（类型 + 全等）。owned_review_jobs.py:84
+    与 owned_ask_attempts.py:155 抛的是「账户**合同**数据库尚未初始化」（表在但库不
+    完整），不得被当成「新库还没开张」而降级。"""
+    import logging
+
+    def lookalike():
+        raise RuntimeError("账户合同数据库尚未初始化")
+
+    monkeypatch.setattr(maintenance, "recover_once", lookalike)
+    with caplog.at_level(logging.WARNING, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.3, monkeypatch)
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    warnings = [r for r in records if r.levelno == logging.WARNING]
+    assert len(errors) >= 2, "相近字样的真故障必须每轮上报"
+    assert all("账户任务恢复失败" in r.getMessage() for r in errors)
+    assert warnings == [], "相近字样不得被当成预期态降级"

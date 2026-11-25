@@ -11,7 +11,8 @@
 2. 登录 alice → 工作台可见（退出按钮出现）；
 3. 「账户与规则管理」→ `/account-management`（index.html 外壳）→
    「账户管理试用」按钮可见（/capability available）→ 打开对话框 →
-   隔离警示原文可见 → 关闭；
+   隔离警示原文可见 → 关闭；账户全模式下该页隐藏旧上传工作台并显示
+   提示卡（FB-10）；
 4. 会话经共享 Cookie 恢复 →「规则审核试用」按钮出现 → 打开对话框 →
    「不能在此发布新规则」警示可见（发布尚不可用的管理页侧提示）；
 5. 管理页「返回账户工作台」链接：点击回到首页且会话保持——用户不再
@@ -20,7 +21,9 @@
    管理可用，不得代替——独立审核阻断）；
 6. 接口正例：capability 携带 workspace_available=True；
 7. 接口+浏览器负例（**五开关不全的真实对照服务器**）：首页为旧共享页
-   + workspace_available 非 true + 管理页不显示返回按钮（不得误导）。
+   + workspace_available 非 true + 管理页不显示返回按钮（不得误导）；
+   但账户边界（OWNED_LLM_EXECUTION=1）仍生效，旧上传入口死表单在
+   管理页与首页均被停用并显示提示卡（FB-10，服务端出页即标记）。
 
 如实边界：管理页**无返回工作台链接**（演示用浏览器后退，见
 docs/local-demo-script-20261116.md）——本测试不掩盖该事实也不掩盖
@@ -393,6 +396,13 @@ def test_management_back_link_returns_to_workspace(page, base_url):
             expect(back).to_be_visible(timeout=30000)
         except (AssertionError, PlaywrightTimeoutError) as exc:
             _fail(page, "账户模式可用时必须显示「返回账户工作台」入口：" + str(exc))
+        # FB-10：服务端出页即标记（首屏生效，不依赖 capability 请求）
+        page.wait_for_selector("#account-mode-notice", state="visible", timeout=10000)
+        assert "账户工作台" in page.locator("#account-mode-notice").inner_text()
+        assert "尚未启用" in page.locator("#account-mode-notice").inner_text()
+        assert page.locator("#ws-empty").is_hidden(), (
+            "账户模式下管理页不得显示旧上传工作台（FB-10）")
+        assert page.locator("#entry-file").is_hidden()
         back.click()
         page.wait_for_url(base_url + "/", timeout=30000)
         page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
@@ -422,7 +432,9 @@ def test_back_link_hidden_when_workspace_disabled(page, partial_url):
     """接口+浏览器负例：五开关不全时——
     ① capability 的 workspace_available 非 true；
     ② GET / 是旧共享页（不含工作台标识）；
-    ③ 管理页**不显示**返回按钮（不得指向旧共享首页误导用户）。"""
+    ③ 管理页**不显示**返回按钮（不得指向旧共享首页误导用户）；
+    ④ 账户边界仍生效（OWNED_LLM_EXECUTION=1 → 旧合同接口 404）：
+       旧上传入口在管理页与首页都停用，提示卡说明工作台尚未启用（FB-10）。"""
     with urllib.request.urlopen(
             partial_url + "/api/local-accounts/capability", timeout=10) as res:
         data = json.loads(res.read().decode("utf-8"))
@@ -439,5 +451,15 @@ def test_back_link_hidden_when_workspace_disabled(page, partial_url):
         back = page.locator("#btn-back-workspace")
         assert back.is_hidden(), (
             "workspace_available 非 true 时必须隐藏返回工作台按钮（不得指向旧共享首页）")
+        # FB-10：五开关不全时账户边界仍生效（OWNED_LLM_EXECUTION=1 → 旧合同接口 404），
+        # /account-management 与首页 / 的旧上传入口都是死的：必须停用并说明工作台未启用
+        assert page.locator("#ws-empty").is_hidden(), (
+            "五开关不全时旧合同接口同样 404，管理页不得显示死表单")
+        notice = page.locator("#account-mode-notice")
+        assert notice.is_visible() and "尚未启用" in notice.inner_text()
+        page.goto(partial_url + "/")
+        page.wait_for_selector("#account-mode-notice", state="visible", timeout=10000)
+        assert page.locator("#ws-empty").is_hidden(), (
+            "五开关不全时首页旧上传入口同样是死的，必须停用")
     except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))

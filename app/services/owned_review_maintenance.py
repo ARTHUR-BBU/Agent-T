@@ -17,6 +17,8 @@ from app.services.store import ReviewStore
 
 logger = logging.getLogger(__name__)
 _LIMIT = 100
+_INTERVAL_SECONDS = 30
+_NOT_INITIALIZED = "账户数据库尚未初始化"
 
 
 def enabled() -> bool:
@@ -34,7 +36,7 @@ def recover_once() -> tuple[int, int]:
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"account_users", "account_sessions", "reviews", "owned_review_jobs"}.issubset(names):
-        raise RuntimeError("账户数据库尚未初始化")
+        raise RuntimeError(_NOT_INITIALIZED)
     accounts = AccountStore(path)
     # 数据行完整性扫描跳过（见 OwnedReviewJobs.__init__ 注记）——损坏库
     # 恰恰是恢复的对象；reap_stale 的隔离机制负责自愈违例行
@@ -128,14 +130,27 @@ def recover_once() -> tuple[int, int]:
 
 
 async def run(stop: asyncio.Event) -> None:
+    # FB-11：「尚未初始化」（新库还没开张）是预期态——同一连续状态只提示
+    # 一次 WARNING，状态解除（某轮成功或出现别的异常）后再次出现才重新
+    # 提示；「数据库不存在」和其它一切异常照旧每轮 ERROR。
+    not_initialized_reported = False
     while not stop.is_set():
-        delay = 30
+        delay = _INTERVAL_SECONDS
         try:
             attempts, stale = await asyncio.to_thread(recover_once)
+            not_initialized_reported = False
             if attempts == _LIMIT or stale == _LIMIT:
                 delay = 1
         except Exception as exc:
-            logger.error("账户任务恢复失败：%s", type(exc).__name__)
+            # 只认前置检查那一句原文（类型 + 全等）：字样相近的其它
+            # RuntimeError（如 OwnedReviewJobs 的「账户合同数据库尚未初始化」）是真故障
+            if isinstance(exc, RuntimeError) and str(exc) == _NOT_INITIALIZED:
+                if not not_initialized_reported:
+                    not_initialized_reported = True
+                    logger.warning("账户数据库尚未初始化：尚无审查任务，等待首次上传")
+            else:
+                not_initialized_reported = False
+                logger.error("账户任务恢复失败：%s", type(exc).__name__)
         try:
             await asyncio.wait_for(stop.wait(), timeout=delay)
         except TimeoutError:
