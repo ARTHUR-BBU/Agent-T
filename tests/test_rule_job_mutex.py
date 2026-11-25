@@ -55,10 +55,10 @@ def validation_env(tmp_path, monkeypatch):
     snapshot = capture_rule_snapshot("procurement")
     RuleVersionStore(accounts).initialize(token, "procurement", snapshot.config_bytes)
     draft = {"category": "procurement", "operation": "add",
-             "item_id": "mutex_delivery", "name": "交付清单",
-             "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单",
-             "positive": "依照交付清单验收", "negative": "仅安排验收",
+             "item_id": "mutex_delivery", "name": "样例交付条款",
+             "description": "检查样例交付条款", "reason": "明确交付范围",
+             "segment": "B", "literal": "样例交付条款",
+             "positive": "依照样例交付条款验收", "negative": "仅安排验收",
              "base_sha256": hashlib.sha256(snapshot.config_bytes).hexdigest()}
     candidate = RuleSubmissionService(accounts).submit(
         token, draft, expected_generation=1, request_id=uuid.uuid4().hex)
@@ -154,10 +154,10 @@ def test_validate_migrates_missing_repository(tmp_path, monkeypatch):
     RuleVersionStore(accounts).initialize(token, "procurement",
                                           snapshot.config_bytes)
     draft = {"category": "procurement", "operation": "add",
-             "item_id": "migrate_delivery", "name": "交付清单",
-             "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单",
-             "positive": "依照交付清单验收", "negative": "仅安排验收",
+             "item_id": "migrate_delivery", "name": "样例交付条款",
+             "description": "检查样例交付条款", "reason": "明确交付范围",
+             "segment": "B", "literal": "样例交付条款",
+             "positive": "依照样例交付条款验收", "negative": "仅安排验收",
              "base_sha256": hashlib.sha256(snapshot.config_bytes).hexdigest()}
     candidate = RuleSubmissionService(accounts).submit(
         token, draft, expected_generation=1, request_id=uuid.uuid4().hex)
@@ -405,10 +405,10 @@ def test_real_cross_process_bidirectional_mutex(tmp_path, monkeypatch):
     RuleVersionStore(accounts).initialize(token, "procurement",
                                           snapshot.config_bytes)
     draft = {"category": "procurement", "operation": "add",
-             "item_id": "race_mutex_delivery", "name": "交付清单",
-             "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单",
-             "positive": "依照交付清单验收", "negative": "仅安排验收",
+             "item_id": "race_mutex_delivery", "name": "样例交付条款",
+             "description": "检查样例交付条款", "reason": "明确交付范围",
+             "segment": "B", "literal": "样例交付条款",
+             "positive": "依照样例交付条款验收", "negative": "仅安排验收",
              "base_sha256": _hashlib.sha256(snapshot.config_bytes).hexdigest()}
     candidate = RuleSubmissionService(accounts).submit(
         token, draft, expected_generation=1, request_id=uuid.uuid4().hex)

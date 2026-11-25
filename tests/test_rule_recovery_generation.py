@@ -52,8 +52,8 @@ def generation_env(tmp_path, monkeypatch):
     snapshot = capture_rule_snapshot("procurement")
     RuleVersionStore(accounts).initialize(admin_token, "procurement", snapshot.config_bytes)
     draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
+             "name": "样例交付条款", "description": "检查样例交付条款", "reason": "明确交付范围",
+             "segment": "B", "literal": "样例交付条款", "positive": "依照样例交付条款验收",
              "negative": "仅安排验收",
              "base_sha256": hashlib.sha256(snapshot.config_bytes).hexdigest()}
     candidate = RuleSubmissionService(accounts).submit(admin_token, draft, expected_generation=1,

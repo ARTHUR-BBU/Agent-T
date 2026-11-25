@@ -15,8 +15,8 @@ def snapshot():
 def proposal(snapshot, **overrides):
     return {
         "category": "procurement", "operation": "add", "item_id": "custom_delivery",
-        "name": "交付清单", "description": "检查是否约定交付清单", "reason": "明确交付内容",
-        "segment": "B", "literal": "交付清单（附件）", "positive": "按交付清单（附件）验收",
+        "name": "样例交付条款", "description": "检查是否约定样例交付条款", "reason": "明确交付内容",
+        "segment": "B", "literal": "样例交付条款（附件）", "positive": "按样例交付条款（附件）验收",
         "negative": "按验收单办理", "base_sha256": hashlib.sha256(snapshot.config_bytes).hexdigest(),
         **overrides,
     }
@@ -29,14 +29,14 @@ def test_add_constructs_escaped_literal_and_executes_examples(snapshot):
     assert result.reason == "明确交付内容"
     assert result.example_results == {"positive": "通过", "negative": "未找到"}
     assert result.change["before"] is None
-    assert result.change["after"]["literal"] == "交付清单（附件）"
+    assert result.change["after"]["literal"] == "样例交付条款（附件）"
     assert hashlib.sha256(result.snapshot.config_bytes).hexdigest() != result.base_sha256
     assert "custom_delivery" not in {i["id"] for i in snapshot.configuration()["items"]}
 
 
 def test_invalid_examples_or_stale_baseline_do_not_produce_candidate(snapshot):
     with pytest.raises(ValueError, match="正反例"):
-        build_candidate(snapshot, proposal(snapshot, negative="交付清单（附件）"))
+        build_candidate(snapshot, proposal(snapshot, negative="样例交付条款（附件）"))
     with pytest.raises(ValueError, match="基线"):
         build_candidate(snapshot, proposal(snapshot, base_sha256="0" * 64))
 
@@ -54,7 +54,7 @@ def test_disable_enable_and_hardline_protection(snapshot):
 
 
 def test_literal_preserves_significant_spaces_and_noop_edit_is_rejected(snapshot):
-    result = build_candidate(snapshot, proposal(snapshot, literal=" 交付清单 ", positive="前 交付清单 后", negative="交付清单"))
+    result = build_candidate(snapshot, proposal(snapshot, literal=" 样例交付条款 ", positive="前 样例交付条款 后", negative="样例交付条款"))
     assert result.example_results == {"positive": "通过", "negative": "未找到"}
     item = next(i for i in snapshot.configuration()["items"] if i["id"] == "subject_matter")
     with pytest.raises(ValueError, match="没有变化"):

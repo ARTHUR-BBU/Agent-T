@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 import sys
 import uuid
+from contextlib import closing
 
 import pytest
 
@@ -33,8 +34,8 @@ def setup(tmp_path, monkeypatch):
     snapshot = capture_rule_snapshot("procurement")
     RuleVersionStore(accounts).initialize(admin, "procurement", snapshot.config_bytes)
     draft = {"category": "procurement", "operation": "add", "item_id": "custom_delivery",
-             "name": "交付清单", "description": "检查交付清单", "reason": "明确交付范围",
-             "segment": "B", "literal": "交付清单", "positive": "依照交付清单验收",
+             "name": "样例交付条款", "description": "检查样例交付条款", "reason": "明确交付范围",
+             "segment": "B", "literal": "样例交付条款", "positive": "依照样例交付条款验收",
              "negative": "仅安排验收", "base_sha256": hashlib.sha256(snapshot.config_bytes).hexdigest()}
     candidate = RuleSubmissionService(accounts).submit(token, draft, expected_generation=1, request_id=uuid.uuid4().hex)
     return accounts, RuleValidationService(accounts), admin, alice, token, bob, candidate
@@ -60,8 +61,24 @@ def test_result_is_computed_server_side_and_visible_only_to_author_or_admin(setu
         ledger.review(admin, candidate["id"], candidate["sha256"], "approve", "人工检查")
     with pytest.raises(AuthorizationError):
         service.validate(bob, candidate["id"])
+    # M2-A 负例：bob 的越权校验被拒（AuthorizationError 在启动校验前 raise，
+    # 不落 validate_rule_candidate 审计行）——此刻该 action 必须零行
+    with closing(accounts._connect()) as conn:
+        assert conn.execute(
+            "SELECT COUNT(*) FROM account_audit "
+            "WHERE action='validate_rule_candidate'").fetchone()[0] == 0
     result = service.validate(token, candidate["id"])
     assert called == [candidate["sha256"]]
+    # M2-A 正例：validate_rule_candidate 审计行恰一行——actor=发起校验的
+    # 登录用户 alice（rule_validation_service.py:437 _candidate(conn, token)
+    # → :439 校 actor["id"]==actor_id → :464 _audit(conn, actor_id,...)，
+    # 与现有断言 result["actor_id"]==alice["id"] 同源），target=candidate_id
+    # （_connect 返回 Row——显式转元组再比较）
+    with closing(accounts._connect()) as conn:
+        rows = [tuple(row) for row in conn.execute(
+            "SELECT actor_id, target_id FROM account_audit "
+            "WHERE action='validate_rule_candidate'")]
+    assert rows == [(alice["id"], candidate["id"])]
     assert result["actor_id"] == alice["id"] and result["candidate_sha256"] == candidate["sha256"]
     assert result["base_generation"] == 1 and result["passed"] is True
     review = ledger.review(admin, candidate["id"], candidate["sha256"], "approve", "人工检查", expected_validation_id=result["id"])

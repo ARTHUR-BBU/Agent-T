@@ -138,7 +138,7 @@ def test_candidate_cannot_remove_hardline_or_inject_complex_regex(setup_ledger):
                             "rules": {"pass": [{"pattern": "(a+)+$"}]}})
     with pytest.raises(ValueError, match="字面|正则"):
         ledger.submit(token, "procurement", yaml.safe_dump(config, allow_unicode=True).encode(), baseline)
-    config["items"][-1]["rules"]["pass"][0]["pattern"] = re.escape("交付清单（附件）")
+    config["items"][-1]["rules"]["pass"][0]["pattern"] = re.escape("样例交付条款（附件）")
     accepted = ledger.submit(token, "procurement", yaml.safe_dump(config, allow_unicode=True).encode(), baseline)
     assert accepted["sha256"] != baseline
 
