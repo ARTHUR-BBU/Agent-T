@@ -1,5 +1,6 @@
 """Local release API gates; full-regression records here are synthetic test fixtures."""
 import uuid
+from contextlib import closing
 
 from fastapi.testclient import TestClient
 
@@ -48,9 +49,33 @@ def test_local_release_permissions_evidence_history_and_rollback(setup_release, 
         assert initial["id"] in {version["id"] for version in history["versions"]}
         rollback = {"category": "procurement", "version_id": initial["id"], "expected_generation": 2,
                     "reason": "恢复旧规则", "request_id": uuid.uuid4().hex}
+        # M2-A：admin 账户 id 从账户库取（HTTP 层不回传 id）
+        with closing(accounts._connect()) as conn:
+            admin_id = conn.execute(
+                "SELECT id FROM account_users WHERE username='admin'").fetchone()[0]
+
+        def rollback_audit_rows():
+            # _connect 返回 Row——显式转元组再比较（零行断言 == [] 不受影响）
+            with closing(accounts._connect()) as conn:
+                return [tuple(row) for row in conn.execute(
+                    "SELECT actor_id, target_id FROM account_audit "
+                    "WHERE action='rollback_rule_version'")]
+
+        # 两个 403 负例（普通用户 / 缺 CSRF）：拒绝发生在事务外（账户/CSRF
+        # 层），不落 rollback 审计行——此刻必须零行
         assert user.post(root + "/rollback", json=rollback, headers=uh).status_code == 403
         assert admin.post(root + "/rollback", json=rollback, headers=origin).status_code == 403
+        assert rollback_audit_rows() == []
         result = admin.post(root + "/rollback", json=rollback, headers=ah)
         assert result.status_code == 200 and result.json()["generation"] == 3
+        # 成功回滚恰一行：actor=该管理员账户 id，target=回滚目标 version_id
+        # （rule_release.py:322 _audit(conn, actor["id"], "rollback_rule_version",
+        # version_id)，target 即 rollback body 里的 initial["id"]）
+        assert rollback_audit_rows() == [(admin_id, initial["id"])]
+        # 幂等重放（同号同参）：rule_release.py:298-300 _existing 命中直接
+        # return existing——:322 的 _audit 不可达，**不落第二行**，仍恰一行
         assert admin.post(root + "/rollback", json=rollback, headers=ah).json() == result.json()
+        assert rollback_audit_rows() == [(admin_id, initial["id"])]
+        # 异号新参（代次已变 422）：事务内 raise，不落行——仍恰一行
         assert admin.post(root + "/rollback", json={**rollback, "request_id": uuid.uuid4().hex}, headers=ah).status_code == 422
+        assert rollback_audit_rows() == [(admin_id, initial["id"])]

@@ -186,8 +186,24 @@ def test_full_regression_fail_closed_and_publish_stays_closed(
         ah = _h(env.admin_token, env.admin_csrf)
         uh = _h(env.alice_token, env.alice_csrf)
         candidate, ah = _prepare_candidate(client, env)
+        # M2-A：submit_rule_candidate 审计恰一行（actor=发起提交的 alice
+        # ——uh 头，rule_submission.py:102 _session；target=candidate_id
+        # ——:124；_prepare_candidate 里管理员 initialize 落的是
+        # initialize_rule_version 行，按 action 过滤后恰一行）
+        with sqlite3.connect(env.account_db) as conn:
+            submit_rows = conn.execute(
+                "SELECT actor_id, target_id FROM account_audit "
+                "WHERE action='submit_rule_candidate'").fetchall()
+        assert submit_rows == [(env.alice_id, candidate["id"])]
         tested = client.post(f"{_ROOT}/candidates/{candidate['id']}/validate", headers=uh)
         assert tested.status_code == 200 and tested.json()["passed"] is True, tested.text[:300]
+        # M2-A：validate_rule_candidate 审计恰一行（actor=发起校验的 alice
+        # ——uh 头，rule_validation_service.py:437/:464；target=candidate_id）
+        with sqlite3.connect(env.account_db) as conn:
+            validate_rows = conn.execute(
+                "SELECT actor_id, target_id FROM account_audit "
+                "WHERE action='validate_rule_candidate'").fetchall()
+        assert validate_rows == [(env.alice_id, candidate["id"])]
         # M1 块 A：冻结+审批与执行器实际收集集合一致的基线（真实执行器
         # 探针跑一次发现收集集；同 tmp_path 下两次运行收集集一致）
         collected = _probe_collected_nodeids(env, candidate)
@@ -240,6 +256,14 @@ def test_full_regression_fail_closed_and_publish_stays_closed(
                                   "WHERE category='procurement'").fetchone()
             versions = conn.execute("SELECT COUNT(*) FROM rule_versions "
                                     "WHERE category='procurement'").fetchone()[0]
+            # M2-A：publish_rule_version 审计恰一行（actor=该管理员
+            # env.admin_id——rule_release.py:285 _audit(conn, actor["id"],
+            # ...)；target=发布落库的 version_id，即响应体 version_id 字段
+            # ——:287 返回体与 :285 审计同一变量）
+            publish_rows = conn.execute(
+                "SELECT actor_id, target_id FROM account_audit "
+                "WHERE action='publish_rule_version'").fetchall()
+        assert publish_rows == [(env.admin_id, pub_body["version_id"])]
         assert events == 1 and active[0] == 2 and versions >= 2, \
             "发布成功：事件/代次/版本行全落库"
 

@@ -1,5 +1,6 @@
 """Effective rule versions use an explicit database baseline, never mutable YAML pointers."""
 import hashlib
+from contextlib import closing
 
 import pytest
 
@@ -12,7 +13,7 @@ from tests.helpers import create_active_account
 
 def test_admin_imports_initial_version_once_and_reader_keeps_immutable_snapshot(tmp_path):
     accounts = AccountStore(tmp_path / "accounts.sqlite")
-    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
     token = accounts.login("admin", "testing-password-123")
     user = create_active_account(accounts, token, "alice", "用户", "alice-password-123", "user")
     user_token = accounts.login("alice", "alice-password-123")
@@ -21,6 +22,16 @@ def test_admin_imports_initial_version_once_and_reader_keeps_immutable_snapshot(
     with pytest.raises(AuthorizationError):
         versions.initialize(user_token, "procurement", raw)
     version = versions.initialize(token, "procurement", raw)
+    # M2-A：initialize_rule_version 审计行（actor=管理员 :74 _session，
+    # target=version_id :85）。上面的普通用户 initialize 被 AuthorizationError
+    # 拒绝（authenticate 在事务外 raise，rule_versions.py:65）——被拒路径
+    # 不落审计行；此处「恰有一行」在成功调用之后查询，同时证明被拒零落行
+    # （_connect 返回 Row——显式转元组再比较）
+    with closing(accounts._connect()) as conn:
+        rows = [tuple(row) for row in conn.execute(
+            "SELECT actor_id, target_id FROM account_audit "
+            "WHERE action='initialize_rule_version'")]
+    assert rows == [(admin["id"], version["id"])]
     assert version["sha256"] == hashlib.sha256(raw).hexdigest()
     assert version["actor_id"] != user["id"]
     snapshot = versions.current("procurement")

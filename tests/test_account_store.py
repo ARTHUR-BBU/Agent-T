@@ -40,6 +40,52 @@ def test_password_change_and_admin_reset_revoke_sessions(tmp_path):
     assert "change_password" in actions and "reset_password" in actions
 
 
+def test_login_success_and_failure_are_audited(tmp_path):
+    # M2-A：登录成败/建户/初始化的审计行——actor_id 与 target_id 逐行核实，
+    # 不许放宽成「action 存在即可」。actor/target 依据（account_store.py）：
+    # login_failed :273（actor=None，target=用户名对应账户 id——用户名不
+    # 存在时 target=None，本用例用存在的 alice 故 target=alice id）；
+    # login :282（actor=target=登录成功的账户 id）；create_user:{role} :223
+    # （actor=操作管理员，target=新建用户 id）；bootstrap :212（admin 自己）。
+    store = AccountStore(tmp_path / "accounts.sqlite")
+    admin = store.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = store.login("admin", "testing-password-123")
+    alice = create_active_account(store, admin_token, "alice", "用户", "alice-password-123", "user")
+
+    def audit_rows(action, actor_id=None):
+        # 裸 sqlite3.connect → 普通元组（不走 _connect 的 Row）
+        with sqlite3.connect(store.path) as conn:
+            if actor_id is None:
+                rows = conn.execute(
+                    "SELECT actor_id, target_id FROM account_audit WHERE action=?",
+                    (action,))
+            else:
+                rows = conn.execute(
+                    "SELECT actor_id, target_id FROM account_audit "
+                    "WHERE action=? AND actor_id=?", (action, actor_id))
+            return [tuple(row) for row in rows]
+
+    with pytest.raises(AuthenticationError):
+        store.login("alice", "wrong-password-999")
+    # login_failed 恰一行：alice 错口令一次（admin 未失败过）
+    assert audit_rows("login_failed") == [(None, alice["id"])]
+    # 夹具已产生**两行** alice 的 login 行：create_active_account 建号后
+    # 登录一次（tests/helpers.py:13 → account_store.py:282）+ change_password
+    # 内部重新认证又登录一次（account_store.py:325 → :282）——本用例此刻
+    # 尚未自己登录
+    before = audit_rows("login", alice["id"])
+    assert before == [(alice["id"], alice["id"])] * 2
+    store.login("alice", "alice-password-123")
+    # 本次登录恰新增一行（alice 合计三行，来源如上注释）
+    assert audit_rows("login", alice["id"]) == before + [(alice["id"], alice["id"])]
+    # admin 自己的成功登录也如实落行（同为 (id, id) 形态）
+    assert (admin["id"], admin["id"]) in audit_rows("login")
+    # create_user:user 精确匹配角色（alice 是 user——写错角色的实现在此必挂）
+    assert audit_rows("create_user:user") == [(admin["id"], alice["id"])]
+    # bootstrap 恰一行：admin 自举
+    assert audit_rows("bootstrap") == [(admin["id"], admin["id"])]
+
+
 def test_bad_password_change_does_not_hash_new_password(tmp_path, monkeypatch):
     from app.services import account_store
 
