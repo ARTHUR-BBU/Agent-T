@@ -240,11 +240,11 @@ class RuleReleaseService:
             # 施工卡B：恢复代次核验。代次 0（从未离线恢复）放行未盖章存量
             # 证据；代次 > 0 时金标、审核、完整回归三份证据的盖章必须存在且
             # 等于当前代次——错类型/缺失/代次不符一律拒绝（恢复后重新测试/
-            # 回归/审核才可发布）。诚实约束（阻断修复后更新）：完整回归结果
-            # 表**没有生产者**（实验成绩按独立审核裁定留在任务仓库
-            # result_evidence_json，不入正式成绩表）——
-            # complete_candidate_regression 生产者未接入，发布对真实完整
-            # 回归保持事实性关闭。发布查询保持**最新任意行原语义**（二次
+            # 回归/审核才可发布）。诚实约束（接线核实后更新）：完整回归结果
+            # 表的生产者是 app/services/rule_full_regression_service.py
+            # （写入点在其 INSERT INTO rule_full_regression_results）——
+            # 2026-11-17 实验接线，2026-11-23 硬门禁放开后可登记
+            # passed=1。发布查询保持**最新任意行原语义**（二次
             # 复核：按 scope 过滤是不必要放宽——晚写入异常行应使发布拒绝
             # 而非被忽略，原语义更严格，已恢复）。
             recovery_generation = self.validation.unlock_generation(conn)

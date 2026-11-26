@@ -11,13 +11,13 @@
 - ②清场不确定：run_state≠completed 或 timed_out/interrupted_descendants
   → `abandon_job` 持久废弃（未处置阻断，绝不 finish completed 解除），
   **零成绩行**；
-- ③**fail-closed 硬门禁**：当前依赖/环境文件级绑定未实现且前置未经
-  独立验收（M1 块 A：审批制 nodeid 基线已实现——本文件开始/记录两事
-  务均强制已审批基线前置，无基线拒绝启动、漂移持久废弃，见下）——
-  `_FULL_REGRESSION_TRUST_READY=False`（常量，前置清单在旁注），技术
-  条件全部满足也**不写 passed=1**；发布门禁（只认最新行 passed=1）原
-  样不动 → 发布保持事实性关闭。硬门禁是代码不是文档；前置全部实现
-  并验收后由代码改动开启，届时本文件其余核验原样生效；
+- ③**fail-closed 硬门禁**：`_FULL_REGRESSION_TRUST_READY` 已于
+  2026-11-23 经用户明确批准、由代码改动放开为 True——块 A 审批制
+  nodeid 基线（65a962e）与块 B 依赖/环境文件级绑定（012512f）均已
+  实现并独立验收（见常量旁注与
+  docs/acceptance-m1-trust-prerequisites-20261123.md）；放开前技术
+  条件全部满足也**不写 passed=1**；放开后本文件其余核验原样生效。
+  硬门禁是代码不是文档；
 - ④request_id 绑定去重：`rule_full_regression_requests`
   PRIMARY KEY(actor_id,request_id)+fingerprint——同号同参=幂等回放（
   返回既有 full_result_id，不重复运行），同号异参=422，运行中同号=409。

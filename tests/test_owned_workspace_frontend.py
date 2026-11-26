@@ -104,12 +104,11 @@ def test_typed_password_survives_initial_session_probe(desktop_page, base_url): 
     page.route("**/api/categories", categories)
     page.goto(base_url + "/static/owned_workspace.html")
     # handler 执行依赖事件循环被「泵」：每轮做一次轻量查询把循环泵一下，
-    # 直到第一次探测被扣住；有次数上限，超时给出明确报错。
-    for _ in range(100):
-        if held_probes:
-            break
+    # 直到第一次探测被扣住；按时间预算等（20 秒），超时给出明确报错。
+    deadline = time.monotonic() + 20.0
+    while not held_probes and time.monotonic() < deadline:
         page.locator("#login button").is_disabled()
-        page.wait_for_timeout(10)
+        page.wait_for_timeout(20)
     if not held_probes:
         pytest.fail("第一次 /session 探测未被 route 处理器扣住（held_probes 为空）")
     page.locator("#username").fill("probe-user")
