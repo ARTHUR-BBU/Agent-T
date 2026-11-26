@@ -387,9 +387,9 @@
 - **测试**：新测试 9 条——修复前 6 failed / 3 passed（7.36 秒），初版量法回装 2 failed / 7 passed，
   修正后 9 passed（8.71 秒）；定向回归 28 passed / 1 skipped（22.29 秒，跳=本机无 catdoc 的平台
   边界）；登录页模块 4 passed；ruff 全绿；pyright 15 errors（存量持平）
-- **门禁**（清单 31 个测试文件；串行、零负载；2026-11-26 08:36:20–09:22:04）：沙箱（候选注入 13
-  项）277 passed / 1 skipped（1358.31 秒），`GATE_VERDICT: PASS`；仓库 277 passed / 1 skipped
-  （1336.98 秒）。证据在仓库外 `agent-t-closure-home/gate8-evidence/`
+- **门禁**（清单 31 个测试文件；串行、零负载；2026-11-26 08:36:20–09:22:04）：沙箱（候选注入
+  `fe5172e7a1cf`，注入后检查项 13 条）277 passed / 1 skipped（1358.31 秒），`GATE_VERDICT: PASS`；
+  仓库 277 passed / 1 skipped（1336.98 秒）。证据在仓库外 `agent-t-closure-home/gate8-evidence/`
 - **运行兜底**：容器内存闸 512m、总额 768m（实测依据见日记第六十五章）；合法最大 Word（正文
   23MiB）解析峰值 155MiB 后被干净拒绝
 - **提交**：`980bf16`（5 个文件，+353/−22，本地提交、未推送）
