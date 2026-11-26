@@ -36,7 +36,15 @@
     show("export-actions", false); $("export-report").disabled = true;
   }
   function setSession(value) {
-    clearPrivate(); session = value && value.user && value.csrf_token ? value : null;
+    const next = value && value.user && value.csrf_token ? value : null;
+    // 只有会话真正变化时才清掉已输入的登录口令：启动会话探测可能慢于
+    // 用户输入或浏览器密码自动填充，「未登录→未登录」不是会话变化，
+    // 照旧清空会把刚填好的口令擦掉，点登录时浏览器校验发现密码为空，
+    // 静默拒绝提交，登录请求根本发不出去。
+    const changed = session !== next;
+    const typed = changed ? "" : $("password").value;
+    clearPrivate(); session = next;
+    if (!changed) $("password").value = typed;
     const user = session && session.user;
     $("identity").textContent = user ? `${user.display_name} · ${user.role === "admin" ? "管理员" : "普通用户"}` : "";
     show("login", !user); show("workspace", !!user && !user.must_change_password); show("logout", !!user);
@@ -310,7 +318,9 @@
   $("confirm-switch").addEventListener("click", () => confirm(true)); $("confirm-keep").addEventListener("click", () => confirm(false));
   $("confirm-cancel").addEventListener("click", () => $("confirm").close()); $("confirm").addEventListener("close", () => { pending = null; });
   $("new-review").addEventListener("click", () => { invalidateExport(); selection++; clearTimeout(timer); show("detail", false); show("upload-form", true); notice(""); });
-  if (channel) channel.onmessage = () => { setSession(null); notice("账户状态已在其他页面变化，请重新登录。"); };
+  // 其他标签页的账户变化广播 = 明确的会话事件：除 setSession 外还要清掉已输入的口令
+  // （setSession 只豁免「未登录→未登录」的启动探测，这条清场路径保持原样）
+  if (channel) channel.onmessage = () => { setSession(null); $("password").value = ""; notice("账户状态已在其他页面变化，请重新登录。"); };
   request("/session").then(setSession).catch((e) => { if (!e.stale) setSession(null); })
     .finally(() => { $("login").querySelector("button").disabled = false; });
 })();

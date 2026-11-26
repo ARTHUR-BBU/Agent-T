@@ -72,6 +72,85 @@ def test_confirmation_uses_session_bound_form_and_safe_text(desktop_page, base_u
     assert page.locator("#submit").is_disabled()
 
 
+def test_typed_password_survives_initial_session_probe(desktop_page, base_url):  # noqa: F811
+    """启动会话探测返回「未登录」不是会话变化：探测期间输入的口令必须保留，
+    否则点登录时浏览器校验发现密码为空，静默拒绝提交（登录请求发不出去）。"""
+    page = desktop_page
+    held_probes = []  # 第一次 /session 的 route 对象：扣住不 fulfill，模拟慢探测
+    login_calls = []
+    user = {"id": "probe", "display_name": "甲", "role": "user", "must_change_password": False}
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            if not held_probes:
+                held_probes.append(route)
+                return
+            route.fulfill(status=200, content_type="application/json", body="{}")
+        elif path == "/login":
+            login_calls.append(route.request.post_data or "")
+            body = {"user": user, "csrf_token": "test-token"}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+        elif path == "/logout":
+            route.fulfill(status=200, content_type="application/json", body="{}")
+        else:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"reviews": []}))
+
+    page.route("**/api/local-accounts/**", accounts)
+    def categories(route):
+        values = [{"id": "lease", "label": "租赁合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}}]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"categories": values}))
+
+    page.route("**/api/categories", categories)
+    page.goto(base_url + "/static/owned_workspace.html")
+    # handler 执行依赖事件循环被「泵」：每轮做一次轻量查询把循环泵一下，
+    # 直到第一次探测被扣住；有次数上限，超时给出明确报错。
+    for _ in range(100):
+        if held_probes:
+            break
+        page.locator("#login button").is_disabled()
+        page.wait_for_timeout(10)
+    if not held_probes:
+        pytest.fail("第一次 /session 探测未被 route 处理器扣住（held_probes 为空）")
+    page.locator("#username").fill("probe-user")
+    page.locator("#password").fill("probe-hold-password")
+    # 探测仍未返回：登录按钮必须还是禁用的
+    assert page.locator("#login button").is_disabled()
+    # 放行被扣住的探测：{} 表示未登录（与现有测试一致）
+    held_probes[0].fulfill(status=200, content_type="application/json", body="{}")
+    page.wait_for_function("() => !document.querySelector('#login button').disabled")
+    # 核心断言：探测返回「未登录」后，刚输入的口令不得被清空
+    assert page.locator("#password").input_value() == "probe-hold-password"
+    page.locator("#login button").click()
+    page.locator("#workspace").wait_for(state="visible")
+    assert [json.loads(body) for body in login_calls] == [{"username": "probe-user", "password": "probe-hold-password"}]
+    assert page.locator("#password").input_value() == ""
+    page.locator("#logout").click()
+    page.locator("#login").wait_for(state="visible")
+    assert page.locator("#password").input_value() == ""
+
+
+def test_account_change_broadcast_clears_typed_password(desktop_page, base_url):  # noqa: F811
+    """其他标签页的账户变化广播是明确的会话事件：已登出页面里已输入的口令必须清空。
+    「启动探测返回未登录不清口令」的豁免只属于启动探测，不得顺带放宽这条清场路径。"""
+    page = desktop_page
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        body = "{}" if path in ("/session", "/logout") else json.dumps({"reviews": []})
+        route.fulfill(status=200, content_type="application/json", body=body)
+
+    page.route("**/api/local-accounts/**", accounts)
+    page.goto(base_url + "/static/owned_workspace.html")
+    page.wait_for_function("() => !document.querySelector('#login button').disabled")
+    page.locator("#password").fill("typed-before-broadcast")
+    # 同名频道的另一个订阅者（模拟其他标签页）广播「账户状态已变化」
+    page.evaluate("() => new BroadcastChannel('agent-t-account-session').postMessage('changed')")
+    page.wait_for_function("() => document.querySelector('#message').textContent.includes('其他页面变化')")
+    assert page.locator("#password").input_value() == ""
+    assert page.locator("#login").is_visible()
+
+
 def test_real_account_mode_upload_from_browser(pw_browser, tmp_path):  # noqa: F811
     from app.services.account_store import AccountStore
     from app.services.owned_review_store import OwnedReviewStore
