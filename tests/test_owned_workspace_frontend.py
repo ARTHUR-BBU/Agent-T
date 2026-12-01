@@ -1,0 +1,352 @@
+"""Browser checks for the opt-in account workspace with synthetic contracts."""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.request
+
+import pytest
+
+pytest.importorskip("playwright")
+from playwright.sync_api import expect  # noqa: E402
+from tests.test_frontend_e2e import base_url, desktop_page, pw_browser, _free_port  # noqa: E402,F401
+
+_ADMIN = {"id": "admin", "username": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}
+_USER = {"id": "u1", "username": "alice", "display_name": "甲", "role": "user", "must_change_password": False}
+_FORMAL_NOTICE = "试运行提示：多人账户隔离仍在验收中，请暂勿上传真实合同；「问答」与「修改建议」暂未开放。"
+_EMPTY_HISTORY_HINT = "还没有审查记录，上传第一份合同后会显示在这里。"
+
+
+def _open_workspace(page, base: str) -> None:
+    """（重新）加载工作台静态页。同 URL 再 goto 可能被浏览器折叠成同文档导航，
+    这里固定补一次 reload，保证每次都走完整启动（会话探测 → 分类加载）。"""
+    page.goto(base + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    page.reload(wait_until="domcontentloaded")
+
+
+def _stub_accounts(page, session_user) -> None:
+    """/api/local-accounts/** 桩：/session 回给定身份（None=未登录），其余回空列表。"""
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": session_user}
+        else:
+            body = {"reviews": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+    page.route("**/api/local-accounts/**", accounts)
+
+
+def test_confirmation_uses_session_bound_form_and_safe_text(desktop_page, base_url):  # noqa: F811
+    page = desktop_page
+    uploads = []
+    category_calls = []
+    user = {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body, status = {}, 200
+        elif path == "/login":
+            body, status = {"user": user, "csrf_token": "test-token"}, 200
+        elif path == "/contracts/upload":
+            uploads.append((route.request.headers.get("x-csrf-token"), route.request.post_data or ""))
+            if len(uploads) == 1:
+                body = {"status": "category_confirm", "suggested_category": "lease", "summary": "<img src=x onerror=alert(1)>", "confirmation_token": "ticket"}
+            else:
+                body = {"status": "uploaded", "review_id": "one"}
+            status = 200
+        elif path == "/contracts/one":
+            body, status = {"filename": "<b>合同</b>", "status": "done", "precheck": {"performed": False, "skip_reason": "disabled"}, "items": [{"name": "<img src=x>", "status": "pass", "note": "测试"}]}, 200
+        else:
+            body, status = {"reviews": []}, 200
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", accounts)
+    def categories(route):
+        category_calls.append(1)
+        values = [
+            {"id": "procurement", "label": "采购合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}},
+            {"id": "lease", "label": "租赁合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}},
+        ] if len(category_calls) == 1 else []
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"categories": values}))
+
+    page.route("**/api/categories", categories)
+    page.goto(base_url + "/static/owned_workspace.html")
+    page.locator("#username").fill("alice")
+    page.locator("#password").fill("test-password")
+    page.locator("#login button").click()
+    page.locator("#category option").first.wait_for(state="attached")
+    page.locator("#text").fill("虚构合同")
+    page.locator("#submit").click()
+    page.locator("#confirm").wait_for(state="visible")
+    assert page.locator("#confirm-summary img").count() == 0
+    page.locator("#confirm-switch").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    assert page.locator("#detail-title").inner_text() == "<b>合同</b>"
+    assert page.locator("#items img").count() == 0
+    assert "未执行预审" in page.locator("#detail-precheck").inner_text()
+    assert [item[0] for item in uploads] == ["test-token", "test-token"]
+    assert 'name="confirmation_token"' in uploads[1][1] and 'name="stance"' not in uploads[1][1]
+    page.locator("#logout").click()
+    page.locator("#login").wait_for(state="visible")
+    page.locator("#password").fill("test-password")
+    page.locator("#login button").click()
+    page.get_by_text("没有可用的合同类型，请检查规则基线。").wait_for()
+    assert page.locator("#category option").count() == 0
+    assert page.locator("#submit").is_disabled()
+
+
+def test_typed_password_survives_initial_session_probe(desktop_page, base_url):  # noqa: F811
+    """启动会话探测返回「未登录」不是会话变化：探测期间输入的口令必须保留，
+    否则点登录时浏览器校验发现密码为空，静默拒绝提交（登录请求发不出去）。"""
+    page = desktop_page
+    held_probes = []  # 第一次 /session 的 route 对象：扣住不 fulfill，模拟慢探测
+    login_calls = []
+    user = {"id": "probe", "display_name": "甲", "role": "user", "must_change_password": False}
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            if not held_probes:
+                held_probes.append(route)
+                return
+            route.fulfill(status=200, content_type="application/json", body="{}")
+        elif path == "/login":
+            login_calls.append(route.request.post_data or "")
+            body = {"user": user, "csrf_token": "test-token"}
+            route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+        elif path == "/logout":
+            route.fulfill(status=200, content_type="application/json", body="{}")
+        else:
+            route.fulfill(status=200, content_type="application/json", body=json.dumps({"reviews": []}))
+
+    page.route("**/api/local-accounts/**", accounts)
+    def categories(route):
+        values = [{"id": "lease", "label": "租赁合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}}]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"categories": values}))
+
+    page.route("**/api/categories", categories)
+    page.goto(base_url + "/static/owned_workspace.html")
+    # handler 执行依赖事件循环被「泵」：每轮做一次轻量查询把循环泵一下，
+    # 直到第一次探测被扣住；按时间预算等（20 秒），超时给出明确报错。
+    deadline = time.monotonic() + 20.0
+    while not held_probes and time.monotonic() < deadline:
+        page.locator("#login button").is_disabled()
+        page.wait_for_timeout(20)
+    if not held_probes:
+        pytest.fail("第一次 /session 探测未被 route 处理器扣住（held_probes 为空）")
+    page.locator("#username").fill("probe-user")
+    page.locator("#password").fill("probe-hold-password")
+    # 探测仍未返回：登录按钮必须还是禁用的
+    assert page.locator("#login button").is_disabled()
+    # 放行被扣住的探测：{} 表示未登录（与现有测试一致）
+    held_probes[0].fulfill(status=200, content_type="application/json", body="{}")
+    page.wait_for_function("() => !document.querySelector('#login button').disabled")
+    # 核心断言：探测返回「未登录」后，刚输入的口令不得被清空
+    assert page.locator("#password").input_value() == "probe-hold-password"
+    page.locator("#login button").click()
+    page.locator("#workspace").wait_for(state="visible")
+    assert [json.loads(body) for body in login_calls] == [{"username": "probe-user", "password": "probe-hold-password"}]
+    assert page.locator("#password").input_value() == ""
+    page.locator("#logout").click()
+    page.locator("#login").wait_for(state="visible")
+    assert page.locator("#password").input_value() == ""
+
+
+def test_account_change_broadcast_clears_typed_password(desktop_page, base_url):  # noqa: F811
+    """其他标签页的账户变化广播是明确的会话事件：已登出页面里已输入的口令必须清空。
+    「启动探测返回未登录不清口令」的豁免只属于启动探测，不得顺带放宽这条清场路径。"""
+    page = desktop_page
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        body = "{}" if path in ("/session", "/logout") else json.dumps({"reviews": []})
+        route.fulfill(status=200, content_type="application/json", body=body)
+
+    page.route("**/api/local-accounts/**", accounts)
+    page.goto(base_url + "/static/owned_workspace.html")
+    page.wait_for_function("() => !document.querySelector('#login button').disabled")
+    page.locator("#password").fill("typed-before-broadcast")
+    # 同名频道的另一个订阅者（模拟其他标签页）广播「账户状态已变化」
+    page.evaluate("() => new BroadcastChannel('agent-t-account-session').postMessage('changed')")
+    page.wait_for_function("() => document.querySelector('#message').textContent.includes('其他页面变化')")
+    assert page.locator("#password").input_value() == ""
+    assert page.locator("#login").is_visible()
+
+
+def test_real_account_mode_upload_from_browser(pw_browser, tmp_path):  # noqa: F811
+    from app.services.account_store import AccountStore
+    from app.services.owned_review_store import OwnedReviewStore
+    from app.services.rule_snapshot import capture_rule_snapshot
+    from app.services.rule_versions import RuleVersionStore
+    from app.services.store import ReviewStore
+    from tests.helpers import create_active_account
+
+    path = tmp_path / "accounts.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    OwnedReviewStore(accounts, ReviewStore(str(path)))
+    RuleVersionStore(accounts).initialize(admin, "procurement", capture_rule_snapshot("procurement").config_bytes)
+    port = _free_port()
+    env = {k: v for k, v in os.environ.items() if k not in ("DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY", "XAI_API_KEY", "GROK_API_KEY")}
+    env.update(OWNED_LLM_EXECUTION="1", ACCOUNT_LOCAL_ENABLED="1", ACCOUNT_DB_PATH=str(path), STORE_DB_PATH=str(tmp_path / "shared.sqlite"),
+               RULE_EXECUTION_DB_TRIAL="1", CONTRACT_ACCOUNT_READ_TRIAL="1", CONTRACT_ACCOUNT_UPLOAD_TRIAL="1", PRECHECK_ENABLED="false",
+               QUALITY_ENABLED="false", OBJECTIONS_ENABLED="false", RATE_LIMIT_UPLOAD_PER_MINUTE="0", PYTHONIOENCODING="utf-8")
+    proc = subprocess.Popen([sys.executable, "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port), "--log-level", "warning"], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    url = f"http://127.0.0.1:{port}"
+    context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
+    try:
+        deadline = time.time() + 45
+        while True:
+            try:
+                with urllib.request.urlopen(url + "/health", timeout=1):
+                    break
+            except OSError:
+                if time.time() >= deadline:
+                    pytest.fail("server did not start")
+                time.sleep(.2)
+        page = context.new_page()
+        page.goto(url)
+        page.locator("#username").fill("alice")
+        page.locator("#password").fill("alice-password-123")
+        page.locator("#login button").click()
+        page.locator("#category option").first.wait_for(state="attached")
+        page.locator("#text").fill("虚构采购合同：甲方向乙方购买设备，价款为一万元。")
+        page.locator("#submit").click()
+        page.locator("#detail-status").get_by_text("审查已完成").wait_for(timeout=30000)
+        assert page.locator("#items .owned-item").count() > 0
+        assert "未执行预审" in page.locator("#detail-precheck").inner_text()
+        page.locator("#logout").click()
+        page.locator("#login").wait_for(state="visible")
+        assert page.locator("#items .owned-item").count() == 0
+        assert page.locator("#text").input_value() == ""
+        assert not (tmp_path / "shared.sqlite").exists()
+    finally:
+        context.close()
+        proc.terminate()
+        proc.wait(timeout=15)
+
+
+# —— R6：账户版「转正 + 人性化」——工作台侧 ————————————————
+
+def test_categories_503_guides_admin_to_initialize_and_user_to_contact_admin(pw_browser, base_url):  # noqa: F811
+    """/api/categories 在规则基线未初始化时回 503 + 试验头（服务器实测口径）。
+    工作台按身份给可执行的下一步：管理员 → 指到「规则管理 → 初始化基线」；
+    普通用户 → 请联系管理员；非该口径的失败（500 无试验头）维持原文案。
+
+    用自有 page：503/500 响应会在浏览器 console 产生**预期内**的资源加载
+    错误，desktop_page 夹具的「零 console error」守护会误报；此处只放行
+    这两类状态码的资源错误，其余任何 JS/资源错误一律断言失败。"""
+    context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
+    page = context.new_page()
+    console_errors = []
+    page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: console_errors.append("pageerror: " + str(e)))
+    state = {"user": _ADMIN, "status": 503, "trial_header": True}
+
+    def categories(route):
+        headers = {"X-Rule-Execution-Trial": "database_test"} if state["trial_header"] else {}
+        detail = "试验规则暂不可用，请检查本机基线" if state["status"] == 503 else "服务器内部错误"
+        route.fulfill(status=state["status"], content_type="application/json", headers=headers,
+                      body=json.dumps({"detail": detail}, ensure_ascii=False))
+
+    page.route("**/api/categories", categories)
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": state["user"]}
+        else:
+            body = {"reviews": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", accounts)  # 身份随 state 变（每次重新加载时取当次值）
+    try:
+        message = page.locator("#message")
+
+        def reopen() -> None:
+            _open_workspace(page, base_url)
+
+        # ① 管理员：指到规则管理的初始化入口
+        reopen()
+        expect(message).to_contain_text("规则尚未初始化", timeout=15000)
+        expect(message).to_contain_text("「规则管理 → 初始化基线」")
+
+        # ② 普通用户：不给管理员专用入口，只说联系管理员
+        state["user"] = _USER
+        reopen()
+        expect(message).to_contain_text("请联系管理员初始化规则基线", timeout=15000)
+        assert "规则尚未初始化" not in message.inner_text()
+
+        # ③ 500 且无试验头：不属于「基线未初始化」口径，维持原文案
+        state["status"], state["trial_header"] = 500, False
+        reopen()
+        expect(message).to_have_text("合同类型不可用，请刷新后重试。", timeout=15000)
+    finally:
+        context.close()
+    allowed = ("Failed to load resource: the server responded with a status of 503",
+               "Failed to load resource: the server responded with a status of 500")
+    unexpected = [text for text in console_errors if not text.startswith(allowed)]
+    assert unexpected == [], f"出现预期外的前端错误：{unexpected}"
+
+
+def test_workspace_copy_is_formal_and_links_point_to_management(desktop_page, base_url):  # noqa: F811
+    """工作台文案「转正」：标题/提示条/占位符不带「试用/试验」字样，如实提示
+    保留一句；顶栏两个入口直达管理页对应对话框（#account / #rules）。"""
+    page = desktop_page
+    _stub_accounts(page, None)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": [
+            {"id": "lease", "label": "租赁合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性"}}}]},
+            ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => !document.querySelector('#login button').disabled")
+
+    assert page.title() == "合同审查"
+    account_link, rules_link = page.locator("#link-account"), page.locator("#link-rules")
+    expect(account_link).to_have_text("我的账户")
+    assert "/account-management#account" in account_link.get_attribute("href")
+    expect(rules_link).to_have_text("规则管理")
+    assert "/account-management#rules" in rules_link.get_attribute("href")
+    # 登录表单页两个入口都可见（未登录也能找到管理页）
+    expect(account_link).to_be_visible()
+    expect(rules_link).to_be_visible()
+
+    expect(page.locator(".owned-notice")).to_have_text(_FORMAL_NOTICE)
+    content = page.content()
+    for word in ("试用", "试验", "已停用"):
+        assert word not in content, f"工作台页面不得再出现「{word}」字样"
+    assert page.locator("#login").get_by_text("首次登录需在").count() == 0, (
+        "登录表单不再内置「首次登录需在…修改临时密码」脚注（改由会话状态动态提示）")
+    assert page.locator("#text").get_attribute("placeholder") == "粘贴合同正文"
+
+
+def test_empty_history_shows_friendly_hint(desktop_page, base_url):  # noqa: F811
+    """/contracts 空列表 → 侧栏显示一行空态说明（而非空白）。"""
+    page = desktop_page
+    _stub_accounts(page, _USER)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": []}, ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    history = page.locator("#history")
+    expect(history).to_contain_text("还没有审查记录", timeout=15000)
+    assert history.inner_text() == _EMPTY_HISTORY_HINT
+    assert page.locator("#history .owned-history-item").count() == 0
+
+
+def test_must_change_password_notice_points_to_my_account(desktop_page, base_url):  # noqa: F811
+    """临时密码会话：顶部提示直接指到顶栏「我的账户」→「修改自己的密码」。"""
+    page = desktop_page
+    _stub_accounts(page, dict(_USER, must_change_password=True))
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": []}, ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    expect(page.locator("#message")).to_have_text(
+        "首次登录请先修改密码：点右上角「我的账户」，在「修改自己的密码」里完成。", timeout=15000)
+    assert page.locator("#workspace").is_hidden()
