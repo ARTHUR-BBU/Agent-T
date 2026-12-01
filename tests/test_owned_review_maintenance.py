@@ -768,6 +768,7 @@ def test_fk_scan_truncation_reported_at_cap(jobs, monkeypatch, caplog):  # noqa:
 
 
 # ---- FB-11：巡检把「新库还没开张」当预期态，不再每 30 秒刷 ERROR ----
+# ---- FB-20（2026-12-01）：「库文件不存在」同属未开张预期态（翻转 t2）----
 
 def _fresh_account_db(tmp_path):
     """新建只有账户表的库（reviews/owned_review_jobs 要等首次上传才建）。
@@ -814,18 +815,215 @@ def test_run_reports_uninitialized_db_once_as_warning(tmp_path, monkeypatch, cap
     assert "等待首次上传" in warnings[0].getMessage()
 
 
-def test_run_keeps_erroring_every_round_for_missing_database(tmp_path, monkeypatch, caplog):
-    """FB-11 t2：库文件不存在仍是真故障——照旧每轮 ERROR「账户任务恢复失败」。"""
+def test_run_reports_missing_db_once_as_warning_then_silent(tmp_path, monkeypatch, caplog):
+    """FB-20 t2（翻转 FB-11 t2 语义；codex 复核轮修订）：账户库文件不存在
+    = 新部署未建管理员的预期态——同一连续状态只提示一次 **WARNING**
+    （部署同款 uvicorn 默认日志栈的 lastResort 只放行 WARNING+，INFO 对
+    运维不可见——见 test_missing_db_notice_visible_under_uvicorn_default_
+    logging_stack），文案「账户库尚未初始化，等待创建首位管理员」。
+    recover_once 的 fail-closed 抛出契约不变（t3 原样）。"""
     import logging
     missing = tmp_path / "missing.sqlite"
     monkeypatch.setattr(maintenance, "_database_path", lambda: missing)
-    with caplog.at_level(logging.ERROR, logger="app.services.owned_review_maintenance"):
+    with caplog.at_level(logging.WARNING, logger="app.services.owned_review_maintenance"):
         _run_loop_for(0.3, monkeypatch)
-    errors = [r for r in caplog.records
-              if r.name == "app.services.owned_review_maintenance"
-              and r.levelno == logging.ERROR]
-    assert len(errors) >= 2, "真故障必须每轮上报"
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    warnings = [r for r in records if r.levelno == logging.WARNING]
+    assert errors == [], "未开张预期态不得按 ERROR 刷屏（假警报淹真警报）"
+    assert len(warnings) == 1, "同一连续状态只提示一次"
+    assert "账户库尚未初始化" in warnings[0].getMessage()
+    assert "等待创建首位管理员" in warnings[0].getMessage()
+
+
+def test_db_lost_after_being_seen_is_real_fault_not_silenced(
+        jobs, monkeypatch, caplog):  # noqa: F811 —— jobs 夹具按参数名注入
+    """FB-20 对照 B（codex 要求的真实路径对照）：运行中已见过可用库、
+    之后库不可达 = 数据丢失事故——每轮 ERROR 带原文，绝不静默。
+    第一轮走**真实** recover_once（jobs 夹具的完整库）；成功后把巡检
+    指向一个真实不存在的路径（Windows 上夹具实例仍持库句柄、删除会被
+    拒，故用路径切换；「不存在」的判定与异常文本 100% 来自真实文件
+    系统检查，不 mock 异常）。"""
+    import logging
+
+    accounts, _owned, _service, _admin, _alice_user, _alice, _bob = jobs
+    lost_path = accounts.path.parent / "lost-after-shutdown.sqlite"
+    assert not lost_path.exists()
+    # 第一轮原路径（jobs 夹具的完整库）——不 patch 的话真实 _database_path
+    # 会读无效的 ACCOUNT_DB_PATH 环境变量抛 HTTPException（503），盖掉被测面
+    monkeypatch.setattr(maintenance, "_database_path", lambda: accounts.path)
+    monkeypatch.setattr(maintenance, "ReviewStore", lambda _path: _owned.reviews)
+    real_recover = maintenance.recover_once
+    state = {"seen": False}
+
+    def recover_once_with_loss():
+        if not state["seen"]:
+            result = real_recover()  # 真实成功轮：原路径库完整
+            state["seen"] = True
+            # 运行中库「消失」：切到真实不存在的路径，后续轮由真实
+            # 文件检查抛出预期态原文
+            monkeypatch.setattr(maintenance, "_database_path",
+                                lambda: lost_path)
+            return result
+        return real_recover()  # 真实「不存在」检查路径
+
+    monkeypatch.setattr(maintenance, "recover_once", recover_once_with_loss)
+    with caplog.at_level(logging.INFO, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.5, monkeypatch)
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    quiet = [r for r in records if r.levelno in (logging.INFO, logging.WARNING)]
+    assert len(errors) >= 2, "库丢失是真故障，必须每轮上报"
+    assert all("账户数据库不存在" in r.getMessage() for r in errors), \
+        "丢失轮的 ERROR 必须带真实原文"
+    assert quiet == [], "见库后丢失不得进入未开张静默"
+
+
+def test_db_lost_after_admin_created_but_not_opened_is_real_fault(
+        tmp_path, monkeypatch, caplog):
+    """FB-20 漏报窗口（codex 复核二·真实路径对照）：首位管理员已建、
+    还没上传第一份合同（_NOT_INITIALIZED 态）时巡检已打开过账户库——
+    此时库丢失 = 管理员账号一并丢失，必须 ERROR，不得再提示「等待创建
+    首位管理员」误导重复初始化。第一轮走**真实** recover_once（
+    _fresh_account_db：有账户表、无审查表），随后切到真实不存在路径。"""
+    import logging
+
+    accounts = _fresh_account_db(tmp_path)
+    lost_path = accounts.path.parent / "lost-after-bootstrap.sqlite"
+    assert not lost_path.exists()
+    monkeypatch.setattr(maintenance, "_database_path", lambda: accounts.path)
+    real_recover = maintenance.recover_once
+    state = {"seen": False}
+
+    def recover_once_with_loss():
+        if not state["seen"]:
+            state["seen"] = True
+            try:
+                # 真实「有账户表、无审查表」轮：抛 _NOT_INITIALIZED 原文
+                return real_recover()
+            finally:
+                # 该态已证明库存在（管理员在里面）——此后按丢失真故障处理
+                monkeypatch.setattr(maintenance, "_database_path",
+                                    lambda: lost_path)
+        return real_recover()  # 真实「不存在」检查路径
+
+    monkeypatch.setattr(maintenance, "recover_once", recover_once_with_loss)
+    with caplog.at_level(logging.INFO, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.5, monkeypatch)
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    warnings = [r for r in records if r.levelno == logging.WARNING]
+    assert len(errors) >= 2, "管理员已建后的库丢失是真故障，必须每轮上报"
+    assert all("账户数据库不存在" in r.getMessage() for r in errors), \
+        "丢失轮 ERROR 必须带真实原文"
+    assert len(warnings) == 1, "「等待创建首位管理员」只允许在丢失前提示一次"
+    assert "等待首次上传" in warnings[0].getMessage()
+
+
+def test_directory_at_db_path_is_real_fault_not_silenced(tmp_path, monkeypatch, caplog):
+    """FB-20 反例（codex）：账户库路径指向**目录** = 配置错误（正常运行
+    不会把目录当数据库）——recover_once 单独抛非预期态原文，run 循环里
+    必须每轮 ERROR，不进任何静默分支。"""
+    import logging
+    as_dir = tmp_path / "account-dir"
+    as_dir.mkdir()
+    monkeypatch.setattr(maintenance, "_database_path", lambda: as_dir)
+    with pytest.raises(RuntimeError, match="路径配置的是目录"):
+        maintenance.recover_once()
+    with caplog.at_level(logging.INFO, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.3, monkeypatch)
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    quiet = [r for r in records if r.levelno in (logging.INFO, logging.WARNING)]
+    assert len(errors) >= 2, "配置错误必须每轮上报"
+    assert quiet == [], "配置错误不得进入预期态静默"
+
+
+@pytest.mark.parametrize("message", [
+    "账户数据库不存在（路径：/data/account.sqlite）",  # 带后缀——全等判定不放行
+    "账户数据库文件不存在",                            # 换措辞
+    "账户数据库 不存在",                               # 插空格
+])
+def test_missing_db_lookalike_messages_stay_error(message, monkeypatch, caplog):
+    """FB-20 反例：库不存在的预期态只认 recover_once 前置检查那一句原文
+    （类型 + 全等，不用子串）——带后缀/换措辞/插空格的相近消息是真故障，
+    照旧每轮 ERROR，不得被静默吞掉。"""
+    import logging
+
+    def lookalike():
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(maintenance, "recover_once", lookalike)
+    with caplog.at_level(logging.INFO, logger="app.services.owned_review_maintenance"):
+        _run_loop_for(0.3, monkeypatch)
+    records = [r for r in caplog.records
+               if r.name == "app.services.owned_review_maintenance"]
+    errors = [r for r in records if r.levelno == logging.ERROR]
+    quiet = [r for r in records if r.levelno in (logging.INFO, logging.WARNING)]
+    assert len(errors) >= 2, "相近字样的真故障必须每轮上报"
     assert all("账户任务恢复失败" in r.getMessage() for r in errors)
+    assert quiet == [], "相近字样不得被当成预期态静默"
+
+
+def test_missing_db_notice_reaches_stderr_under_uvicorn_stack(tmp_path):
+    """FB-20 复核项（codex 复核二）：部署同款日志可见性必须在**独立子
+    进程**实测——pytest 主进程 dictConfig 会污染同进程其它测试，且只查
+    级别开关不算「运维看得到」。子进程内按部署同款初始化（uvicorn 默认
+    LOGGING_CONFIG；应用内无任何 logging 配置），真跑巡检循环，断言
+    「账户库尚未初始化，等待创建首位管理员」**实际写到了进程 stderr**
+    （容器日志的真实采集面），且恰一次、无「账户任务恢复失败」假警报。
+    若未来有人把级别降回 INFO，本测试的红就是那次回归。"""
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    script = tmp_path / "uvicorn_stack_probe.py"
+    script.write_text(
+        "import asyncio, logging, logging.config, sys\n"
+        "from uvicorn.config import LOGGING_CONFIG\n"
+        "logging.config.dictConfig(LOGGING_CONFIG)  # 部署同款初始化\n"
+        "sys.path.insert(0, r\"{}\")\n"
+        "from app.services import owned_review_maintenance as maintenance\n"
+        "maintenance._INTERVAL_SECONDS = 0.01  # 子进程内直接调小，多轮快跑\n"
+        "async def main():\n"
+        "    stop = asyncio.Event()\n"
+        "    async def _stop():\n"
+        "        await asyncio.sleep(0.3)\n"
+        "        stop.set()\n"
+        "    stopper = asyncio.ensure_future(_stop())\n"
+        "    await maintenance.run(stop)\n"
+        "    await stopper\n"
+        "asyncio.run(main())\n"
+        "print('PROBE-EXIT-OK')\n".format(root),
+        encoding="utf-8")
+    # 部署同款 env：ACCOUNT_DB_PATH 已配置（绝对路径）但库文件尚未创建
+    # ——正是 FB-20 的真实场景。真实 _database_path 读该 env 返回路径，
+    # recover_once 走「不存在」检查抛预期态原文（不 mock 任何函数）
+    missing = tmp_path / "missing.sqlite"
+    proc = subprocess.run(
+        [sys.executable, "-X", "utf8", str(script), str(missing)],
+        cwd=str(root), capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=60, check=False,
+        env={**os.environ, "PYTHONIOENCODING": "utf-8",
+             "ACCOUNT_DB_PATH": str(missing)})
+    assert "PROBE-EXIT-OK" in proc.stdout, \
+        f"子进程未跑完（stderr 尾部：{proc.stderr[-300:]}）"
+    stderr = proc.stderr
+    notice = [line for line in stderr.splitlines()
+              if "等待创建首位管理员" in line]
+    assert len(notice) == 1, (
+        f"提示必须实际写到 stderr 且恰一次；实测 {len(notice)} 条\n"
+        f"stderr 尾部：{stderr[-500:]}")
+    # 行真正出现在 stderr 即级别可见性的实证：lastResort（WARNING 阈值）
+    # 输出裸消息无级别前缀——若有人把级别降回 INFO，这行根本不会出现
+    assert not any("账户任务恢复失败" in line
+                   for line in stderr.splitlines()), "未开张态不得有假警报"
 
 
 def test_recover_once_still_raises_for_uninitialized_database(tmp_path, monkeypatch):

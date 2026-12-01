@@ -35,7 +35,18 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         AccountStore(path).bootstrap_admin(args.username, args.name, password)
-    except (AuthorizationError, ValueError, OSError) as exc:
+    except AuthorizationError as exc:
+        print(f"初始化失败：{exc}", file=sys.stderr)
+        return 1
+    except RuntimeError as exc:
+        # FB-21（2026-12-01，codex 复核轮）：AccountStore 构造期的
+        # RuntimeError 来源不止结构问题——还包括配置路径不一致（
+        # account_store.py:108/:111）与旧版库需迁移（:120）。统一开头
+        # 不窄化成因，保留原始原因供转给维护人员
+        print("初始化未完成，请将下面的原因转给维护人员：", file=sys.stderr)
+        print(f"    {exc}", file=sys.stderr)
+        return 1
+    except (ValueError, OSError) as exc:
         print(f"初始化失败：{exc}", file=sys.stderr)
         return 1
     print("本机账户试验的管理员已创建；现有合同接口尚未接入个人权限。")

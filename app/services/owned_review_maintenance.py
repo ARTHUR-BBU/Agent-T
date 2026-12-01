@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 _LIMIT = 100
 _INTERVAL_SECONDS = 30
 _NOT_INITIALIZED = "账户数据库尚未初始化"
+# FB-20（2026-12-01）：recover_once 前置检查「库文件不存在」的那句原文
+# ——新部署未建管理员时的预期态，与 _NOT_INITIALIZED 同类（判定只认
+# 类型 + 全等，字样相近的变体是真故障，见 run 的注释与测试反例）
+_DB_MISSING = "账户数据库不存在"
 
 
 def enabled() -> bool:
@@ -31,8 +35,12 @@ def enabled() -> bool:
 def recover_once() -> tuple[int, int]:
     """Reconcile first: an interrupted outbound request has an unknown outcome."""
     path = _database_path()
+    if path.is_dir():
+        # 与「不存在」区分：路径指向目录=配置错误（正常运行不会把目录
+        # 变成数据库），永远按真故障处理，绝不进预期态静默
+        raise RuntimeError("账户数据库路径配置的是目录，不是文件")
     if not path.is_file():
-        raise RuntimeError("账户数据库不存在")
+        raise RuntimeError(_DB_MISSING)
     with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
         names = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     if not {"account_users", "account_sessions", "reviews", "owned_review_jobs"}.issubset(names):
@@ -130,26 +138,51 @@ def recover_once() -> tuple[int, int]:
 
 
 async def run(stop: asyncio.Event) -> None:
-    # FB-11：「尚未初始化」（新库还没开张）是预期态——同一连续状态只提示
-    # 一次 WARNING，状态解除（某轮成功或出现别的异常）后再次出现才重新
-    # 提示；「数据库不存在」和其它一切异常照旧每轮 ERROR。
+    # FB-11 + FB-20（2026-12-01，codex 复核轮修订）：两种「新部署未开张」
+    # 预期态——同一连续状态只提示一次 WARNING（部署同款 uvicorn 默认日志
+    # 栈的 lastResort 只放行 WARNING 及以上，INFO 对运维不可见），状态解
+    # 除（某轮成功或出现别的异常）后再次出现才重新提示。判定只认
+    # recover_once 前置检查的**原文**（类型 + 全等，不用子串）：字样相近
+    # 的变体、路径指向目录、以及「曾见过库（含开张成功轮与「有账户表无
+    # 审查表」态——后者库里已有管理员账号）之后库又消失」都是真故障，
+    # 照旧每轮 ERROR。
     not_initialized_reported = False
+    db_missing_reported = False
+    ever_had_db = False
     while not stop.is_set():
         delay = _INTERVAL_SECONDS
         try:
             attempts, stale = await asyncio.to_thread(recover_once)
             not_initialized_reported = False
+            db_missing_reported = False
+            ever_had_db = True
             if attempts == _LIMIT or stale == _LIMIT:
                 delay = 1
         except Exception as exc:
-            # 只认前置检查那一句原文（类型 + 全等）：字样相近的其它
-            # RuntimeError（如 OwnedReviewJobs 的「账户合同数据库尚未初始化」）是真故障
+            # 只认前置检查那两句原文（类型 + 全等）：字样相近的其它
+            # RuntimeError（如 OwnedReviewJobs 的「账户合同数据库尚未初始化」、
+            # 带路径后缀的「不存在（路径：…）」）是真故障
             if isinstance(exc, RuntimeError) and str(exc) == _NOT_INITIALIZED:
+                # 该态=库文件存在且已被本轮打开核验过（有账户表、无审查
+                # 表）——同样构成「见过库」：此后库丢失意味着管理员账号
+                # 一并丢失，必须按真故障 ERROR，不得再提示「等待创建首
+                # 位管理员」误导重复初始化（codex 复核二）
+                ever_had_db = True
                 if not not_initialized_reported:
                     not_initialized_reported = True
                     logger.warning("账户数据库尚未初始化：尚无审查任务，等待首次上传")
+            elif isinstance(exc, RuntimeError) and str(exc) == _DB_MISSING:
+                if ever_had_db:
+                    # 曾见过可用库后库又消失=真故障（数据丢失事故），
+                    # 每轮 ERROR 且带原文，绝不静默
+                    not_initialized_reported = False
+                    logger.error("账户任务恢复失败：%s：%s", type(exc).__name__, exc)
+                elif not db_missing_reported:
+                    db_missing_reported = True
+                    logger.warning("账户库尚未初始化，等待创建首位管理员")
             else:
                 not_initialized_reported = False
+                db_missing_reported = False
                 logger.error("账户任务恢复失败：%s", type(exc).__name__)
         try:
             await asyncio.wait_for(stop.wait(), timeout=delay)

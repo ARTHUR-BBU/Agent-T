@@ -7,3 +7,9 @@
 fixtures-tisvc/*.txt -text -whitespace
 # fixtures-classification/ 同规（B2-3 分类金标语料，生产同构提取逐字节证据）
 fixtures-classification/*.txt -text -whitespace
+# scripts/launch-kit/*.bat 是 GBK+CRLF 交付产物（GBK 字节 + CRLF 是
+# Windows 记事本/批处理的运行前提；autocrlf/eol 规范化会改字节——
+# codex M2-A 复核实测当前过滤会改变产物字节）。产物由
+# tests/test_launch_kit_scripts.py 只读验收：必须与 src-utf8/ 源推导的
+# 字节逐字节一致，缺失/改坏即红。
+scripts/launch-kit/*.bat -text
