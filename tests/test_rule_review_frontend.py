@@ -9,6 +9,7 @@ import urllib.request
 import pytest
 
 pytest.importorskip("playwright")
+from playwright.sync_api import expect  # noqa: E402
 from tests.test_frontend_e2e import base_url, desktop_page, pw_browser  # noqa: E402,F401
 from tests.test_frontend_e2e import _free_port  # noqa: E402
 
@@ -193,7 +194,7 @@ def test_candidate_review_uses_current_account_and_shows_scope(desktop_page, bas
     page.get_by_text("管理员 · 管理员").wait_for()
     page.locator("#account-close").click()
     page.locator("#btn-rule-review").click()
-    page.get_by_text("候选和审核结果不会改变现有审查规则").wait_for()
+    page.get_by_text("规则变更需经管理员审核、并通过完整回归后才会生效").wait_for()
     # R3 批次三：管理员默认落点=审核队列，候选表单在「提交候选」Tab
     page.locator("#rule-tab-candidates").click()
     page.locator("#rule-review-version").select_option("procurement")
@@ -570,7 +571,7 @@ def test_real_local_candidate_gold_and_named_self_review(pw_browser, tmp_path): 
         page.locator("#rule-review-init-category").select_option("procurement")
         page.locator("#rule-review-init button[type=submit]").click()
         # FB-04：成功提示带品类显示名（此前本用例断言旧固定文案，同步）
-        page.get_by_text("【采购合同】试用基线已初始化，尚未发布").wait_for()
+        page.get_by_text("【采购合同】规则基线已初始化，新审查即可使用。").wait_for()
         page.locator("#rule-tab-candidates").click()
         page.locator("#rule-review-version").select_option("procurement")
         page.locator("#rule-review-item-id").fill("custom_delivery")
@@ -583,14 +584,14 @@ def test_real_local_candidate_gold_and_named_self_review(pw_browser, tmp_path): 
         page.locator("#rule-review-reason").fill("明确交付范围")
         page.locator("#rule-review-ack").check()
         page.locator("#rule-review-submit").click()
-        page.get_by_text("候选已提交，尚未发布").wait_for()
+        page.get_by_text("候选已提交，等待管理员审核。").wait_for()
         # R3 批次三 Tab 化：候选详情（金标/审核）在「审核队列」Tab 内
         page.locator("#rule-tab-queue").click()
         page.locator("#rule-review-validate").click()
         page.get_by_text("品类金标通过；仍需人工审核和完整回归").wait_for(timeout=180000)
         page.locator("#rule-review-reason-decision").fill("核对了测试结果")
         page.locator('#rule-review-decision button[value="approve"]').click()
-        page.get_by_text("人工审核已记录，尚未发布").wait_for()
+        page.get_by_text("审核已记录。候选需通过完整回归后才会发布。").wait_for()
         page.get_by_text("管理员自审 · 核对了测试结果", exact=False).wait_for()
     finally:
         context.close()
@@ -847,3 +848,109 @@ def test_late_stale_catalog_response_does_not_pollute_new_round(desktop_page, ba
         state="attached", timeout=15000)
     assert not page.locator("#rule-review-init-category").is_disabled()
     assert not page.locator("#rule-review-init button[type=submit]").is_disabled()
+
+
+# —— R6：一键初始化全部合同类型 ————————————————————————————————
+
+def test_init_all_runs_sequentially_and_tolerates_already_initialized(pw_browser, base_url):  # noqa: F811
+    """管理员「一键初始化全部合同类型」：按清单**顺序**逐类 POST /rules/initialize；
+    后端对已初始化品类回 422 + detail「品类规则版本已初始化」（原文）→ 计入
+    「此前已初始化」继续；其他错误（500「数据库忙」）→ 停止并报进度。运行期间
+    单项「初始化」与「一键初始化」两个按钮同时禁用，结束后恢复。
+
+    用自有 page：422/500 响应会在浏览器 console 产生**预期内**的资源加载错误
+    （desktop_page 夹具的零 console error 守护会误报）；只放行这两个状态码
+    的资源错误，其余任何 JS/资源错误一律断言失败。"""
+    context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
+    page = context.new_page()
+    console_errors = []
+    page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: console_errors.append("pageerror: " + str(e)))
+    catalog = [("alpha", "样例甲类合同"), ("beta", "样例乙类合同"), ("gamma", "样例丙类合同")]
+    state = {"second": "existing"}  # existing=422 已初始化；busy=500 数据库忙
+    posts, held = [], []
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": {"id": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}}
+        elif path == "/rules/initializable-categories":
+            body = {"categories": [{"id": key, "label": label} for key, label in catalog]}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": True, "release_trial_available": False}
+        elif path == "/rules/candidates":
+            body = {"candidates": []}
+        elif path == "/rules/initialize":
+            category = json.loads(route.request.post_data)["category"]
+            posts.append(category)
+            index = len(posts) - 1
+            if index == 1:
+                if state["second"] == "existing":
+                    held.append(route)  # 扣住不发答复：用例观察运行期间的按钮状态后再手动放行（422）
+                    return
+                route.fulfill(status=500, content_type="application/json",
+                              body=json.dumps({"detail": "数据库忙"}, ensure_ascii=False))
+                return
+            body = {"category": category, "generation": 1}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    def open_init_tab() -> None:
+        page.locator("#btn-rule-review").click()
+        page.locator("#rule-tab-init").click()
+        page.locator("#rule-review-init-category option[value='gamma']").wait_for(state="attached", timeout=15000)
+        expect(page.locator("#rule-review-init-all")).to_be_enabled()
+        expect(page.locator("#rule-review-init button[type=submit]")).to_be_enabled()
+
+    def wait_for(predicate, what: str) -> None:
+        """有界轮询 Python 侧条件（路由桩收到的请求数）；超时明确报错，不静默过。"""
+        deadline = time.monotonic() + 15.0
+        while not predicate() and time.monotonic() < deadline:
+            page.wait_for_timeout(20)
+        assert predicate(), f"等待超时：{what}（已收到的 initialize 请求：{posts}）"
+
+    submit = page.locator("#rule-review-init button[type=submit]")
+    init_all = page.locator("#rule-review-init-all")
+    message = page.locator("#rule-review-message")
+    page.route("**/api/local-accounts/**", respond)
+    try:
+        page.goto(base_url, wait_until="domcontentloaded")
+        open_init_tab()
+
+        # ① 第 1 类成功、第 2 类「已初始化」、第 3 类成功 → 全部走完
+        page.locator("#rule-review-init-all").click()
+        wait_for(lambda: len(held) == 1, "第 2 个 initialize 请求应已到达桩")
+        assert posts == ["alpha", "beta"], "请求必须按清单顺序逐个发出（第 2 个在途时不得发出第 3 个）"
+        # 运行期间：两个初始化按钮同时禁用
+        assert page.evaluate("document.querySelector('#rule-review-init button[type=submit]').disabled") is True
+        assert page.evaluate("document.querySelector('#rule-review-init-all').disabled") is True
+        held[0].fulfill(status=422, content_type="application/json",
+                        body=json.dumps({"detail": "品类规则版本已初始化"}, ensure_ascii=False))
+        expect(message).to_contain_text("已初始化 2 类", timeout=15000)
+        final_text = message.inner_text()
+        for fragment in ("已初始化 2 类", "1 类此前已初始化", "共 3 类"):
+            assert fragment in final_text, f"完成提示缺少「{fragment}」：{final_text}"
+        assert posts == [key for key, _ in catalog], "POST 顺序必须等于清单顺序"
+        expect(submit).to_be_enabled()
+        expect(init_all).to_be_enabled()
+
+        # ② 第 2 类返回 500「数据库忙」→ 停止：只发 2 次，报进度
+        state["second"] = "busy"
+        posts.clear()
+        page.locator("#rule-review-close").click()
+        open_init_tab()
+        page.locator("#rule-review-init-all").click()
+        expect(message).to_contain_text(
+            "【样例乙类合同】初始化失败：数据库忙（已完成 1/3）", timeout=15000)
+        assert posts == ["alpha", "beta"], f"其他错误必须停止、不得发出第 3 个请求：{posts}"
+        expect(submit).to_be_enabled()
+        expect(init_all).to_be_enabled()
+    finally:
+        context.close()
+    allowed = ("Failed to load resource: the server responded with a status of 422",
+               "Failed to load resource: the server responded with a status of 500")
+    unexpected = [text for text in console_errors if not text.startswith(allowed)]
+    assert unexpected == [], f"出现预期外的前端错误：{unexpected}"

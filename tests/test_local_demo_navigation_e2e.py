@@ -5,16 +5,15 @@
 `GET /` 直接服务 owned_workspace.html，main.py index()）——**不臆造
 导航改动**；本文件把它变成**可重复的浏览器证明**：
 
-1. `/` 即账户工作台：标题「本机账户试用」+ 登录表单可见 + **清晰提示
-   条**含「正式发布尚不可用」「合同账户隔离与真实网络外发尚未完整
-   验证」（M0 清单②的三项能力边界，工作台侧）；
+1. `/` 即账户工作台：登录表单可见 + **如实提示条**含「多人账户隔离仍在
+   验收中，请暂勿上传真实合同」「问答与修改建议暂未开放」（工作台侧）；
 2. 登录 alice → 工作台可见（退出按钮出现）；
-3. 「账户与规则管理」→ `/account-management`（index.html 外壳）→
-   「账户管理试用」按钮可见（/capability available）→ 打开对话框 →
-   隔离警示原文可见 → 关闭；账户全模式下该页隐藏旧上传工作台并显示
-   提示卡（FB-10）；
-4. 会话经共享 Cookie 恢复 →「规则审核试用」按钮出现 → 打开对话框 →
-   「不能在此发布新规则」警示可见（发布尚不可用的管理页侧提示）；
+3. 「我的账户」→ `/account-management#account`（index.html 外壳）→
+   「我的账户」按钮可见（/capability available）→ 对话框经深链接自动
+   打开 → 试运行提示原文可见 → 关闭；账户全模式下该页隐藏旧上传工作台并
+   显示入口中枢（R6）；
+4. 会话经共享 Cookie 恢复 →「规则管理」按钮出现 → 打开对话框 →
+   「发布新规则…服务器上暂不支持」警示可见（发布尚不可用的管理页侧提示）；
 5. 管理页「返回账户工作台」链接：点击回到首页且会话保持——用户不再
    只能靠浏览器后退。**显示条件 = 服务端 workspace_available**（与
    GET / 同一 enabled() 五开关判定；capability.available 只证明账户
@@ -23,7 +22,7 @@
 7. 接口+浏览器负例（**五开关不全的真实对照服务器**）：首页为旧共享页
    + workspace_available 非 true + 管理页不显示返回按钮（不得误导）；
    但账户边界（OWNED_LLM_EXECUTION=1）仍生效，旧上传入口死表单在
-   管理页与首页均被停用并显示提示卡（FB-10，服务端出页即标记）。
+   管理页与首页均不显示（FB-10，服务端出页即标记）。
 
 如实边界：管理页**无返回工作台链接**（演示用浏览器后退，见
 docs/local-demo-script-20261116.md）——本测试不掩盖该事实也不掩盖
@@ -268,18 +267,20 @@ def _fail(page, message: str):
 
 
 def test_homepage_is_owned_workspace_with_boundary_notice(page, base_url):
-    """首页（演示全环境）= 账户工作台：登录表单可见 + 三项能力边界提示
-    （发布尚不可用 / 隔离未完整验证 / 真实外发未完整验证）原文可见。"""
+    """首页（演示全环境）= 账户工作台：登录表单可见 + 如实试运行提示
+    （隔离仍在验收、暂勿上传真实合同 / 问答与修改建议暂未开放）原文可见。"""
     page.goto(base_url + "/")
     try:
-        assert "本机账户试用" in page.title(), "演示环境首页必须直接是账户工作台"
+        assert page.title() == "合同审查", "演示环境首页标题不再带「试用」字样"
+        assert page.locator("body.owned-body").count() == 1, "演示环境首页必须直接是账户工作台"
         assert page.locator("#login").is_visible(), "首页应直接呈现工作台登录表单"
         notice = page.locator(".owned-notice")
-        assert notice.is_visible(), "工作台顶部能力边界提示条必须可见"
+        assert notice.is_visible(), "工作台顶部试运行提示条必须可见"
         text = notice.inner_text()
-        assert "正式发布尚不可用" in text, "提示条必须明确「发布尚不可用」"
-        assert "合同账户隔离与真实网络外发尚未完整验证" in text, (
-            "提示条必须明确「隔离与真实外发尚未完整验证」")
+        assert "多人账户隔离仍在验收中，请暂勿上传真实合同" in text, (
+            "提示条必须如实保留「隔离仍在验收、暂勿上传真实合同」")
+        assert "「问答」与「修改建议」暂未开放" in text, (
+            "提示条必须如实保留「问答与修改建议暂未开放」")
     except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
@@ -299,8 +300,9 @@ def test_login_then_workspace_visible(page, base_url):
 
 
 def test_workspace_to_management_page_navigation(page, base_url):
-    """工作台 →「账户与规则管理」→ /account-management →「账户管理试用」
-    可见（/capability available）→ 隔离警示原文可见。"""
+    """工作台 →「我的账户」→ /account-management#account →「我的账户」入口
+    可见（/capability available）→ 账户对话框经深链接自动打开 → 试运行提示
+    原文可见。"""
     page.goto(base_url + "/")
     try:
         page.fill("#username", "alice")
@@ -311,8 +313,8 @@ def test_workspace_to_management_page_navigation(page, base_url):
         # 不同超时边界，单跑均过；有界放宽非掩盖——断言语义不变，仅预算
         # 回归库默认口径）。
         page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
-        page.click("a[href='/account-management']")
-        page.wait_for_url("**/account-management", timeout=30000)
+        page.click("#link-account")
+        page.wait_for_url("**/account-management#account", timeout=30000)
         assert "合同审查" in page.title(), "管理页应为本机审查工作台外壳"
         accounts_btn = page.locator("#btn-local-accounts")
         # 入口由 accounts.js 异步 fetch /capability 成功后才移除 hidden；
@@ -322,32 +324,33 @@ def test_workspace_to_management_page_navigation(page, base_url):
         try:
             expect(accounts_btn).to_be_visible(timeout=30000)
         except (AssertionError, PlaywrightTimeoutError) as exc:
-            _fail(page, "「账户管理试用」入口必须显示（/capability available）：" + str(exc))
-        accounts_btn.click()
+            _fail(page, "「我的账户」入口必须显示（/capability available）：" + str(exc))
+        # R6 深链接：#account 在启动探测完成后自动打开账户对话框（模态打开后
+        # 导航按钮不可点，不再手动点入口）
         page.wait_for_selector("#account-dialog[open]", timeout=30000)
         warning = page.locator("#account-dialog .account-warning").first
-        assert warning.is_visible(), "账户对话框的隔离警示必须可见"
-        assert "尚未按账户隔离" in warning.inner_text(), (
-            "隔离警示必须保留原文（不夸大隔离完成度）")
+        assert warning.is_visible(), "账户对话框的试运行提示必须可见"
+        assert "试运行提示：多人账户隔离仍在验收中" in warning.inner_text(), (
+            "试运行提示必须如实保留（不夸大隔离完成度）")
         page.click("#account-close")
     except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
 
 def test_rule_review_entry_and_no_publish_notice(page, base_url):
-    """共享 Cookie 会话恢复后「规则审核试用」出现 → 打开对话框 →
-    「不能在此发布新规则」警示可见（发布尚不可用的管理页侧提示）。"""
+    """共享 Cookie 会话恢复后「规则管理」出现 → 打开对话框 →
+    「发布新规则…服务器上暂不支持」警示可见（发布尚不可用的管理页侧提示）。"""
     page.goto(base_url + "/")
     try:
         page.fill("#username", "alice")
         page.fill("#password", "alice-owner-pass-123")
         page.click("#login button[type=submit]")
         page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
-        page.click("a[href='/account-management']")
-        page.wait_for_url("**/account-management", timeout=30000)
-        # 会话恢复链路（演示真实路径）：打开账户对话框触发 /session →
-        # renderSession → rules_review 同步 →「规则审核试用」显示
-        page.click("#btn-local-accounts")
+        page.click("#link-account")
+        page.wait_for_url("**/account-management#account", timeout=30000)
+        # 会话恢复链路（演示真实路径）：R6 起管理页启动即探测 /session →
+        # renderSession → rules_review 同步 →「规则管理」显示；#account 深链接
+        # 随后自动打开账户对话框
         page.wait_for_selector("#account-dialog[open]", timeout=30000)
         page.wait_for_selector("#account-identity:not(:empty)", timeout=30000)
         assert "普通用户" in page.locator("#account-identity").inner_text(), (
@@ -358,16 +361,16 @@ def test_rule_review_entry_and_no_publish_notice(page, base_url):
         try:
             expect(review_btn).to_be_visible(timeout=30000)
         except (AssertionError, PlaywrightTimeoutError) as exc:
-            _fail(page, "登录用户必须能看到「规则审核试用」入口：" + str(exc))
+            _fail(page, "登录用户必须能看到「规则管理」入口：" + str(exc))
         review_btn.click()
         page.wait_for_selector("#rule-review-dialog[open]", timeout=30000)
         warning = page.locator("#rule-review-dialog .account-warning").first
-        assert warning.is_visible(), "规则审核对话框的能力边界警示必须可见"
-        assert "不会改变现有审查规则" in warning.inner_text()
+        assert warning.is_visible(), "规则管理对话框的能力边界警示必须可见"
+        assert "通过完整回归后才会生效" in warning.inner_text()
         section = page.locator("#rule-release-section")
         if section.is_visible():
-            assert "不能在此发布新规则" in section.inner_text(), (
-                "发布区提示必须明确「不能在此发布新规则」")
+            assert "发布新规则需在本机执行完整回归，服务器上暂不支持" in section.inner_text(), (
+                "发布区提示必须明确「发布新规则服务器上暂不支持」")
     except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 
@@ -388,8 +391,12 @@ def test_management_back_link_returns_to_workspace(page, base_url):
         page.fill("#password", "alice-owner-pass-123")
         page.click("#login button[type=submit]")
         page.wait_for_selector("#workspace:not(.hidden)", timeout=30000)
-        page.click("a[href='/account-management']")
-        page.wait_for_url("**/account-management", timeout=30000)
+        page.click("#link-account")
+        page.wait_for_url("**/account-management#account", timeout=30000)
+        # R6 深链接：#account 自动打开账户对话框（模态）——先关掉它，导航里的
+        # 返回按钮才可点
+        page.wait_for_selector("#account-dialog[open]", timeout=30000)
+        page.click("#account-close")
         back = page.locator("#btn-back-workspace")
         # 同 #btn-local-accounts：入口由异步 /capability 门控（见上）
         try:
@@ -398,8 +405,11 @@ def test_management_back_link_returns_to_workspace(page, base_url):
             _fail(page, "账户模式可用时必须显示「返回账户工作台」入口：" + str(exc))
         # FB-10：服务端出页即标记（首屏生效，不依赖 capability 请求）
         page.wait_for_selector("#account-mode-notice", state="visible", timeout=10000)
-        assert "账户工作台" in page.locator("#account-mode-notice").inner_text()
-        assert "尚未启用" in page.locator("#account-mode-notice").inner_text()
+        notice_text = page.locator("#account-mode-notice").inner_text()
+        assert "账户与规则管理" in notice_text
+        assert "已停用" not in notice_text, "管理页中枢不得再出现「旧上传入口已停用」"
+        assert page.locator("#hub-back").is_visible(), (
+            "中枢的「返回工作台」须与 #btn-back-workspace 同步显示")
         assert page.locator("#ws-empty").is_hidden(), (
             "账户模式下管理页不得显示旧上传工作台（FB-10）")
         assert page.locator("#entry-file").is_hidden()
@@ -434,7 +444,7 @@ def test_back_link_hidden_when_workspace_disabled(page, partial_url):
     ② GET / 是旧共享页（不含工作台标识）；
     ③ 管理页**不显示**返回按钮（不得指向旧共享首页误导用户）；
     ④ 账户边界仍生效（OWNED_LLM_EXECUTION=1 → 旧合同接口 404）：
-       旧上传入口在管理页与首页都停用，提示卡说明工作台尚未启用（FB-10）。"""
+       旧上传入口在管理页与首页都不显示死表单（FB-10）。"""
     with urllib.request.urlopen(
             partial_url + "/api/local-accounts/capability", timeout=10) as res:
         data = json.loads(res.read().decode("utf-8"))
@@ -442,21 +452,24 @@ def test_back_link_hidden_when_workspace_disabled(page, partial_url):
         "五开关不全时 workspace_available 必须为 False")
     with urllib.request.urlopen(partial_url + "/", timeout=10) as res:
         body = res.read().decode("utf-8")
-    assert "本机账户试用" not in body, "五开关不全时首页必须是旧共享页"
+    assert "owned-body" not in body, "五开关不全时首页必须是旧共享页"
     page.goto(partial_url + "/account-management")
     try:
-        # 先等同一 capability 回调把「账户管理试用」显示出来——证明响应
+        # 先等同一 capability 回调把「我的账户」显示出来——证明响应
         # 已到达并被处理，再断言返回按钮隐藏（防初始 hidden 假通过）
         page.wait_for_selector("#btn-local-accounts:not(.hidden)", timeout=30000)
         back = page.locator("#btn-back-workspace")
         assert back.is_hidden(), (
             "workspace_available 非 true 时必须隐藏返回工作台按钮（不得指向旧共享首页）")
         # FB-10：五开关不全时账户边界仍生效（OWNED_LLM_EXECUTION=1 → 旧合同接口 404），
-        # /account-management 与首页 / 的旧上传入口都是死的：必须停用并说明工作台未启用
+        # /account-management 与首页 / 的旧上传入口都是死的：不得显示死表单
         assert page.locator("#ws-empty").is_hidden(), (
             "五开关不全时旧合同接口同样 404，管理页不得显示死表单")
         notice = page.locator("#account-mode-notice")
-        assert notice.is_visible() and "尚未启用" in notice.inner_text()
+        assert notice.is_visible() and "账户与规则管理" in notice.inner_text()
+        assert "已停用" not in notice.inner_text()
+        # 中枢返回入口与 #btn-back-workspace 同一显示条件（workspace_available）
+        assert page.locator("#hub-back").is_hidden()
         page.goto(partial_url + "/")
         page.wait_for_selector("#account-mode-notice", state="visible", timeout=10000)
         assert page.locator("#ws-empty").is_hidden(), (

@@ -81,7 +81,7 @@ def _wait_health(proc, url, deadline_seconds=45):
 
 
 def _open_management(page, base_url):
-    """owned 工作区登录页在 /，账户与规则管理入口指向 /account-management。"""
+    """管理页入口 /account-management 可达（工作台顶栏「我的账户」链接的落点）。"""
     page.goto(base_url + "/account-management", wait_until="domcontentloaded")
 
 
@@ -158,7 +158,7 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         page.locator("#rule-review-init-category").select_option("procurement")
         page.locator("#rule-review-init button[type=submit]").click()
         # FB-04：成功提示必须带品类显示名（不再是固定文案）
-        page.get_by_text("【采购合同】试用基线已初始化，尚未发布").wait_for()
+        page.get_by_text("【采购合同】规则基线已初始化，新审查即可使用。").wait_for()
         page.locator("#rule-review-close").click()
         page.locator("#btn-local-accounts").click()
         page.locator("#account-logout").click()
@@ -191,7 +191,7 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         page.locator("#rule-review-reason").fill("演示：明确验收范围")
         page.locator("#rule-review-ack").check()
         page.locator("#rule-review-submit").click()
-        page.get_by_text("候选已提交，尚未发布").wait_for()
+        page.get_by_text("候选已提交，等待管理员审核。").wait_for()
         page.locator("#rule-review-close").click()
         page.locator("#btn-local-accounts").click()
         page.locator("#account-logout").click()
@@ -213,14 +213,14 @@ def test_real_local_demo_user_submission_admin_gold_and_named_review(pw_browser,
         page.get_by_text("品类金标通过；仍需人工审核和完整回归").wait_for(timeout=180000)
         page.locator("#rule-review-reason-decision").fill("管理员核对了金标结果")
         page.locator('#rule-review-decision button[value="approve"]').click()
-        page.get_by_text("人工审核已记录，尚未发布").wait_for()
+        page.get_by_text("审核已记录。候选需通过完整回归后才会发布。").wait_for()
 
         # ---- 发布不可用：UI 明示 + 无发布按钮 + API 无完整回归即拒绝 ----
         # R3 批次三 Tab 化：版本与回滚在「版本与回滚」Tab（仅管理员）
         page.locator("#rule-tab-release").click()
         page.locator("#rule-release-section").wait_for(state="visible")
         release_text = page.locator("#rule-release-section").inner_text()
-        assert "完整候选回归尚未接通，不能在此发布新规则" in release_text
+        assert "发布新规则需在本机执行完整回归，服务器上暂不支持" in release_text
         assert page.locator("#rule-release-section button", has_text="发布").count() == 0
 
         # API 层：真实 candidate/validation/review id + 伪造 full_result_id → 拒绝

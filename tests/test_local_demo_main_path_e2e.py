@@ -7,11 +7,11 @@ UI 建账户/UI 初始化基线）——演示脚本的完整用户可见主路�
 
   隔离全新临时库 + 白名单环境（无模型密钥，断言无密钥类变量）→
   离线引导管理员（脚本 一b.1）→ 启动服务 →
-  ① 首页=工作台（标题/登录表单/三项能力边界提示条原文）；
-  ② 管理员在**工作台首页**登录（此前从未测过）→「账户与规则管理」→
-     管理页 → 账户管理对话框（隔离警示原文）→ UI 建演示用户甲/乙；
-  ③ 规则审核对话框（「不会改变现有审查规则」）→ UI **逐品类**初始化
-     基线（「【品类名】试用基线已初始化，尚未发布」×4——FB-04 带品类名）；
+  ① 首页=工作台（标题/登录表单/如实试运行提示条原文）；
+  ② 管理员在**工作台首页**登录（此前从未测过）→「我的账户」→
+     管理页 → 账户管理对话框（试运行提示原文）→ UI 建演示用户甲/乙；
+  ③ 规则管理对话框（「通过完整回归后才会生效」）→ UI **逐品类**初始化
+     基线（「【品类名】规则基线已初始化，新审查即可使用。」×4——FB-04 带品类名）；
   ④「返回账户工作台」链接回首页（会话保持）→ 登出；
   ⑤ 甲首登改密（临时密码→新密码，真实接口断言）→ 重登 → 工作台可见；
   ⑥ 乙同流程 → 甲/乙各自历史列表为空。
@@ -189,23 +189,29 @@ def _home_login(page, base_url: str, username: str, password: str) -> None:
 
 
 def _open_management(page, base_url: str) -> None:
-    """脚本 二.3：工作台右上角「账户与规则管理」→ 管理页。"""
-    page.click("a[href='/account-management']")
-    page.wait_for_url("**/account-management", timeout=15000)
+    """脚本 二.3：工作台右上角「我的账户」→ 管理页。
+
+    R6 深链接：`#account` 在管理页启动探测完成后自动打开账户对话框——
+    调用方只需等 `#account-dialog[open]`，不再手动点导航入口（模态打开后
+    导航按钮本来就不可点）。"""
+    page.click("#link-account")
+    page.wait_for_url("**/account-management#account", timeout=15000)
+    page.wait_for_selector("#account-dialog[open]", timeout=30000)
 
 
 def test_demo_script_main_path_from_workspace_home(page, base_url,
                                                    demo_db_path):
     """演示脚本 一b+二 的用户可见主路径（顺序执行，单服务单浏览器）。"""
-    # ---- ① 首页=工作台 + 三项能力边界提示条原文（脚本 二.1/四.1）----
+    # ---- ① 首页=工作台 + 如实试运行提示条原文（脚本 二.1/四.1）----
     page.goto(base_url + "/", wait_until="domcontentloaded")
-    assert "本机账户试用" in page.title(), "演示环境首页必须是账户工作台"
+    assert page.title() == "合同审查", "演示环境首页标题不再带「试用」字样"
+    assert page.locator("body.owned-body").count() == 1, "演示环境首页必须是账户工作台"
     assert page.locator("#login").is_visible(), "首页必须呈现登录表单"
     notice = page.locator(".owned-notice")
-    assert notice.is_visible(), "顶部能力边界提示条必须可见"
+    assert notice.is_visible(), "顶部试运行提示条必须可见"
     notice_text = notice.inner_text()
-    assert "正式发布尚不可用" in notice_text
-    assert "合同账户隔离与真实网络外发尚未完整验证" in notice_text
+    assert "多人账户隔离仍在验收中，请暂勿上传真实合同" in notice_text
+    assert "「问答」与「修改建议」暂未开放" in notice_text
 
     # 接口口径：工作台可用 + 不误称合同已隔离
     with urllib.request.urlopen(
@@ -218,11 +224,9 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
     _home_login(page, base_url, "admin", _ADMIN_PASSWORD)
     page.wait_for_selector("#logout", timeout=10000)
     _open_management(page, base_url)
-    page.click("#btn-local-accounts")
-    page.wait_for_selector("#account-dialog[open]", timeout=10000)
     warning = page.locator("#account-dialog .account-warning").first
-    assert "尚未按账户隔离" in warning.inner_text(), (
-        "账户对话框隔离警示原文必须可见（脚本 四.2）")
+    assert "试运行提示：多人账户隔离仍在验收中" in warning.inner_text(), (
+        "账户对话框试运行提示原文必须可见（脚本 四.2）")
     page.get_by_text("演示管理员 · 管理员").wait_for(timeout=15000)
     # FB-02：高危操作二次确认弹窗——Playwright 默认 dismiss 会取消建户；
     # 自动接受并记录文案（后续断言确认窗出现且明示操作对象）
@@ -269,8 +273,8 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
     # R3 批次三 Tab 化：初始化基线在「初始化基线」Tab（仅管理员）
     page.locator("#rule-tab-init").click()
     rule_warning = page.locator("#rule-review-dialog .account-warning").first
-    assert "不会改变现有审查规则" in rule_warning.inner_text(), (
-        "规则审核对话框能力边界警示原文必须可见")
+    assert "通过完整回归后才会生效" in rule_warning.inner_text(), (
+        "规则管理对话框能力边界警示原文必须可见")
     page.wait_for_function(
         "document.querySelectorAll('#rule-review-init-category option')"
         ".length > 0", timeout=15000)
@@ -290,7 +294,7 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
             f"{category} 必须是首次初始化（generation=1）")
         # FB-04：成功提示必须带品类显示名（不再是固定文案）
         page.get_by_text(
-            f"【{_CATEGORY_LABELS[category]}】试用基线已初始化，尚未发布"
+            f"【{_CATEGORY_LABELS[category]}】规则基线已初始化，新审查即可使用。"
         ).wait_for(timeout=15000)
     page.click("#rule-review-close")
     # 持久化核对（临时账户库直查）：四个品类基线均落库 generation=1
@@ -310,8 +314,8 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
 
     # ---- ⑤/⑥ 甲、乙首登改密 → 重登 → 各自工作台可见、历史为空 ----
     # 脚本 一b.4 的实际 UI 形态（如实）：临时密码用户 must_change_
-    # password=1，工作台对其**不展示**（登录表单提示「首次登录需在
-    # 账户与规则管理修改临时密码」）——首登后经管理页账户对话框改密
+    # password=1，工作台对其**不展示**，顶部 #message 给「首次登录请先修改
+    # 密码：点右上角「我的账户」…」指引——首登后经管理页账户对话框改密
     for username, (display, temp_password) in created.items():
         new_password = temp_password.replace("temp", "new")
         page.goto(base_url + "/", wait_until="domcontentloaded")
@@ -322,10 +326,10 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
                     "/api/local-accounts/login")) as login_response:
             page.click("#login button[type=submit]")
         assert login_response.value.ok, f"{username} 临时密码登录必须成功"
+        page.get_by_text("首次登录请先修改密码：点右上角「我的账户」").wait_for(
+            timeout=15000)
         page.wait_for_timeout(500)  # 会话写入后管理页可经 Cookie 恢复
         _open_management(page, base_url)
-        page.click("#btn-local-accounts")
-        page.wait_for_selector("#account-dialog[open]", timeout=10000)
         page.get_by_text(f"{display} · 普通用户").wait_for(timeout=15000)
         page.locator("#account-current-password").fill(temp_password)
         page.locator("#account-new-password").fill(new_password)
@@ -347,9 +351,14 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
         page.wait_for_url(base_url + "/", timeout=15000)
         page.wait_for_selector("#workspace:not(.hidden)", timeout=15000)
         history = page.locator("#history")
+        # 空态说明由 /contracts 返回后异步渲染：先等到它出现再读全文
+        history.get_by_text("还没有审查记录").wait_for(timeout=15000)
         history_text = history.inner_text()
-        assert history_text.strip() == "" or "暂无" in history_text, (
-            f"{username} 未上传合同，历史列表应为空（本主路径不含上传）")
+        # R6 首次使用引导：空历史显示一行说明，且没有任何历史条目按钮
+        assert "还没有审查记录，上传第一份合同后会显示在这里。" in history_text, (
+            f"{username} 未上传合同，历史列表应显示空态说明（本主路径不含上传）")
+        assert page.locator("#history .owned-history-item").count() == 0, (
+            f"{username} 未上传合同，历史列表不得出现任何条目")
         page.click("#logout")
         page.wait_for_selector("#login", timeout=15000)
 

@@ -66,6 +66,12 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
                 raise AuthorizationError("请求验证失败")
             ttl = review_store.ttl_seconds
             cutoff = time.time() - ttl if ttl > 0 else None
+            # FB-29：reviews 表由首次上传创建——新部署尚无上传时表不存在，「还没有
+            # 记录」是正常状态而非故障：列表回空数组、按 id 查回 404；只读连接不建表
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviews'").fetchone() is None:
+                if review_id is None:
+                    return {"reviews": [], "scope": "isolated_read_trial"}
+                raise HTTPException(404, "审查记录不存在")
             if review_id is None:
                 rows = conn.execute("SELECT id,created_at,data FROM reviews WHERE owner_user_id=? "
                                     "AND (? IS NULL OR created_at>=?) ORDER BY created_at DESC,id DESC LIMIT ?",

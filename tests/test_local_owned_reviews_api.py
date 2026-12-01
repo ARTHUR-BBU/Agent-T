@@ -74,6 +74,37 @@ def test_isolated_owned_reads_authenticate_and_filter_before_limit(tmp_path, mon
         assert conn.execute("SELECT 1 FROM reviews WHERE id=?", (expired,)).fetchone() is not None
 
 
+def test_fresh_account_db_without_uploads_lists_empty_instead_of_503(tmp_path, monkeypatch):
+    """FB-29（2026-12-01 真机亲见）：新部署尚无上传时，账户库里还没有 reviews 表
+    （该表由首次上传创建），工作台拉历史列表撞「no such table」→ 503「账户合同
+    试验暂不可用」。「还没有记录」是正常状态：列表必须 200 + 空数组；指定 id
+    查询回 404；鉴权照旧（无 CSRF 403）；只读接口不得顺手建表。"""
+    path = tmp_path / "fresh.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    probe = "SELECT 1 FROM sqlite_master WHERE type='table' AND name='reviews'"
+    with accounts._connect() as conn:
+        assert conn.execute(probe).fetchone() is None, "前置：全新账户库不应有 reviews 表"
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    url = "/api/local-accounts/contracts"
+    with client() as a:
+        login = a.post("/api/local-accounts/login", json={"username": "alice", "password": "alice-password-123"}, headers=origin)
+        assert login.status_code == 200
+        headers = {"X-CSRF-Token": login.json()["csrf_token"]}
+        assert a.get(url).status_code == 403
+        listed = a.get(url, headers=headers)
+        assert listed.status_code == 200 and listed.headers["cache-control"] == "no-store"
+        assert listed.json()["reviews"] == [] and listed.json()["scope"] == "isolated_read_trial"
+        assert a.get(url + "/missing", headers=headers).status_code == 404
+    with accounts._connect() as conn:
+        assert conn.execute(probe).fetchone() is None, "只读列表接口不得创建 reviews 表"
+
+
 def test_owned_read_is_default_off_and_loopback_only(tmp_path, monkeypatch):
     monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
     monkeypatch.setenv("ACCOUNT_DB_PATH", str(tmp_path / "account.sqlite"))

@@ -9,7 +9,32 @@ import urllib.request
 import pytest
 
 pytest.importorskip("playwright")
+from playwright.sync_api import expect  # noqa: E402
 from tests.test_frontend_e2e import base_url, desktop_page, pw_browser, _free_port  # noqa: E402,F401
+
+_ADMIN = {"id": "admin", "username": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}
+_USER = {"id": "u1", "username": "alice", "display_name": "甲", "role": "user", "must_change_password": False}
+_FORMAL_NOTICE = "试运行提示：多人账户隔离仍在验收中，请暂勿上传真实合同；「问答」与「修改建议」暂未开放。"
+_EMPTY_HISTORY_HINT = "还没有审查记录，上传第一份合同后会显示在这里。"
+
+
+def _open_workspace(page, base: str) -> None:
+    """（重新）加载工作台静态页。同 URL 再 goto 可能被浏览器折叠成同文档导航，
+    这里固定补一次 reload，保证每次都走完整启动（会话探测 → 分类加载）。"""
+    page.goto(base + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    page.reload(wait_until="domcontentloaded")
+
+
+def _stub_accounts(page, session_user) -> None:
+    """/api/local-accounts/** 桩：/session 回给定身份（None=未登录），其余回空列表。"""
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": session_user}
+        else:
+            body = {"reviews": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+    page.route("**/api/local-accounts/**", accounts)
 
 
 def test_confirmation_uses_session_bound_form_and_safe_text(desktop_page, base_url):  # noqa: F811
@@ -203,3 +228,125 @@ def test_real_account_mode_upload_from_browser(pw_browser, tmp_path):  # noqa: F
         context.close()
         proc.terminate()
         proc.wait(timeout=15)
+
+
+# —— R6：账户版「转正 + 人性化」——工作台侧 ————————————————
+
+def test_categories_503_guides_admin_to_initialize_and_user_to_contact_admin(pw_browser, base_url):  # noqa: F811
+    """/api/categories 在规则基线未初始化时回 503 + 试验头（服务器实测口径）。
+    工作台按身份给可执行的下一步：管理员 → 指到「规则管理 → 初始化基线」；
+    普通用户 → 请联系管理员；非该口径的失败（500 无试验头）维持原文案。
+
+    用自有 page：503/500 响应会在浏览器 console 产生**预期内**的资源加载
+    错误，desktop_page 夹具的「零 console error」守护会误报；此处只放行
+    这两类状态码的资源错误，其余任何 JS/资源错误一律断言失败。"""
+    context = pw_browser.new_context(viewport={"width": 1280, "height": 900})
+    page = context.new_page()
+    console_errors = []
+    page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: console_errors.append("pageerror: " + str(e)))
+    state = {"user": _ADMIN, "status": 503, "trial_header": True}
+
+    def categories(route):
+        headers = {"X-Rule-Execution-Trial": "database_test"} if state["trial_header"] else {}
+        detail = "试验规则暂不可用，请检查本机基线" if state["status"] == 503 else "服务器内部错误"
+        route.fulfill(status=state["status"], content_type="application/json", headers=headers,
+                      body=json.dumps({"detail": detail}, ensure_ascii=False))
+
+    page.route("**/api/categories", categories)
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": state["user"]}
+        else:
+            body = {"reviews": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", accounts)  # 身份随 state 变（每次重新加载时取当次值）
+    try:
+        message = page.locator("#message")
+
+        def reopen() -> None:
+            _open_workspace(page, base_url)
+
+        # ① 管理员：指到规则管理的初始化入口
+        reopen()
+        expect(message).to_contain_text("规则尚未初始化", timeout=15000)
+        expect(message).to_contain_text("「规则管理 → 初始化基线」")
+
+        # ② 普通用户：不给管理员专用入口，只说联系管理员
+        state["user"] = _USER
+        reopen()
+        expect(message).to_contain_text("请联系管理员初始化规则基线", timeout=15000)
+        assert "规则尚未初始化" not in message.inner_text()
+
+        # ③ 500 且无试验头：不属于「基线未初始化」口径，维持原文案
+        state["status"], state["trial_header"] = 500, False
+        reopen()
+        expect(message).to_have_text("合同类型不可用，请刷新后重试。", timeout=15000)
+    finally:
+        context.close()
+    allowed = ("Failed to load resource: the server responded with a status of 503",
+               "Failed to load resource: the server responded with a status of 500")
+    unexpected = [text for text in console_errors if not text.startswith(allowed)]
+    assert unexpected == [], f"出现预期外的前端错误：{unexpected}"
+
+
+def test_workspace_copy_is_formal_and_links_point_to_management(desktop_page, base_url):  # noqa: F811
+    """工作台文案「转正」：标题/提示条/占位符不带「试用/试验」字样，如实提示
+    保留一句；顶栏两个入口直达管理页对应对话框（#account / #rules）。"""
+    page = desktop_page
+    _stub_accounts(page, None)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": [
+            {"id": "lease", "label": "租赁合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性"}}}]},
+            ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    page.wait_for_function("() => !document.querySelector('#login button').disabled")
+
+    assert page.title() == "合同审查"
+    account_link, rules_link = page.locator("#link-account"), page.locator("#link-rules")
+    expect(account_link).to_have_text("我的账户")
+    assert "/account-management#account" in account_link.get_attribute("href")
+    expect(rules_link).to_have_text("规则管理")
+    assert "/account-management#rules" in rules_link.get_attribute("href")
+    # 登录表单页两个入口都可见（未登录也能找到管理页）
+    expect(account_link).to_be_visible()
+    expect(rules_link).to_be_visible()
+
+    expect(page.locator(".owned-notice")).to_have_text(_FORMAL_NOTICE)
+    content = page.content()
+    for word in ("试用", "试验", "已停用"):
+        assert word not in content, f"工作台页面不得再出现「{word}」字样"
+    assert page.locator("#login").get_by_text("首次登录需在").count() == 0, (
+        "登录表单不再内置「首次登录需在…修改临时密码」脚注（改由会话状态动态提示）")
+    assert page.locator("#text").get_attribute("placeholder") == "粘贴合同正文"
+
+
+def test_empty_history_shows_friendly_hint(desktop_page, base_url):  # noqa: F811
+    """/contracts 空列表 → 侧栏显示一行空态说明（而非空白）。"""
+    page = desktop_page
+    _stub_accounts(page, _USER)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": []}, ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    history = page.locator("#history")
+    expect(history).to_contain_text("还没有审查记录", timeout=15000)
+    assert history.inner_text() == _EMPTY_HISTORY_HINT
+    assert page.locator("#history .owned-history-item").count() == 0
+
+
+def test_must_change_password_notice_points_to_my_account(desktop_page, base_url):  # noqa: F811
+    """临时密码会话：顶部提示直接指到顶栏「我的账户」→「修改自己的密码」。"""
+    page = desktop_page
+    _stub_accounts(page, dict(_USER, must_change_password=True))
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": []}, ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    expect(page.locator("#message")).to_have_text(
+        "首次登录请先修改密码：点右上角「我的账户」，在「修改自己的密码」里完成。", timeout=15000)
+    assert page.locator("#workspace").is_hidden()

@@ -1937,3 +1937,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 /* FB-10：账户模式下管理页不提供旧上传工作台（上传在账户工作台 /） */
 body.account-mode #ws-empty { display: none !important; }
 body.account-mode #account-mode-notice { display: block !important; }
+/* R6：管理页中枢入口行——按钮不沿用 .primary 的 100% 宽度，并排成一行 */
+.account-hub-actions { display:flex; flex-wrap:wrap; gap:12px; margin-top:14px; }
+.account-hub-actions button { width:auto; min-width:132px; margin-top:0; }

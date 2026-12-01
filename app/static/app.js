@@ -2368,15 +2368,32 @@
     updateStanceHint();
   }
 
+  /** 账户模式管理页（body.account-mode）：旧上传区不显示，/api/categories 的
+      试验警告在这页只会以「规则数据库试验暂不可用」的假警报出现（真因通常是
+      规则基线未初始化）。此处隐藏该段、登记「基线未初始化」，交账户中枢
+      （accounts.js syncHub）按登录身份给出下一步；非账户模式的旧页不走这里。 */
+  function deferTrialWarningToHub(state) {
+    // state："missing" = 503 + 试验头（基线未初始化）；"failed" = 其他失败（没加载出来，
+    // 网络错误 / JSON 解析失败 / 无试验头的 5xx）——两者给用户的话必须不同，不能把
+    // 一切失败都说成「尚未初始化」
+    $("rule-execution-trial-warning").classList.add("hidden");
+    window.AgentRulesBaselineMissing = state === "missing";
+    window.AgentRulesLoadFailed = state === "failed";
+    if (window.AgentLocalAccounts && typeof window.AgentLocalAccounts.syncHub === "function") window.AgentLocalAccounts.syncHub();
+    syncUploadAvailability();
+  }
+
   async function loadStanceMeta() {
     let trialMode = false;
+    const accountMode = document.body.classList.contains("account-mode");
     try {
       const res = await fetch("/api/categories");
       trialMode = !!res.headers.get("X-Rule-Execution-Trial");
-      if (trialMode) $("rule-execution-trial-warning").classList.remove("hidden");
+      if (trialMode && !accountMode) $("rule-execution-trial-warning").classList.remove("hidden");
       if (!res.ok && trialMode) {
         $("category").replaceChildren();
         $("category").disabled = true;
+        if (accountMode) { deferTrialWarningToHub(res.status === 503 ? "missing" : "failed"); return; }
         $("rule-execution-trial-warning").textContent = "本机规则数据库试验暂不可用，请检查试验基线；合同数据尚未按账户隔离。";
         syncUploadAvailability();
         return;
@@ -2386,7 +2403,7 @@
       if (!Array.isArray(data.categories) || !data.categories.length ||
           !data.categories.every((c) => c && typeof c.id === "string" && /^[a-z0-9_]{1,64}$/.test(c.id) && typeof c.label === "string" && c.label.trim()) ||
           new Set(data.categories.map((c) => c.id)).size !== data.categories.length) throw new Error("合同类型暂不可用");
-      if (data.rule_source === "database_test") {
+      if (data.rule_source === "database_test" && !accountMode) {
         $("rule-execution-trial-warning").classList.remove("hidden");
       }
       const select = $("category");
@@ -2409,6 +2426,7 @@
     } catch (e) {
       $("category").replaceChildren();
       $("category").disabled = true;
+      if (accountMode) { deferTrialWarningToHub("failed"); return; }
       $("rule-execution-trial-warning").textContent = trialMode
         ? "本机规则数据库试验暂不可用，请刷新后重试；合同数据尚未按账户隔离。"
         : "合同类型暂不可用，请刷新后重试。";

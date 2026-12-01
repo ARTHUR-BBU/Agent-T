@@ -213,7 +213,9 @@
     $("rule-review-decision").querySelector('[value="reject"]').disabled = decisionPending;
   }
 
-  async function openRules() {
+  // R6：可选页签=深链接直达（#rules-init → 初始化基线；中枢「去初始化」同用）。
+  // 仍是同一套打开流程（序号/清空/禁用逻辑不另写一份），只改默认落点
+  async function openRules(tab) {
     const user = currentUser();
     if (!user || user.must_change_password) return;
     setValidationBlocked(true); message(""); $("rule-review-dialog").showModal(); show("rule-review-detail", false);
@@ -221,6 +223,7 @@
     show("rule-review-init", isAdmin);
     // R3：默认落点=管理员「审核队列」/普通用户「提交候选」
     activeRuleTab = isAdmin ? "rule-review-queue-section" : "rule-review-form";
+    if (tab && RULE_TABS.some((entry) => entry.panel === tab && entry.allowed())) activeRuleTab = tab;
     syncRuleTabs();
     const initSelect = $("rule-review-init-category");
     const initButton = $("rule-review-init").querySelector("button[type=submit]");
@@ -266,7 +269,8 @@
   }
 
   window.addEventListener("agent-local-account", syncAccount);
-  $("btn-rule-review").addEventListener("click", openRules);
+  $("btn-rule-review").addEventListener("click", () => openRules());
+  window.AgentRuleReview = {open: openRules};
   $("rule-review-close").addEventListener("click", () => $("rule-review-dialog").close());
   $("rule-review-dialog").addEventListener("close", () => { detailSeq++; catalogSeq++; selected = null; $("rule-review-detail-body").replaceChildren(); });
   $("rule-review-operation").addEventListener("change", () => { syncForm(); fillEditedItem(); });
@@ -280,14 +284,14 @@
     const target = releaseTargets.find((entry) => entry.version_id === $("rule-rollback-target").value);
     if (!target || !releaseEnabled) return;
     const reason = $("rule-rollback-reason").value.trim();
-    if (!reason || !window.confirm(`确认将 ${target.category} 的本机试验规则回滚？这将影响后续新审查。`)) return;
+    if (!reason || !window.confirm(`确认将「${target.category}」的规则回滚到所选版本？只影响之后的新审查。`)) return;
     const key = JSON.stringify({target, reason});
     if (!pendingRollback || pendingRollback.key !== key) pendingRollback = {key, id:crypto.randomUUID().replaceAll("-", "")};
     const button = $("rule-rollback-submit"), user = currentUser(); let refreshFailed = false; button.disabled = true;
     try {
       await req("/rollback", "POST", {category:target.category, version_id:target.version_id, expected_generation:target.generation, reason, request_id:pendingRollback.id});
       if (currentUser() !== user) return;
-      pendingRollback = null; $("rule-rollback-reason").value = ""; message("本机试验规则已回滚，仅影响后续新审查。");
+      pendingRollback = null; $("rule-rollback-reason").value = ""; message("规则已回滚，只影响之后的新审查。");
       try { await loadVersions(); await loadReleaseHistory(); }
       catch (error) { if (!error.stale) { refreshFailed = true; message("回滚已完成，但记录刷新失败；请重新打开规则管理查看。"); } }
     } catch (error) { reportError(error); } finally { if (currentUser() === user) button.disabled = refreshFailed || !releaseTargets.length; }
@@ -302,11 +306,48 @@
     // 互斥刷新，不残留）；成功/失败文案均带品类名
     const initLabel = (initSelect.selectedOptions[0] && initSelect.selectedOptions[0].textContent) || category;
     message("");
-    try { await req("/initialize", "POST", {category}); message(`【${initLabel}】试用基线已初始化，尚未发布`); await loadVersions(); }
+    try { await req("/initialize", "POST", {category}); message(`【${initLabel}】规则基线已初始化，新审查即可使用。`); await loadVersions(); }
     catch (error) {
-      if (!error.stale) message(`【${initLabel}】试用基线初始化失败：${error.message}`);
+      if (!error.stale) message(`【${initLabel}】规则基线初始化失败：${error.message}`);
     }
     finally { button.disabled = false; }
+  });
+  // R6：一键初始化全部合同类型——按清单**顺序**逐类请求；后端对已初始化品类
+  // 回「品类规则版本已初始化」（原文比对），计入 existing 继续；其他错误停下
+  // 并报进度。两个初始化按钮运行期间同时禁用，结束后恢复
+  $("rule-review-init-all").addEventListener("click", async () => {
+    const initSelect = $("rule-review-init-category"), initButton = $("rule-review-init").querySelector("button[type=submit]"), allButton = $("rule-review-init-all");
+    const entries = Array.from(initSelect.options).map((node) => ({category: node.value, label: node.textContent}));
+    if (initSelect.disabled || !entries.length || entries.some((entry) => !entry.category)) { message("初始化品类清单尚未加载完成，请稍候再试。"); return; }
+    initButton.disabled = true; allButton.disabled = true;
+    let done = 0, existing = 0, stopped = false;
+    try {
+      for (const [index, entry] of entries.entries()) {
+        message(`正在初始化（${index + 1}/${entries.length}）：${entry.label}`);
+        try { await req("/initialize", "POST", {category: entry.category}); done++; }
+        catch (error) {
+          if (error.stale) return;
+          if (error.message === "品类规则版本已初始化") { existing++; continue; }
+          message(`【${entry.label}】初始化失败：${error.message}（已完成 ${done}/${entries.length}）`);
+          stopped = true;
+          break;
+        }
+      }
+      if (!stopped) {
+        message(`已初始化 ${done} 类${existing ? `，${existing} 类此前已初始化` : ""}，共 ${entries.length} 类。可以回到工作台开始审查。`);
+        // 管理页中枢若此前提示「规则基线尚未初始化」（app.js 登记），全部品类
+        // 初始化完成后撤掉提示与「去初始化」入口——不留过时警示
+        window.AgentRulesBaselineMissing = false;
+        if (window.AgentLocalAccounts && typeof window.AgentLocalAccounts.syncHub === "function") window.AgentLocalAccounts.syncHub();
+      }
+      // 刷新版本下拉；失败不覆盖上面的结果文案（中断路径的失败静默）
+      try { await loadVersions(); }
+      catch (error) { if (!error.stale && !stopped) message(`${$("rule-review-message").textContent}版本列表刷新失败，请重新打开规则管理。`); }
+    } finally {
+      allButton.disabled = false;
+      // 沿用单项初始化的恢复写法；清单仍在加载（下拉禁用）时不抢跑启用
+      if (!initSelect.disabled) initButton.disabled = false;
+    }
   });
   $("rule-review-form").addEventListener("submit", async (event) => {
     event.preventDefault(); const version = currentVersion(), operation = $("rule-review-operation").value;
@@ -326,7 +367,7 @@
     const button = $("rule-review-submit"), seq = detailSeq; button.disabled = true;
     try {
       const created = await req("/candidates", "POST", {draft, expected_generation: version.generation, request_id: pendingSubmission.id, examples_acknowledged: true});
-      message("候选已提交，尚未发布");
+      message("候选已提交，等待管理员审核。");
       try {
         await loadCandidates();
         if (seq === detailSeq && $("rule-review-dialog").open) await loadDetails(created.id);
@@ -360,7 +401,7 @@
       const result = await req(`/candidates/${encodeURIComponent(id)}/review`, "POST", {candidate_sha256: selected.sha256, decision: button.value, reason: $("rule-review-reason-decision").value, expected_validation_id: button.value === "approve" ? selected.visible_validation_id : null});
       $("rule-review-reason-decision").value = "";
       const prefix = seq === detailSeq ? "" : `候选 ${id.slice(0, 8)}：`;
-      message(prefix + (result.decision === "approve" ? "人工审核已记录，尚未发布" : "候选已退回"));
+      message(prefix + (result.decision === "approve" ? "审核已记录。候选需通过完整回归后才会发布。" : "候选已退回"));
       await loadCandidates(); if (seq === detailSeq && $("rule-review-dialog").open) await loadDetails(id);
     } catch (error) { reportError(error); } finally {
       decisionPending = false;

@@ -2,21 +2,21 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>合同审查 · 本机账户试用</title>
+  <title>合同审查</title>
   <link rel="stylesheet" href="/static/styles.css"><link rel="stylesheet" href="/static/owned_workspace.css">
 </head>
 <body class="owned-body">
-  <header class="owned-header"><strong>审 <span>合同审查</span></strong><span class="owned-page-name">本机账户试用</span><a href="/account-management">账户与规则管理</a><span class="owned-header-spacer"></span><span id="header-identity" class="owned-header-identity hidden"></span><button id="logout" class="secondary hidden" type="button">退出</button></header>
+  <header class="owned-header"><strong>审 <span>合同审查</span></strong><a id="link-account" href="/account-management#account">我的账户</a><a id="link-rules" href="/account-management#rules">规则管理</a><span class="owned-header-spacer"></span><span id="header-identity" class="owned-header-identity hidden"></span><button id="logout" class="secondary hidden" type="button">退出</button></header>
   <main class="owned-layout">
     <aside class="owned-sidebar"><h2>我的审查</h2><button id="new-review" class="primary" type="button">＋ 新审查</button><div id="identity" class="owned-muted"></div><div id="history" aria-live="polite"></div></aside>
     <section class="owned-content">
-      <p class="owned-notice">本机试验，仅使用虚构合同。规则为试验版本，正式发布尚不可用；问答和修改建议尚未接入账户模式；合同账户隔离与真实网络外发尚未完整验证。</p>
+      <p class="owned-notice">试运行提示：多人账户隔离仍在验收中，请暂勿上传真实合同；「问答」与「修改建议」暂未开放。</p>
       <p id="message" role="status" aria-live="polite"></p>
-      <form id="login" class="owned-form"><h1>登录账户</h1><label>账号<input id="username" autocomplete="username" required></label><label>密码<input id="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit" disabled>登录</button><p id="login-error" class="owned-login-error" role="status" aria-live="polite" hidden></p><p>首次登录需在“账户与规则管理”修改临时密码。</p></form>
+      <form id="login" class="owned-form"><h1>登录账户</h1><label>账号<input id="username" autocomplete="username" required></label><label>密码<input id="password" type="password" autocomplete="current-password" required></label><button class="primary" type="submit" disabled>登录</button><p id="login-error" class="owned-login-error" role="status" aria-live="polite" hidden></p></form>
       <div id="workspace" class="hidden">
         <form id="upload-form" class="owned-form"><h1>开始审查</h1><p class="owned-muted">选择文件或粘贴正文，两者选一。</p>
           <label>合同文件<input id="file" type="file" accept=".txt,.md,.text,.pdf,.docx,.doc"></label>
-          <label>合同正文<textarea id="text" rows="9" maxlength="200000" placeholder="粘贴虚构合同正文"></textarea></label>
+          <label>合同正文<textarea id="text" rows="9" maxlength="200000" placeholder="粘贴合同正文"></textarea></label>
           <div class="owned-fields"><label>合同类型<select id="category" required></select></label><label>我代表哪一方<select id="stance" required></select></label></div>
           <button id="submit" class="primary" type="submit">开始审查</button>
         </form>

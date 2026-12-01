@@ -48,6 +48,22 @@ def test_account_boundary_without_workspace_marks_both_pages(monkeypatch):
             assert "account-mode-notice" in res.text
 
 
+def test_account_management_shell_has_hub_without_deprecated_notice(monkeypatch):
+    """R6：账户模式管理页的提示卡改为入口中枢——含三个中枢节点与引导语，
+    且不再出现「试用」字样的标题与「旧上传入口已停用」的旧说明。"""
+    monkeypatch.setattr(store_module, "_ACCOUNT_MODE", "1")
+    monkeypatch.setattr(owned_review_maintenance, "enabled", lambda: False)
+    with _client() as client:
+        res = client.get("/account-management")
+        assert res.status_code == 200
+        assert res.text.count('<body class="account-mode">') == 1
+        for marker in ('id="hub-account"', 'id="hub-rules"', 'id="hub-init-hint"',
+                       "在这里管理你的账户、密码和审查规则"):
+            assert marker in res.text, f"管理页中枢缺少：{marker}"
+        for deprecated in ("账户管理试用", "规则审核试用", "旧上传入口已停用"):
+            assert deprecated not in res.text, f"管理页不得再出现：{deprecated}"
+
+
 def test_full_workspace_still_serves_owned_workspace(monkeypatch):
     """c) 五开关全开：GET / 仍是 owned_workspace.html 那份文件的内容，
     不带账户模式标记。"""

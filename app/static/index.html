@@ -23,8 +23,8 @@
       <button id="btn-proposals" class="shell-new hidden" type="button">规则改进提案</button>
       <button id="btn-rule-catalog" class="shell-new hidden" type="button">查看检查项</button>
       <button id="btn-rule-drafts" class="shell-new hidden" type="button">规则变更草稿</button>
-      <button id="btn-local-accounts" class="shell-new hidden" type="button">账户管理试用</button>
-      <button id="btn-rule-review" class="shell-new hidden" type="button">规则审核试用</button>
+      <button id="btn-local-accounts" class="shell-new hidden" type="button">我的账户</button>
+      <button id="btn-rule-review" class="shell-new hidden" type="button">规则管理</button>
       <p class="shell-sect">历史审查</p>
       <ul id="shell-history" class="shell-history"></ul>
       <p class="shell-sect hidden" id="shell-context-sect">本份合同</p>
@@ -37,8 +37,15 @@
         <!-- ws-empty：上传融入右工作区（阳仔线框 §3.1；原 screen-upload
              内容逐字平移，品类/立场/铁律旁注/HTTP 警示/隐私说明一个不丢） -->
         <div id="account-mode-notice" class="card hidden" role="status">
-          <p class="ws-guide-title">账户模式下，本页的旧上传入口已停用。</p>
-          <p class="muted">请到账户工作台上传合同（右上角「返回账户工作台」）；若没有该入口，说明账户工作台尚未启用，请联系管理员。</p>
+          <p class="ws-guide-title">账户与规则管理</p>
+          <p class="muted">在这里管理你的账户、密码和审查规则。上传合同请回到工作台。</p>
+          <div class="account-hub-actions">
+            <button type="button" id="hub-account" class="primary">我的账户</button>
+            <button type="button" id="hub-rules" class="secondary">规则管理</button>
+            <button type="button" id="hub-back" class="secondary hidden">返回工作台</button>
+          </div>
+          <p id="hub-init-hint" class="account-warning hidden" role="status"></p>
+          <div id="hub-init-action-wrap" class="hidden"><button type="button" id="hub-init-action" class="secondary">去初始化规则基线</button></div>
         </div>
         <div id="ws-empty">
           <div class="card ws-guide">
@@ -316,8 +323,8 @@
     </div><!-- /shell-main -->
   </div><!-- /shell -->
   <dialog id="rule-review-dialog" aria-labelledby="rule-review-title">
-    <div class="proposal-header"><h2 id="rule-review-title">规则审核试用</h2><button type="button" id="rule-review-close">关闭</button></div>
-    <p class="account-warning">候选和审核结果不会改变现有审查规则。测试仅覆盖当前品类金标，不代表完整回归或法律审核。显示名称来自当前账户资料，不代表实名认证。</p>
+    <div class="proposal-header"><h2 id="rule-review-title">规则管理</h2><button type="button" id="rule-review-close">关闭</button></div>
+    <p class="account-warning">规则变更需经管理员审核、并通过完整回归后才会生效；这里的测试只覆盖当前品类的标准样例，不替代法律审核。</p>
     <p id="rule-validation-block-warning" class="account-warning hidden" role="status">规则测试已暂停或状态尚未确认，请检查此前测试进程及工作区。</p>
     <p id="rule-review-message" role="status" aria-live="polite"></p>
     <!-- R3/FB-03 批次三：Tab 化（原生实现）——初始化基线（仅管理员）/
@@ -330,11 +337,11 @@
       <button type="button" id="rule-tab-queue" class="account-tab-button hidden">审核队列</button>
       <button type="button" id="rule-tab-release" class="account-tab-button hidden">版本与回滚</button>
     </div>
-    <p class="account-tab-hint" id="rule-tab-hint-user">普通用户仅见自己的候选；管理员可审核全部候选。</p>
-    <p class="account-tab-hint hidden" id="rule-tab-hint-admin">管理员可审核全部候选；初始化基线与版本回滚仅管理员可用，发布尚未接通。</p>
-    <form id="rule-review-init" class="account-section hidden"><h3>初始化试用基线</h3><p class="draft-hint">仅管理员可初始化；从当前规则文件创建本机审核基线，不会发布规则。</p><div class="draft-actions"><select id="rule-review-init-category" aria-label="要初始化的合同类型"></select><button type="submit" class="secondary">初始化基线</button></div></form>
+    <p class="account-tab-hint" id="rule-tab-hint-user">普通用户可以提交规则变更候选，并查看自己的候选；审核由管理员完成。</p>
+    <p class="account-tab-hint hidden" id="rule-tab-hint-admin">管理员可审核全部候选；初始化基线与版本回滚仅管理员可用；发布新规则需在本机执行完整回归，服务器上暂不支持。</p>
+    <form id="rule-review-init" class="account-section hidden"><h3>初始化规则基线</h3><p class="draft-hint">为所选合同类型建立审查规则基线，新审查立即使用。仅管理员可操作。</p><div class="draft-actions"><select id="rule-review-init-category" aria-label="要初始化的合同类型"></select><button type="submit" class="secondary">初始化</button><button type="button" id="rule-review-init-all" class="primary">一键初始化全部合同类型</button></div></form>
     <form id="rule-review-form" class="account-section"><h3>提交新候选</h3>
-      <div class="draft-grid"><label class="field"><span>试用基线</span><select id="rule-review-version" required></select></label>
+      <div class="draft-grid"><label class="field"><span>规则基线</span><select id="rule-review-version" required></select></label>
       <label class="field"><span>变更方式</span><select id="rule-review-operation"><option value="add">新增检查项</option><option value="edit">修改名称和说明</option><option value="disable">建议停用</option><option value="enable">建议启用</option></select></label>
       <label class="field" id="rule-review-id-wrap"><span>新检查项编号</span><input id="rule-review-item-id" maxlength="64" /></label>
       <label class="field hidden" id="rule-review-target-wrap"><span>现有检查项</span><select id="rule-review-target"></select></label>
@@ -353,11 +360,11 @@
       <form id="rule-review-decision" class="hidden"><label class="field"><span>审核理由</span><textarea id="rule-review-reason-decision" maxlength="1000" rows="2" required></textarea></label><div class="draft-actions"><button type="submit" name="decision" value="approve" class="primary">审核通过</button><button type="submit" name="decision" value="reject">退回</button></div></form>
       </section>
     </section>
-    <section id="rule-release-section" class="account-section hidden"><h3>本机试验版本与回滚</h3><p class="draft-hint">回滚影响此后新发起的本机试验审查；历史审查保持原版本。完整候选回归尚未接通，不能在此发布新规则。</p><div id="rule-release-events"></div><form id="rule-rollback-form"><label class="field"><span>回滚至历史版本</span><select id="rule-rollback-target" required></select></label><label class="field"><span>回滚理由</span><textarea id="rule-rollback-reason" maxlength="1000" required></textarea></label><button class="secondary" type="submit" id="rule-rollback-submit">回滚本机试验版本</button></form></section>
+    <section id="rule-release-section" class="account-section hidden"><h3>规则版本与回滚</h3><p class="draft-hint">回滚只影响此后新发起的审查，历史审查保持原版本。发布新规则需在本机执行完整回归，服务器上暂不支持。</p><div id="rule-release-events"></div><form id="rule-rollback-form"><label class="field"><span>回滚至历史版本</span><select id="rule-rollback-target" required></select></label><label class="field"><span>回滚理由</span><textarea id="rule-rollback-reason" maxlength="1000" required></textarea></label><button class="secondary" type="submit" id="rule-rollback-submit">回滚规则版本</button></form></section>
   </dialog>
   <dialog id="account-dialog" aria-labelledby="account-title">
-    <div class="proposal-header"><h2 id="account-title">账户管理试用</h2><button type="button" id="account-close">关闭</button></div>
-    <p class="account-warning">仅供本机使用。现有合同和审查记录尚未按账户隔离，请勿用于多人处理真实合同。</p>
+    <div class="proposal-header"><h2 id="account-title">账户管理</h2><button type="button" id="account-close">关闭</button></div>
+    <p class="account-warning">试运行提示：多人账户隔离仍在验收中，请暂勿多人处理真实合同。</p>
     <p id="account-message" role="status" aria-live="polite"></p>
     <!-- R2/FB-01 批次三：Tab 化（原生实现）——我的账户 / 账户列表（仅
          管理员）/ 重置密码（仅管理员）；Tab 按钮显隐由 accounts.js
@@ -410,7 +417,7 @@
   </dialog>
   <dialog id="rule-drafts-dialog" aria-labelledby="rule-drafts-title">
     <div class="proposal-header"><h2 id="rule-drafts-title">规则变更草稿</h2><button type="button" id="rule-drafts-close">关闭</button></div>
-    <p class="draft-intro">本机试用：保存的是变更建议，不会改变当前审查规则，也不代表已审核或上线。请只填写虚构示例；草稿明文保存在本机，删除后备份中仍可能保留副本。</p>
+    <p class="draft-intro">规则变更草稿：保存的是变更建议，不会改变当前审查规则，也不代表已审核或生效。请只填写虚构示例；草稿明文保存在本机，删除后备份中仍可能保留副本。</p>
     <form id="draft-form" class="rule-draft-form">
       <fieldset id="draft-fields" class="draft-fields" disabled>
       <div class="draft-grid">
@@ -437,7 +444,7 @@
   </dialog>
   <dialog id="rule-catalog-dialog" aria-labelledby="rule-catalog-title">
     <div class="proposal-header"><h2 id="rule-catalog-title">审查检查项</h2><button type="button" id="rule-catalog-close">关闭</button></div>
-    <p>这里展示当前开放品类的检查项和已公开的配置字段；部分条件需要结合程序解释。配置标注版本不会随修改自动变化，不能作为发布版本；默认类别可被细则覆盖。历史审查可能使用不同配置；编辑、启停和发布功能正在建设。</p>
+    <p>这里展示当前开放品类的检查项和已公开的配置字段；部分条件需要结合程序解释。配置标注版本不会随修改自动变化，不能作为发布版本；默认类别可被细则覆盖。历史审查可能使用不同配置；编辑、启停和发布功能暂未开放。</p>
     <div id="rule-catalog-list" aria-live="polite"></div>
   </dialog>
   <dialog id="proposal-dialog" aria-labelledby="proposal-title">

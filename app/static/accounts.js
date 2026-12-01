@@ -99,6 +99,31 @@
     window.dispatchEvent(new CustomEvent("agent-local-account", {detail: {user: user || null}}));
     syncAccountTabs();
     if (user && user.role === "admin" && !user.must_change_password) loadUsers().catch(messageError);
+    syncHub();
+  }
+
+  // R6：管理页中枢（#account-mode-notice）状态同步——登录身份变化、/api/categories
+  // 失败（app.js 登记 AgentRulesBaselineMissing）、capability 返回时各调一次。
+  // 基线未初始化的指引按身份分流：管理员给「去初始化」入口；普通用户与未登录
+  // 只给一句话，不给入口（初始化是管理员专用操作）
+  function syncHub() {
+    const hint = document.getElementById("hub-init-hint"), wrap = document.getElementById("hub-init-action-wrap");
+    if (!hint || !wrap) return;
+    const missing = window.AgentRulesBaselineMissing === true;
+    const failed = window.AgentRulesLoadFailed === true;
+    const user = session && session.user;
+    const admin = !!user && user.role === "admin" && !user.must_change_password;
+    let text = "";
+    if (missing && admin) text = "规则基线尚未初始化：各类合同各初始化一次后，就可以开始审查。";
+    // 受限管理员（临时密码待改）自己就是管理员：让他先改密码，不说「联系管理员」
+    else if (missing && user && user.must_change_password) text = "规则基线尚未初始化。请先修改密码，再到「规则管理 → 初始化基线」完成初始化。";
+    else if (missing && user) text = "系统尚未完成初始化，请联系管理员初始化规则基线。";
+    else if (missing) text = "规则基线尚未初始化。请先登录（点「我的账户」）；管理员登录后可一键初始化。";
+    // 「没加载出来」与「未初始化」是两件事：只说刷新重试，不给初始化入口
+    else if (failed && user) text = "规则信息暂时没有加载出来，请刷新页面重试。";
+    hint.textContent = text;
+    hint.classList.toggle("hidden", !text);
+    wrap.classList.toggle("hidden", !(missing && admin));
   }
 
   async function loadUsers() {
@@ -148,10 +173,18 @@
   $("account-dialog").addEventListener("close", () => {
     clearPasswords();
   });
+  // 同一会话（令牌与账号都相同）的重复探测不算变化：保留原对象。规则管理
+  // （rules_review.js syncAccount）以对象身份判定「账号切换」并清场、关对话框；
+  // 启动探测（R6）之后每次打开账户对话框都会重新探测，换对象会被误判为切换账号
+  const sameSession = (a, b) => !!(a && b && a.csrf_token && a.csrf_token === b.csrf_token
+    && a.user && b.user && a.user.id === b.user.id);
   $("btn-local-accounts").addEventListener("click", async () => {
     message(""); activeAccountTab = "account-tab-mine"; $("account-dialog").showModal();
     const startingSession = session;
-    try { const current = await request("/session"); if (session === startingSession) session = current; }
+    try {
+      const current = await request("/session");
+      if (session === startingSession) session = sameSession(session, current) ? session : current;
+    }
     catch (_) { if (session === startingSession) session = null; }
     renderSession();
   });
@@ -228,9 +261,53 @@
   // （同一 enabled() 五开关口径）。capability.available 只证明账户管理
   // 可用，五开关不全时首页是旧共享页——不得用它代替（独立审核阻断）。
   $("btn-back-workspace").addEventListener("click", () => { window.location.href = "/"; });
-  window.AgentLocalAccounts = {request, user: () => session && session.user};
+  // R6 中枢按钮：只转发到既有入口，不另写一套打开逻辑。元素仅存在于管理页
+  // （index.html），逐一判空；入口不可见时不转发
+  const hubElement = (id) => document.getElementById(id);
+  const visibleEntry = (id) => { const node = $(id); return node && !node.classList.contains("hidden") ? node : null; };
+  const hubAccount = hubElement("hub-account");
+  if (hubAccount) hubAccount.addEventListener("click", () => { const entry = visibleEntry("btn-local-accounts"); if (entry) entry.click(); });
+  // 「规则管理」入口转发（中枢按钮与 #rules 深链接共用）：已登录且非受限会话
+  // → 规则管理对话框；否则（未登录/待改密）没有该入口 → 打开账户对话框
+  // （先登录/先改密）；账户管理不可用时两者皆无 → 不动作
+  const openRulesEntry = () => {
+    const entry = visibleEntry("btn-rule-review") || visibleEntry("btn-local-accounts");
+    if (entry) entry.click();
+  };
+  const hubRules = hubElement("hub-rules");
+  if (hubRules) hubRules.addEventListener("click", openRulesEntry);
+  const hubBack = hubElement("hub-back");
+  if (hubBack) hubBack.addEventListener("click", () => { const entry = visibleEntry("btn-back-workspace"); if (entry) entry.click(); });
+  const hubInitAction = hubElement("hub-init-action");
+  if (hubInitAction) hubInitAction.addEventListener("click", () => {
+    if (visibleEntry("btn-rule-review") && window.AgentRuleReview) window.AgentRuleReview.open("rule-review-init");
+  });
+  // R6 深链接：工作台顶栏「我的账户」「规则管理」直达对应对话框（#account /
+  // #rules），#rules-init 直落初始化页签。只在启动探测与 capability 都返回后
+  // 处理一次（入口可见性取决于二者）；入口不可见时不动作
+  function handleHash() {
+    const hash = (location.hash || "").replace(/^#/, "");
+    const accountsEntry = visibleEntry("btn-local-accounts"), rulesEntry = visibleEntry("btn-rule-review");
+    if (hash === "account" && accountsEntry) { accountsEntry.click(); return; }
+    if (hash === "rules") { openRulesEntry(); return; }
+    if (hash === "rules-init" && rulesEntry && window.AgentRuleReview) window.AgentRuleReview.open("rule-review-init");
+  }
+  window.AgentLocalAccounts = {request, user: () => session && session.user, syncHub};
+  // 启动探测会话：进管理页即可见顶栏身份区、「规则管理」入口与中枢状态（此前
+  // 要等打开账户对话框才出现）。**仅在 capability 报告账户管理可用时才探测**：
+  // 账户功能未开启的服务器上 /session 是 404，无条件探测会给每个旧壳页面
+  // 平白多一条控制台资源错误。探测失败（含未登录 401）保持未登录，不报错
+  const probeSession = () => {
+    const startingSession = session;
+    return request("/session")
+      .then((value) => { if (session === startingSession) session = value; renderSession(); })
+      .catch(() => {});
+  };
   request("/capability").then((result) => {
     show("btn-local-accounts", result.available === true);
     show("btn-back-workspace", result.workspace_available === true);
-  }).catch(() => {});
+    show("hub-back", result.workspace_available === true);
+    syncHub();
+    return result.available === true ? probeSession() : undefined;
+  }).catch(() => {}).finally(handleHash);
 })();

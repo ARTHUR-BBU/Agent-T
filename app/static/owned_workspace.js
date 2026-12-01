@@ -68,7 +68,7 @@
     // R5/FB-08：受限会话分步状态感——两态可区分（第 1/2 步 → 完成提示
     // 由账户对话框改密成功文案承接）
     notice(user && user.must_change_password
-      ? "第 1/2 步：修改临时密码——请进入账户与规则管理完成修改。" : "");
+      ? "首次登录请先修改密码：点右上角「我的账户」，在「修改自己的密码」里完成。" : "");
     if (user && !user.must_change_password) { loadCategories(); loadHistory(); }
   }
   async function request(path, options = {}) {
@@ -96,7 +96,17 @@
       const response = await fetch("/api/categories", {cache:"no-store"});
       const data = await response.json();
       if (epoch !== generation) return;
-      if (!response.ok || !Array.isArray(data.categories)) throw new Error("合同类型不可用，请刷新后重试。");
+      if (!response.ok || !Array.isArray(data.categories)) {
+        // R6：规则按账户存——未初始化基线时接口回 503 + 试验头；按身份给出
+        // 可执行的下一步，而不是笼统的「不可用」（后端文案与状态码零改动）
+        if (response.status === 503 && response.headers.get("X-Rule-Execution-Trial")) {
+          const user = session && session.user;
+          throw new Error(user && user.role === "admin" && !user.must_change_password
+            ? "规则尚未初始化：请到「规则管理 → 初始化基线」把各类合同各初始化一次，然后回到本页刷新。"
+            : "系统尚未完成初始化，请联系管理员初始化规则基线。");
+        }
+        throw new Error("合同类型不可用，请刷新后重试。");
+      }
       categories = data.categories.filter((c) => c && /^[a-z0-9_]{1,64}$/.test(c.id) && typeof c.label === "string" && c.stances && Array.isArray(c.stances.allowed) && c.stances.allowed.length);
       $("category").replaceChildren();
       for (const c of categories) { const opt = document.createElement("option"); opt.value = c.id; opt.textContent = c.label; $("category").append(opt); }
@@ -113,7 +123,14 @@
     try {
       const data = await request("/contracts");
       $("history").replaceChildren();
-      for (const row of data.reviews || []) {
+      const rows = data.reviews || [];
+      // R6 首次使用引导：空列表给一句说明（DOM API + textContent，不拼 HTML）
+      if (!rows.length) {
+        const empty = document.createElement("p"); empty.className = "owned-muted";
+        empty.textContent = "还没有审查记录，上传第一份合同后会显示在这里。";
+        $("history").append(empty);
+      }
+      for (const row of rows) {
         const button = document.createElement("button"); button.type = "button"; button.className = "owned-history-item";
         button.textContent = `${row.filename || "未命名合同"} · ${row.status === "done" ? "已完成" : row.status === "error" ? "未完成" : "处理中"}`;
         button.addEventListener("click", () => openReview(row.id, button)); $("history").append(button);
