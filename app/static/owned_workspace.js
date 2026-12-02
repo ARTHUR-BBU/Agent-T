@@ -119,6 +119,8 @@
     $("stance").replaceChildren();
     for (const value of (c ? c.stances.allowed : [])) { const opt = document.createElement("option"); opt.value = value; opt.textContent = c.stances.labels?.[value] || value; $("stance").append(opt); }
   }
+  // 2B 收口：侧栏行状态文案单一来源（loadHistory 与终态回写共用，避免两处口径漂移）
+  const historyStatusLabel = (status) => status === "done" ? "已完成" : status === "error" ? "未完成" : "处理中";
   async function loadHistory() {
     try {
       const data = await request("/contracts");
@@ -132,7 +134,8 @@
       }
       for (const row of rows) {
         const button = document.createElement("button"); button.type = "button"; button.className = "owned-history-item";
-        button.textContent = `${row.filename || "未命名合同"} · ${row.status === "done" ? "已完成" : row.status === "error" ? "未完成" : "处理中"}`;
+        button.dataset.reviewId = row.id;
+        button.textContent = `${row.filename || "未命名合同"} · ${historyStatusLabel(row.status)}`;
         button.addEventListener("click", () => openReview(row.id, button)); $("history").append(button);
       }
     } catch (e) { error(e); }
@@ -150,6 +153,16 @@
         if (current !== selection) return;
         $("detail-title").textContent = data.filename || "审查结果";
         $("detail-status").textContent = data.status === "done" ? "审查已完成" : data.status === "error" ? "审查未完成，请重新提交。" : "审查进行中…";
+        // 2B 收口：详情拿到服务端终态时，只回写**同一审查记录**的侧栏行
+        // （成功/失败都同步，无需手动刷新）。守卫链：上方 current!==selection
+        // 已丢弃切换记录/退出后的迟到响应；此处再限定行内记录 id 与本次
+        // 详情一致；会话失效由 request() 的 stale 抛错承接，不会走到这里。
+        if (data.status === "done" || data.status === "error") {
+          const historyRow = document.querySelector(
+            '.owned-history-item[data-review-id="' + CSS.escape(String(id)) + '"]');
+          if (historyRow) historyRow.textContent =
+            `${data.filename || "未命名合同"} · ${historyStatusLabel(data.status)}`;
+        }
         const pre = data.precheck;
         $("detail-precheck").textContent = pre?.performed === true ? "已执行预审" : pre?.performed === false ? `未执行预审（${pre.skip_reason || "原因未知"}）` : "预审状态未知";
         // 导出入口仅对已完成条目开放（未完成不可点 = 不可导出）

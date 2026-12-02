@@ -167,7 +167,10 @@
       for (const candidate of data.candidates) {
         const row = document.createElement("div"), text = document.createElement("span"), button = document.createElement("button");
         row.className = "rule-review-row";
-        text.textContent = `${candidate.category} · ${candidate.status} · ${candidate.sha256.slice(0, 12)}`;
+        // 2B 收口（codex 边界修正）：仅「待核验测试环境」换人话提示——
+        // 该状态在详情里还要经环境核验二段确认，列表快照容易与详情不一致；
+        // 其余状态（待测试/测试中/已退回/待审核…）按服务端结果原样保留
+        text.textContent = `${candidate.category} · ${candidate.status === "待核验测试环境" ? "打开详情确认审核状态" : candidate.status} · ${candidate.sha256.slice(0, 12)}`;
         button.type = "button"; button.textContent = "查看";
         button.addEventListener("click", () => loadDetails(candidate.id).catch(reportError));
         row.append(text, button); list.append(row);
@@ -193,6 +196,15 @@
     if (seq !== detailSeq || !user || currentUser() !== user) return;
     selected = detail; const body = $("rule-review-detail-body"); body.replaceChildren();
     line(body, "状态", detail.status); line(body, "提交账户（当前显示名）", `${detail.submitted_by_display_name || "未知"} · ${detail.submitted_by_username || "未知账号"} · ${detail.submitted_by.slice(0, 8)}`);
+    // 2B 收口：样例测试进行中/已中断给下一步指引（按角色；禁用与服务端
+    // 恢复/审核门禁原样保留，这里只补「用户该做什么」）
+    if (detail.status === "测试中") {
+      line(body, "下一步", "样例测试可能仍在后台运行；可稍后重新打开本条查看结果。");
+    } else if (detail.status === "测试已中断，请检查后恢复") {
+      line(body, "下一步", user.role === "admin"
+        ? "样例测试已中断：请先检查后台测试进程与本机工作区，确认无残留后再安排恢复。"
+        : "样例测试已中断：请联系管理员处理。");
+    }
     line(body, "变更理由", detail.reason); line(body, "变更前", describe(detail.change.before)); line(body, "变更后", describe(detail.change.after));
     if (detail.examples.positive) { line(body, "应命中示例", detail.examples.positive); line(body, "不应命中示例", detail.examples.negative); }
     const latest = results.validations[0];
@@ -376,7 +388,7 @@
   });
   $("rule-review-validate").addEventListener("click", async () => {
     if (!selected || validationBlocked || validationRunning) return; const id = selected.id, seq = detailSeq, button = $("rule-review-validate"); validationRunning = true; button.disabled = true;
-    message("正在运行品类金标，可能需要几分钟；请勿关闭服务。");
+    message("正在运行品类金标，通常几分钟内完成；期间可关闭本对话框，稍后重新打开详情查看结果；请勿关闭服务。");
     try {
       const result = await req(`/candidates/${encodeURIComponent(id)}/validate`, "POST");
       const prefix = seq === detailSeq ? "" : `候选 ${id.slice(0, 8)}：`;

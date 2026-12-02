@@ -366,3 +366,140 @@ def test_must_change_password_notice_points_to_my_account(desktop_page, base_url
     expect(page.locator("#message")).to_have_text(
         "首次登录请先修改密码：点右上角「我的账户」，在「修改自己的密码」里完成。", timeout=15000)
     assert page.locator("#workspace").is_hidden()
+
+
+# ---------------------------------------------------------------------------
+# 2B 流程收口（codex 裁定①）：详情拿到服务端终态时，只更新同一审查记录
+# 的侧栏行（成功/失败都同步，同一屏无需刷新）；切换记录后的迟到响应不得
+# 改当前页面。
+# ---------------------------------------------------------------------------
+
+def _terminal_session_stub(page, rows, detail_state):
+    """/session 回 alice；/contracts 回 rows；/contracts/<id> 回 detail_state["body"]。"""
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}}
+        elif path == "/contracts":
+            body = {"reviews": rows}
+        elif path.startswith("/contracts/") and path != "/contracts/upload":
+            body = detail_state["body"]
+        else:
+            body = {}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+    page.route("**/api/local-accounts/**", accounts)
+
+    def categories(route):
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"categories": [{"id": "procurement", "label": "采购合同",
+                             "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性"}}}]}, ensure_ascii=False))
+    page.route("**/api/categories", categories)
+
+
+def _login_workspace(page, base):
+    # 桩的 /session 直接回 alice 登录态：加载后工作台自动出现，无需手工登录
+    page.goto(base + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    page.locator("#workspace:not(.hidden)").wait_for(timeout=15000)
+    page.locator(".owned-history-item").first.wait_for(timeout=15000)
+
+
+def test_detail_terminal_state_updates_same_sidebar_row(desktop_page, base_url):  # noqa: F811
+    """终态回写：详情收到 done/error 终态时同一屏更新对应侧栏行，无需刷新。"""
+    page = desktop_page
+    for status, expect_label, expect_detail in (
+            ("done", "已完成", "审查已完成"), ("error", "未完成", "审查未完成")):
+        detail_state = {"body": {"id": "r1", "filename": "合同甲.txt", "status": status,
+                                 "precheck": {"performed": False, "skip_reason": "disabled"}, "items": []}}
+        _terminal_session_stub(
+            page, rows=[{"id": "r1", "filename": "合同甲.txt", "status": "processing"}], detail_state=detail_state)
+        _login_workspace(page, base_url)
+        row = page.locator('.owned-history-item[data-review-id="r1"]')
+        assert "处理中" in row.inner_text()
+        row.click()
+        page.locator("#detail:not(.hidden)").wait_for(timeout=15000)
+        assert expect_detail in page.locator("#detail-status").inner_text()
+        assert expect_label in row.inner_text(), (
+            f"详情终态（{status}）后侧栏同一行必须同步为「{expect_label}」：{row.inner_text()}")
+        assert page.locator("#detail-status").inner_text() != ""  # 详情仍在本屏
+        page.evaluate("sessionStorage.clear()")
+        page.context.clear_cookies()
+
+
+def test_late_response_after_switching_review_does_not_touch_page(desktop_page, base_url):  # noqa: F811
+    """迟到响应：切到另一条记录后，先前记录的迟到终态不得改当前页面。"""
+    page = desktop_page
+    detail_state = {"body": {"id": "r1", "filename": "合同甲.txt", "status": "done",
+                             "precheck": {"performed": False, "skip_reason": "disabled"}, "items": []}}
+    _terminal_session_stub(
+        page, rows=[{"id": "r1", "filename": "合同甲.txt", "status": "processing"},
+                    {"id": "r2", "filename": "合同乙.txt", "status": "done"}],
+        detail_state=detail_state)
+
+    held = []  # 被扣住的 r1 详情路由（稍后放行迟到终态）
+    # r1 详情被扣住不答，其余走桩逻辑
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}}
+        elif path == "/contracts":
+            body = {"reviews": [{"id": "r1", "filename": "合同甲.txt", "status": "processing"},
+                                {"id": "r2", "filename": "合同乙.txt", "status": "done"}]}
+        elif path == "/contracts/r2":
+            body = {"id": "r2", "filename": "合同乙.txt", "status": "done",
+                    "precheck": {"performed": False, "skip_reason": "disabled"}, "items": []}
+        elif path == "/contracts/r1":
+            held.append(route)
+            return  # 暂不应答
+        else:
+            body = {}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+    page.unroute("**/api/local-accounts/**")
+    page.route("**/api/local-accounts/**", accounts)
+
+    def categories(route):
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"categories": [{"id": "procurement", "label": "采购合同",
+                             "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性"}}}]}, ensure_ascii=False))
+    page.route("**/api/categories", categories)
+
+    # 观察器**在请求发出前**挂好（add_init_script 随导航注入）：拦截
+    # /contracts/r1 的应答，clone() 平行读完整正文（与业务侧 json() 同步
+    # 进行），**正文读毕后**再 setTimeout(0) 下一轮事件任务发信号——
+    # 信号翻转 = 页面已读完旧响应且其后至少跑过一个事件任务，轮询回调
+    # 里的守卫丢弃逻辑必已执行完毕，此刻断言才有意义。
+    page.add_init_script(
+        "window.__lateAck = 0; const __origFetch = window.fetch.bind(window);"
+        " window.fetch = (...args) => __origFetch(...args).then((res) => {"
+        " try { const target = args[0] && args[0].url ? args[0].url : args[0];"
+        " if (String(target).includes('/contracts/r1'))"
+        " res.clone().text().then(() => setTimeout(() => { window.__lateAck += 1; }, 0));"
+        " } catch (e) {} return res; });")
+
+    _login_workspace(page, base_url)
+    # 同步点①（确定性）：明确断言 r1 的详情请求**已被扣住**——held 非空，
+    # 不靠固定 sleep 猜时序
+    page.locator('.owned-history-item[data-review-id="r1"]').click()
+    deadline = time.time() + 5
+    while not held and time.time() < deadline:
+        page.wait_for_timeout(50)
+    assert held, "r1 的详情请求必须已被桩扣住（否则迟到场景不成立）"
+    # 同步点②（确定性）：切到 r2 并**等详情文字到位**再判断
+    page.locator('.owned-history-item[data-review-id="r2"]').click()
+    page.wait_for_function(
+        "document.querySelector('#detail-title') && "
+        "document.querySelector('#detail-title').textContent.includes('合同乙')",
+        timeout=15000)
+    assert "处理中" in page.locator('.owned-history-item[data-review-id="r1"]').inner_text()
+    # 同步点③（确定性）：放行迟到终态，expect_response 确认浏览器**已收到**应答
+    with page.expect_response(lambda r: r.url.endswith("/contracts/r1")):
+        for route in held:
+            route.fulfill(status=200, content_type="application/json",
+                          body=json.dumps(detail_state["body"], ensure_ascii=False))
+    # 同步点④（确定性）：观察器在**正文读毕后的下一轮事件任务**发信号——
+    # 信号翻转 = 页面已读完旧响应（json() 与 clone 平行读同毕）且其后
+    # 至少跑过一个事件任务，守卫丢弃回调必已执行，此刻断言才有意义
+    page.wait_for_function("window.__lateAck >= 1", timeout=15000)
+    # 迟到响应不得改当前页面：详情仍是 r2，r1 的侧栏行也不被迟到响应改写
+    assert "合同乙" in page.locator("#detail-title").inner_text(), "迟到响应不得替换当前详情"
+    assert "处理中" in page.locator('.owned-history-item[data-review-id="r1"]').inner_text(), (
+        "迟到响应不得改写侧栏行（下次加载列表时以服务端数据为准）")

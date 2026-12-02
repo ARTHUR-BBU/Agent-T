@@ -954,3 +954,178 @@ def test_init_all_runs_sequentially_and_tolerates_already_initialized(pw_browser
                "Failed to load resource: the server responded with a status of 500")
     unexpected = [text for text in console_errors if not text.startswith(allowed)]
     assert unexpected == [], f"出现预期外的前端错误：{unexpected}"
+
+
+# ---------------------------------------------------------------------------
+# 2B 流程收口（codex 裁定）：列表行人话提示 / 测试中断下一步指引 / 运行提示
+# ---------------------------------------------------------------------------
+
+def _stub_rule_dialog(page, *, session_user, candidate_status, detail_status=None):
+    """规则对话框通用桩：/session 回指定身份；单个候选 a；详情状态可覆盖。"""
+    status = detail_status or candidate_status
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": session_user}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False}
+        elif path == "/rules/candidates":
+            body = {"candidates": [{"id": "a", "category": "procurement", "status": candidate_status, "sha256": "a" * 64}]}
+        elif path == "/rules/candidates/a":
+            body = {"id": "a", "sha256": "a" * 64, "status": status, "submitted_by": "owner",
+                    "reason": "测试", "change": {"before": None, "after": {"name": "测试"}},
+                    "examples": {}, "review": None}
+        elif path.endswith("/validations"):
+            body = {"validations": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", respond)
+
+
+def _open_queue_and_detail(page, base):
+    page.goto(base, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("管理员 · 管理员").wait_for()
+    page.locator("#account-close").click()
+    page.locator("#btn-rule-review").click()
+    page.locator("#rule-review-list button").click()
+    page.locator("#rule-review-detail").wait_for()
+
+
+_ADMIN_USER = {"id": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}
+_PLAIN_USER = {"id": "u1", "display_name": "甲", "role": "user", "must_change_password": False}
+
+
+def test_queue_row_hint_only_for_environment_pending(desktop_page, base_url):  # noqa: F811
+    """2B 收口②（codex 边界修正）：仅「待核验测试环境」换人话提示
+    「打开详情确认审核状态」；待测试/已退回等其余状态按服务端结果
+    原样保留。同一列表三条对照验收；详情继续服务端核验呈现。"""
+    page = desktop_page
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": _ADMIN_USER}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False}
+        elif path == "/rules/candidates":
+            body = {"candidates": [
+                {"id": "a", "category": "procurement", "status": "待测试", "sha256": "a" * 64},
+                {"id": "b", "category": "procurement", "status": "已退回", "sha256": "b" * 64},
+                {"id": "c", "category": "procurement", "status": "待核验测试环境", "sha256": "c" * 64}]}
+        elif path == "/rules/candidates/c":
+            body = {"id": "c", "sha256": "c" * 64, "status": "待核验测试环境", "submitted_by": "owner",
+                    "reason": "测试", "change": {"before": None, "after": {"name": "测试"}},
+                    "examples": {}, "review": None}
+        elif path.endswith("/validations"):
+            body = {"validations": []}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", respond)
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("管理员 · 管理员").wait_for()
+    page.locator("#account-close").click()
+    page.locator("#btn-rule-review").click()
+    page.locator("#rule-review-list .rule-review-row").first.wait_for()
+    rows = page.locator("#rule-review-list .rule-review-row")
+    assert rows.count() == 3, f"对照列表必须三行：{rows.count()}"
+    assert "待测试" in rows.nth(0).inner_text() and "打开详情确认审核状态" not in rows.nth(0).inner_text(), (
+        f"「待测试」必须原样保留：{rows.nth(0).inner_text()}")
+    assert "已退回" in rows.nth(1).inner_text() and "打开详情确认审核状态" not in rows.nth(1).inner_text(), (
+        f"「已退回」必须原样保留：{rows.nth(1).inner_text()}")
+    assert "打开详情确认审核状态" in rows.nth(2).inner_text() and "待核验测试环境" not in rows.nth(2).inner_text(), (
+        f"「待核验测试环境」必须换成人话提示：{rows.nth(2).inner_text()}")
+    # 点开第三条：详情继续展示服务端核验状态
+    rows.nth(2).get_by_role("button", name="查看").click()
+    page.locator("#rule-review-detail").wait_for()
+    assert "待核验测试环境" in page.locator("#rule-review-detail-body").inner_text(), (
+        "详情必须继续展示服务端核验后的真实状态")
+
+
+def test_running_or_interrupted_validation_guides_next_step(desktop_page, base_url):  # noqa: F811
+    """2B 收口③：测试进行中说明可稍后重开查看；已中断按角色给下一步
+    （管理员先查后台测试状态，普通用户联系管理员）；禁用与门禁不变。"""
+    page = desktop_page
+    _stub_rule_dialog(page, session_user=_ADMIN_USER, candidate_status="测试中",
+                      detail_status="测试已中断，请检查后恢复")
+    _open_queue_and_detail(page, base_url)
+    body = page.locator("#rule-review-detail-body").inner_text()
+    assert "下一步" in body and "检查后台测试进程" in body, f"管理员中断态缺下一步指引：{body}"
+    assert page.locator("#rule-review-validate").is_disabled()
+    page.locator("#rule-review-close").click()
+
+    page.unroute("**/api/local-accounts/**")  # 解除旧桩
+    page2_context = page.context
+    page2 = page2_context.new_page()
+    _stub_rule_dialog(page2, session_user=_PLAIN_USER, candidate_status="测试中",
+                      detail_status="测试已中断，请检查后恢复")
+    page2.goto(base_url, wait_until="domcontentloaded")
+    page2.locator("#btn-local-accounts").click()
+    page2.get_by_text("甲 · 普通用户").wait_for()
+    page2.locator("#account-close").click()
+    page2.locator("#btn-rule-review").click()
+    # 普通用户默认落点=提交候选，先切到审核队列 Tab 再点开详情
+    page2.locator("#rule-tab-queue").click()
+    page2.locator("#rule-review-list button").click()
+    page2.locator("#rule-review-detail").wait_for()
+    user_body = page2.locator("#rule-review-detail-body").inner_text()
+    assert "请联系管理员处理" in user_body, f"普通用户中断态缺指引：{user_body}"
+    page2.close()
+
+
+def test_running_validation_hint_tells_user_to_reopen_later(desktop_page, base_url):  # noqa: F811
+    """2B 收口③：点击金标后的运行提示告知可稍后重新打开详情查看结果。"""
+    page = desktop_page
+
+    def respond(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1].split("?", 1)[0]
+        if path == "/capability":
+            body = {"available": True}
+        elif path == "/session":
+            body = {"csrf_token": "token", "user": _ADMIN_USER}
+        elif path == "/rules/versions":
+            body = {"versions": [], "validation_blocked": False}
+        elif path == "/rules/candidates":
+            body = {"candidates": [{"id": "a", "category": "procurement", "status": "待测试", "sha256": "a" * 64}]}
+        elif path == "/rules/candidates/a":
+            body = {"id": "a", "sha256": "a" * 64, "status": "待测试", "submitted_by": "owner",
+                    "reason": "测试", "change": {"before": None, "after": {"name": "测试"}},
+                    "examples": {}, "review": None}
+        elif path == "/rules/candidates/a/validate":
+            held_validate.append(route)
+            return  # 扣住应答：先断言运行中提示，再放行终态
+        elif path.endswith("/validations"):
+            body = {"validations": [{"id": "v1", "passed": True, "exit_code": 0, "passed_tests": 1,
+                                     "collected_tests": 1, "skipped_tests": 0, "failed_test_ids": [], "scope": "测试"}]}
+        else:
+            body = {"users": []}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    held_validate = []
+
+    page.route("**/api/local-accounts/**", respond)
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.locator("#btn-local-accounts").click()
+    page.get_by_text("管理员 · 管理员").wait_for()
+    page.locator("#account-close").click()
+    page.locator("#btn-rule-review").click()
+    page.locator("#rule-review-list button").click()
+    page.locator("#rule-review-detail").wait_for()
+    page.locator("#rule-review-validate").click()
+    message = page.locator("#rule-review-message")
+    assert "稍后重新打开详情查看结果" in message.inner_text(), (
+        f"运行提示必须说明可稍后回来查看：{message.inner_text()}")
+    # 放行终态：完成提示照旧呈现
+    for route in held_validate:
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"passed": True, "exit_code": 0}))
+    page.get_by_text("品类金标通过；仍需人工审核和完整回归").wait_for(timeout=15000)
