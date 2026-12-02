@@ -2393,7 +2393,14 @@
       if (!res.ok && trialMode) {
         $("category").replaceChildren();
         $("category").disabled = true;
-        if (accountMode) { deferTrialWarningToHub(res.status === 503 ? "missing" : "failed"); return; }
+        // 2A：初始化指引只认「503 + 专用未初始化标识同时匹配」——只有
+        // 旧模式头的 503 是读取故障，走刷新重试（试验头只表示来源）
+        if (accountMode) {
+          deferTrialWarningToHub(
+            res.status === 503 && res.headers.get("X-Rule-Baseline-State") === "uninitialized"
+              ? "missing" : "failed");
+          return;
+        }
         $("rule-execution-trial-warning").textContent = "本机规则数据库试验暂不可用，请检查试验基线；合同数据尚未按账户隔离。";
         syncUploadAvailability();
         return;

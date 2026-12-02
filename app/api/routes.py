@@ -58,7 +58,10 @@ from app.prompts import precheck as precheck_prompts
 from app.services import llm_budget, llm_call_log, rate_limit, remediation_budget
 from app.services.checklist import list_categories, load_checklist
 from app.services.rule_snapshot import RuleSnapshot, capture_rule_snapshot
-from app.services.rule_execution_trial import read_trial_versions
+from app.services.rule_execution_trial import (
+    RuleBaselineUninitialized,
+    read_trial_versions,
+)
 from app.services import rule_trial_confirmation
 from app.services.clause_index import build_clause_context
 from app.services.extract import ExtractionError, extract_text
@@ -117,7 +120,8 @@ async def _read_limited(file: Any) -> tuple[bytes, bool]:
 
 
 
-def _trial_versions(request: Request, *, write: bool = False):
+def _trial_versions(request: Request, *, write: bool = False,
+                    baseline_state_header: bool = False):
     mode = os.getenv("RULE_EXECUTION_DB_TRIAL", "0")
     if mode in ("", "0"):
         return None
@@ -128,7 +132,19 @@ def _trial_versions(request: Request, *, write: bool = False):
         return read_trial_versions(path)
     except (OSError, ValueError, sqlite3.Error, yaml.YAMLError) as exc:
         logger.warning("Cannot read local trial rule versions", exc_info=True)
-        raise HTTPException(503, "试验规则暂不可用，请检查本机基线") from exc
+        # 2A（codex 复核二/三）：基线状态判定在 read_trial_versions 的同
+        # 一只读事务内完成，这里只按异常类型分流——可确认未初始化（专用
+        # 子类）带专用机器标识，前端只认「503 + 该标识同时匹配」给初始
+        # 化指引；加载故障给可重试文案。专用标识**只在 /api/categories**
+        # 返回（baseline_state_header=True）——审核标准目录/旧上传等共
+        # 用入口不给（前端初始化引导只在两页的品类加载处）。拒绝行为不
+        # 变（仍 503 拒审查），直调方（precheck/worker/upload）的
+        # except ValueError 契约由子类继承保留；旧模式头由中间件附加
+        if isinstance(exc, RuleBaselineUninitialized):
+            headers = ({"X-Rule-Baseline-State": "uninitialized"}
+                       if baseline_state_header else None)
+            raise HTTPException(503, str(exc), headers=headers) from exc
+        raise HTTPException(503, "规则读取失败，请稍后重试") from exc
 
 
 def _trial_categories(versions):
@@ -164,7 +180,7 @@ def _issue_trial_confirmation(versions, category: str, stance: str, suggested: s
 
 @router.get("/categories")
 def categories(request: Request):
-    versions = _trial_versions(request)
+    versions = _trial_versions(request, baseline_state_header=True)
     return {"categories": list_categories() if versions is None else _trial_categories(versions),
             "rule_source": "local_file" if versions is None else "database_test"}
 

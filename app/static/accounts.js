@@ -115,8 +115,11 @@
     const admin = !!user && user.role === "admin" && !user.must_change_password;
     let text = "";
     if (missing && admin) text = "规则基线尚未初始化：各类合同各初始化一次后，就可以开始审查。";
-    // 受限管理员（临时密码待改）自己就是管理员：让他先改密码，不说「联系管理员」
-    else if (missing && user && user.must_change_password) text = "规则基线尚未初始化。请先修改密码，再到「规则管理 → 初始化基线」完成初始化。";
+    // 受限管理员（临时密码待改）自己就是管理员：让他先改密码，再说初始化
+    else if (missing && user && user.must_change_password && user.role === "admin") text = "规则基线尚未初始化。请先修改密码，再到「规则管理 → 初始化基线」完成初始化。";
+    // 2A（codex 复核二）：待改密的**普通用户**改完密码也没有初始化权限——
+    // 改完应联系管理员，不得引导去初始化页签
+    else if (missing && user && user.must_change_password) text = "规则基线尚未初始化。请先修改密码，完成后请联系管理员初始化规则基线。";
     else if (missing && user) text = "系统尚未完成初始化，请联系管理员初始化规则基线。";
     else if (missing) text = "规则基线尚未初始化。请先登录（点「我的账户」）；管理员登录后可一键初始化。";
     // 「没加载出来」与「未初始化」是两件事：只说刷新重试，不给初始化入口

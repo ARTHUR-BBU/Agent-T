@@ -303,7 +303,7 @@ def test_hub_init_hint_follows_role_when_baseline_missing(pw_browser, base_url):
     console_errors = []
     page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: console_errors.append("pageerror: " + str(e)))
-    state = {"user": _ADMIN_SESSION, "ok": False}
+    state = {"user": _ADMIN_SESSION, "ok": False, "baseline_state": True}
 
     def categories(route):
         if state["ok"]:
@@ -311,9 +311,13 @@ def test_hub_init_hint_follows_role_when_baseline_missing(pw_browser, base_url):
                 {"id": "lease", "label": "租赁合同", "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性"}}}]}
             _fulfill(route, body, status=200)
             return
-        route.fulfill(status=503, content_type="application/json",
-                      headers={"X-Rule-Execution-Trial": "database_test"},
-                      body=json.dumps({"detail": "试验规则暂不可用，请检查本机基线"}, ensure_ascii=False))
+        # 2A：503 只有在携带专用未初始化标识时才是「基线未初始化」口径
+        headers = {"X-Rule-Execution-Trial": "database_test"}
+        if state["baseline_state"]:
+            headers["X-Rule-Baseline-State"] = "uninitialized"
+        route.fulfill(status=503, content_type="application/json", headers=headers,
+                      body=json.dumps({"detail": "规则基线尚未初始化，请管理员在规则管理中初始化基线"},
+                                      ensure_ascii=False))
 
     def accounts(route):
         path = _path(route)
@@ -367,6 +371,26 @@ def test_hub_init_hint_follows_role_when_baseline_missing(pw_browser, base_url):
         expect(hint).to_contain_text("请先修改密码", timeout=15000)
         expect(hint).not_to_contain_text("请联系管理员")
         expect(wrap).to_be_hidden()
+
+        # ③b-2 2A 复核二：受限**普通用户**改完密码也没有初始化权限——
+        #     提示先改密码，完成后联系管理员；不得引导去初始化页签
+        state["user"] = {**_USER_SESSION, "must_change_password": True}
+        _load_shell(page, base_url)
+        expect(hint).to_contain_text("请先修改密码", timeout=15000)
+        expect(hint).to_contain_text("联系管理员", timeout=15000)
+        expect(hint).not_to_contain_text("初始化基线」", timeout=15000)
+        expect(wrap).to_be_hidden()
+
+        # ③c 2A 加载故障对照（codex）：503 只有旧模式头、**无专用未初始
+        #     化标识** = 读取故障——只给刷新重试文案，无任何初始化入口；
+        #     不得误报「基线尚未初始化」误导管理员去重复初始化
+        state["user"] = _ADMIN_SESSION
+        state["baseline_state"] = False
+        _load_shell(page, base_url)
+        expect(hint).to_contain_text("刷新", timeout=15000)
+        expect(hint).not_to_contain_text("尚未初始化")
+        expect(wrap).to_be_hidden()
+        state["baseline_state"] = True
 
         # ④ 管理员点「去初始化规则基线」→ 规则对话框直落初始化页签
         state["user"] = _ADMIN_SESSION

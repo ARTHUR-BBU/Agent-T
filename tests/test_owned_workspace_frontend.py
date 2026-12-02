@@ -245,11 +245,19 @@ def test_categories_503_guides_admin_to_initialize_and_user_to_contact_admin(pw_
     console_errors = []
     page.on("console", lambda m: console_errors.append(m.text) if m.type == "error" else None)
     page.on("pageerror", lambda e: console_errors.append("pageerror: " + str(e)))
-    state = {"user": _ADMIN, "status": 503, "trial_header": True}
+    state = {"user": _ADMIN, "status": 503, "trial_header": True,
+             "baseline_state": True}
 
     def categories(route):
         headers = {"X-Rule-Execution-Trial": "database_test"} if state["trial_header"] else {}
-        detail = "试验规则暂不可用，请检查本机基线" if state["status"] == 503 else "服务器内部错误"
+        # 2A：专用未初始化标识——前端只在「503 + 该标识同时匹配」时走
+        # 初始化指引；无标识的 503 是加载故障，给刷新重试文案
+        if state["status"] == 503 and state["baseline_state"]:
+            headers["X-Rule-Baseline-State"] = "uninitialized"
+        detail = ("规则基线尚未初始化，请管理员在规则管理中初始化基线"
+                  if state["status"] == 503 and state["baseline_state"]
+                  else "规则读取失败，请稍后重试" if state["status"] == 503
+                  else "服务器内部错误")
         route.fulfill(status=state["status"], content_type="application/json", headers=headers,
                       body=json.dumps({"detail": detail}, ensure_ascii=False))
 
@@ -280,6 +288,14 @@ def test_categories_503_guides_admin_to_initialize_and_user_to_contact_admin(pw_
         reopen()
         expect(message).to_contain_text("请联系管理员初始化规则基线", timeout=15000)
         assert "规则尚未初始化" not in message.inner_text()
+
+        # ②b 2A 加载故障对照（codex）：503 有旧模式头但**无专用未初始化
+        #    标识** = 读取故障——只给刷新重试文案，不得误报初始化指引
+        state["user"] = _ADMIN
+        state["baseline_state"] = False
+        reopen()
+        expect(message).to_have_text("合同类型不可用，请刷新后重试。", timeout=15000)
+        state["baseline_state"] = True
 
         # ③ 500 且无试验头：不属于「基线未初始化」口径，维持原文案
         state["status"], state["trial_header"] = 500, False

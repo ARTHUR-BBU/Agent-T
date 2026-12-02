@@ -97,9 +97,9 @@
       const data = await response.json();
       if (epoch !== generation) return;
       if (!response.ok || !Array.isArray(data.categories)) {
-        // R6：规则按账户存——未初始化基线时接口回 503 + 试验头；按身份给出
-        // 可执行的下一步，而不是笼统的「不可用」（后端文案与状态码零改动）
-        if (response.status === 503 && response.headers.get("X-Rule-Execution-Trial")) {
+        // 2A：初始化指引只认「503 + 专用未初始化标识同时匹配」——只有旧
+        // 模式头的 503 是读取故障，给刷新重试文案（试验头只表示来源）
+        if (response.status === 503 && response.headers.get("X-Rule-Baseline-State") === "uninitialized") {
           const user = session && session.user;
           throw new Error(user && user.role === "admin" && !user.must_change_password
             ? "规则尚未初始化：请到「规则管理 → 初始化基线」把各类合同各初始化一次，然后回到本页刷新。"
