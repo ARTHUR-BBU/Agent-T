@@ -28,6 +28,7 @@
   function clearPrivate() {
     generation++; selection++; clearTimeout(timer); pending = null; busy = false;
     invalidateExport(); currentReview = null; releaseReportUrl();
+    closeEvidenceDialog();
     if ($("confirm").open) $("confirm").close();
     $("upload-form").reset(); $("password").value = ""; $("history").replaceChildren(); $("items").replaceChildren();
     categories = []; $("category").replaceChildren(); $("stance").replaceChildren();
@@ -135,6 +136,15 @@
   const DIRECTION_LABEL = {false_positive: "模型认为可能误判", omission: "模型认为可能漏判"};
   const VERIFY_VERDICT = {verified: "已核对存档原文", unverified: "未核对存档原文",
     ambiguous: "位置存疑（多处命中）", missing: "未能定位原文"};
+  const QUESTION_STATUS = {pending: "待你确认", confirmed: "已确认", disputed: "已提异议", rechecked: "已再核"};
+  // 原文弹窗生命周期（codex 组1）：关闭即清内容——确认/争议等信息不跨合同残留；
+  // 关闭按钮、Esc、清场、切合同、跨标签退出全部走同一清理出口
+  function closeEvidenceDialog() {
+    const dialog = $("evidence-dialog");
+    if (dialog.open) dialog.close();
+    $("evidence-meta").textContent = ""; $("evidence-quote").textContent = "";
+    $("evidence-context").replaceChildren();
+  }
   const capEl = (tag, cls, text) => {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -171,6 +181,12 @@
       $("evidence-dialog").showModal();
     } catch (e) { if (startSelection === selection) error(e); }
   }
+  $("evidence-close").addEventListener("click", () => closeEvidenceDialog());
+  // Esc/系统关闭也走同一清理：内容不跨合同残留
+  $("evidence-dialog").addEventListener("close", () => {
+    $("evidence-meta").textContent = ""; $("evidence-quote").textContent = "";
+    $("evidence-context").replaceChildren();
+  });
   function evidenceButton(reviewId, evidenceId, clauseId) {
     if (!evidenceId && !clauseId) return null;   // 锚点缺失：不给按钮，如实呈现引用文本
     const button = capEl("button", "owned-evidence-btn", "查看原文");
@@ -195,15 +211,21 @@
       const card = capEl("div", "owned-card owned-cap-card");
       card.append(capEl("h3", null, "AI 发现（规则清单之外的补充观察）"));
       if (!ai.findings.length) {
-        // 「已检查、没有发现」≠「没跑/没跑完」：只有至少一个来源模块真跑过才说已检查
-        const qRan = ai.quality && (ai.quality.state === "empty" || ai.quality.state === "found");
-        const bRan = ai.blind && (ai.blind.state === "empty" || ai.blind.state === "found");
-        if (qRan || bRan) {
+        // 「已检查、没有发现」≠「没跑/没跑完」（codex 组3）：全部来源跑完才说
+        // 已检查；任一来源失败必须如实说未完成，不得拿另一个来源的成功冒充
+        const sources = [ai.quality, ai.blind].filter(Boolean);
+        const ranAll = sources.length > 0 && sources.every(
+          (s) => s.state === "empty" || s.state === "found");
+        const failed = sources.find((s) => s.state === "failed");
+        if (ranAll) {
           card.append(capEl("p", "owned-muted", "AI 已检查，本次没有补充发现。"));
+        } else if (failed) {
+          card.append(capEl("p", "owned-state-line",
+            `AI 未完成发现检查（${reasonText(failed.reason)}${sources.length > 1 ? "；部分来源已完成" : ""}）。`));
         } else {
-          const reason = (ai.quality && ai.quality.reason)
-            || (ai.blind && (ai.blind.skipped_reason || ai.blind.reason));
-          card.append(capEl("p", "owned-state-line", `AI 未完成发现检查（${reasonText(reason)}）。`));
+          const pendingSource = sources.find((s) => s.state === "not_run");
+          card.append(capEl("p", "owned-state-line",
+            `AI 未完成发现检查（${reasonText(pendingSource && (pendingSource.reason || pendingSource.skipped_reason))}）。`));
         }
       }
       for (const finding of ai.findings) {
@@ -302,8 +324,9 @@
         for (const question of (verify.questions || [])) {
           const row = capEl("div", "owned-cap-row");
           row.append(capEl("strong", null, question.title || question.id || "核验问题"));
-          const stateText = question.state || question.disposition || "";
-          if (stateText) row.append(capEl("p", "owned-muted", `状态：${stateText}`));
+          // 真实记录字段是 status（pending|confirmed|disputed|rechecked，codex 组3）
+          const statusText = QUESTION_STATUS[question.status] || QUESTION_STATUS[question.state] || question.status || question.state || "";
+          if (statusText) row.append(capEl("p", "owned-muted", `状态：${statusText}`));
           if (question.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${question.quote}`));
           const evidenceId = question.evidence && question.evidence.evidence_id;
           const button = evidenceButton(reviewId, evidenceId, question.clause_id);
@@ -353,6 +376,7 @@
     document.querySelectorAll(".owned-history-item").forEach((b) => b.removeAttribute("aria-current"));
     if (button) button.setAttribute("aria-current", "true");
     invalidateExport();  // 旧导出立即失效：释放锁、清旧提示，按钮交给新流程
+    closeEvidenceDialog();  // 切合同关原文弹窗并清内容（codex 组1）
     currentReview = id; show("export-actions", false); $("export-report").disabled = true;
     $("items").replaceChildren(); $("capabilities").replaceChildren(); $("detail-title").textContent = "正在加载";
     $("detail-status").textContent = ""; $("detail-precheck").textContent = "";

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from app.graph.pipeline import run_review
 from app.services import llm_budget, owned_llm_transport, stance
-from app.services.account_store import AuthorizationError
+from app.services.account_store import AccountStore, AuthorizationError
 from app.services.owned_llm_ledger import OwnedLLMLedger
 from app.services.owned_review_jobs import OwnedReviewJobs
 from app.services.owned_review_precheck import _RESULT_SCHEMA
@@ -26,6 +26,25 @@ _CLAIM_SCHEMA = """CREATE TABLE owned_review_worker_claims (
 _RESULT_KEYS = frozenset({"text", "items", "policies", "error", "clause_index", "scorecard", "blind_candidates",
                           "blind_skipped_messages", "blind_skipped_reason", "blind_enabled", "quality", "objections",
                           "document_version", "completion", "facts", "verify", "rule_pack", "evidence_index"})
+_PARTIAL_ALLOWED_KEYS = _RESULT_KEYS | {"stage", "completion"}
+
+
+def _apply_partial_update(accounts: AccountStore, rid: str, fields: dict) -> None:
+    """阶段/部分结果有界落盘（账户边界内同一行读改写；codex 组3）：
+    字段白名单外一律丢弃、None 值不写；行不存在静默跳过（任务已迁移/清理）。"""
+    payload = {k: v for k, v in (fields or {}).items()
+               if k in _PARTIAL_ALLOWED_KEYS and v is not None}
+    if not payload:
+        return
+    with closing(accounts._connect()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()
+        if row is None:
+            return
+        data = json.loads(row["data"])
+        data.update(payload)
+        conn.execute("UPDATE reviews SET data=? WHERE id=?",
+                     (json.dumps(data, ensure_ascii=False), rid))
 
 
 class OwnedReviewWorker:
@@ -143,10 +162,24 @@ class OwnedReviewWorker:
             conn.execute("UPDATE reviews SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), rid))
             self.jobs._authorize_outbound_in_transaction(conn, token, job_id, secret)
         try:
+            # 阶段/部分结果回调（codex 组3：账户审查此前无阶段落盘，工作台进度
+            # 行全程空白）。与共享模式同语义：on_stage 只写 stage；on_partial
+            # 写 completion + 白名单字段（status 仍 processing，fully_complete
+            # 后由 commit 定终态）；字段白名单外一律丢弃；回调失败不影响审查
+            # （pipeline 侧同样包了 try/except）。
+            def on_stage(stage: str) -> None:
+                _apply_partial_update(self.jobs.accounts, rid, {"stage": stage})
+
+            def on_partial(completion: str, fields: dict) -> None:
+                payload = {k: v for k, v in (fields or {}).items() if v is not None}
+                payload["completion"] = completion
+                _apply_partial_update(self.jobs.accounts, rid, payload)
+
             with owned_llm_transport.job_context(self.ledger, token, job_id, secret):
                 result = run_review(filename, raw, category=category, stance=declared_stance,
                                     review_id=rid, rule_snapshot=selected.snapshot,
-                                    budget=review_budget if prechecked else llm_budget.new_review_budget())
+                                    budget=review_budget if prechecked else llm_budget.new_review_budget(),
+                                    on_stage=on_stage, on_partial=on_partial)
             if not isinstance(result, dict) or set(result) - (_RESULT_KEYS | {"category", "category_label"}):
                 raise ValueError("审查结果结构无效")
             if result.get("category") != category:

@@ -393,3 +393,98 @@ def test_evidence_context_binds_document_version_and_multiple_hits(tmp_path, mon
                         params={"evidence_id": "ev-z"}, headers=ah).json()
         assert missing["snippets"][0]["start"] is None
         assert missing["snippets"][0]["text"] == "存档中不存在的一句话"
+
+
+# ---------- codex 复核补收：定位准确性 + 真实引擎形状 ----------
+
+def test_evidence_location_rejects_wrong_coordinates_and_handles_long_quote(tmp_path, monkeypatch):
+    """codex 组2：错坐标（引用第二条、坐标指向第一条）必须弃坐标重定位；
+    长摘句唯一命中时上下文须含完整摘句。"""
+    path = tmp_path / "locate.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    tok = accounts.login("alice", "alice-password-123")
+    body = "第一条：付款条件为预付款。第二条：验收标准按国家标准执行。第三条：违约责任照常。"
+    wrong_coords = owned.create(tok, filename="错坐标", status="done", text=body,
+                                document_version="dv-1",
+                                items=[{"id": "i1", "evidence": {
+                                    "evidence_id": "ev-wrong", "document_version": "dv-1",
+                                    # 引用第二条，坐标却指向第一条（codex 独立复现的形状）
+                                    "quote": "验收标准按国家标准执行",
+                                    "start": 0, "end": 13, "verification": "verified"}}])
+    long_quote_text = ("这是一条非常长的合同条款内容，" * 8).strip()
+    long_doc = f"开头介绍。{long_quote_text}结尾说明。"
+    long_ref = owned.create(tok, filename="长摘句", status="done", text=long_doc,
+                            document_version="dv-1",
+                            items=[{"id": "i1", "evidence": {
+                                "evidence_id": "ev-long", "document_version": "dv-1",
+                                "quote": long_quote_text, "verification": "verified"}}])
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = "/api/local-accounts/contracts"
+        # 错坐标：弃用旧坐标重新定位到真摘句（第二段），verified 且坐标正确
+        got = a.get(f"{url}/{wrong_coords}/evidence/context",
+                    params={"evidence_id": "ev-wrong"}, headers=ah).json()
+        assert got["verification"] == "verified" and got["ambiguous"] is False
+        assert len(got["snippets"]) == 1
+        assert "验收标准按国家标准执行" in got["snippets"][0]["text"]
+        # 坐标必须是摘句真实起点（弃错坐标重定位），而非第一条开头
+        assert got["snippets"][0]["start"] == body.index("验收标准按国家标准执行")
+        assert got["snippets"][0]["end"] == got["snippets"][0]["start"] + len("验收标准按国家标准执行")
+        # 长摘句：唯一命中，snippet 完整包含摘句本身
+        big = a.get(f"{url}/{long_ref}/evidence/context",
+                    params={"evidence_id": "ev-long"}, headers=ah).json()
+        assert big["verification"] == "verified"
+        assert long_quote_text in big["snippets"][0]["text"]
+
+
+def test_blind_state_uses_real_engine_llm_error_shape(tmp_path, monkeypatch):
+    """codex 组3：引擎 llm_error 的真实形状是 scorecard.unavailable(llm_error)
+    + blind_skipped_reason=None + 候选空——必须判 failed，不冒充「已检查无命中」；
+    质量对象 available=False 且 reason 缺失时同样按失败处理。"""
+    from app.api.routes_local_owned_reviews import _blind_view, _module_view
+    real_llm_error = {"scorecard": {"available": False, "reason": "llm_error"},
+                      "blind_enabled": True, "blind_skipped_reason": None,
+                      "blind_candidates": []}
+    blind = _blind_view(real_llm_error)
+    assert blind["state"] == "failed" and blind["reason"] == "llm_error"
+    no_reason = _module_view({"quality": {"available": False, "observations": []}},
+                             "quality", "observations", extra=("observations",))
+    assert no_reason["state"] == "failed"  # reason 缺失 ≠ 未运行
+    # 对照：真跑过且评分可用、候选空 → 才是 empty
+    checked = _blind_view({"scorecard": {"available": True, "total": 40},
+                           "blind_enabled": True, "blind_skipped_reason": None,
+                           "blind_candidates": []})
+    assert checked["state"] == "empty"
+
+
+def test_verify_question_status_field_passes_through(tmp_path, monkeypatch):
+    """codex 组3：核验问题真实字段是 status（pending|confirmed|disputed|rechecked）。"""
+    path = tmp_path / "vstatus.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    tok = accounts.login("alice", "alice-password-123")
+    rid = owned.create(tok, filename="核验状态", status="done", text=_FULL_TEXT,
+                       document_version="dv1",
+                       verify={"available": True, "questions": [
+                           {"id": "q1", "title": "金额是否含税", "status": "confirmed"},
+                           {"id": "q2", "title": "管辖条款", "status": "pending"}]})
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        body = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()
+        questions = body["ai"]["verify"]["questions"]
+        assert questions[0]["status"] == "confirmed" and questions[1]["status"] == "pending"

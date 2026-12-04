@@ -677,3 +677,63 @@ def test_capability_states_distinguish_checked_empty_from_not_run(desktop_page, 
     # r3：模型失败——「未完成（模型调用失败）」
     page.locator(".owned-history-item[data-review-id=\"r3\"]").click()
     capabilities.get_by_text("AI 观察：未完成（模型调用失败）").wait_for()
+
+
+# ---------- codex 复核组1：原文弹窗生命周期（关闭清内容/跨标签退出/迟到响应） ----------
+
+def test_evidence_dialog_close_clears_content(desktop_page, base_url):  # noqa: F811
+    page = desktop_page
+    _capability_workspace(page, base_url, {"r1": _DETAIL_FULL})
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    page.locator("#capabilities").get_by_text("查看原文").first.click()
+    page.locator("#evidence-dialog").wait_for(state="visible")
+    assert "唯一句子在此" in page.locator("#evidence-context").inner_text()
+    # 关闭按钮：弹窗消失 + 内容清空（codex 组1：不跨操作残留）
+    page.locator("#evidence-close").click()
+    page.locator("#evidence-dialog").wait_for(state="hidden", timeout=10000)
+    assert page.locator("#evidence-context").inner_text() == ""
+    assert page.locator("#evidence-meta").inner_text() == ""
+
+
+def test_evidence_dialog_closes_on_cross_tab_logout(desktop_page, base_url):  # noqa: F811
+    """跨标签页退出广播 → 清场必须同时关闭原文弹窗（codex 组1）。"""
+    page = desktop_page
+    _capability_workspace(page, base_url, {"r1": _DETAIL_FULL})
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    page.locator("#capabilities").get_by_text("查看原文").first.click()
+    page.locator("#evidence-dialog").wait_for(state="visible")
+    # 其他标签页退出 → 同会话广播 → 清场
+    page.evaluate("() => { const ch = new BroadcastChannel('agent-t-account-session'); ch.postMessage('changed'); ch.close(); }")
+    page.locator("#login").wait_for(state="visible", timeout=10000)
+    page.locator("#evidence-dialog").wait_for(state="hidden", timeout=10000)
+    assert page.locator("#evidence-context").inner_text() == ""
+
+
+def test_evidence_dialog_ignores_stale_response_after_switch(desktop_page, base_url):  # noqa: F811
+    """迟到的原文响应不得在切合同后打开弹窗（codex 组1：旧响应守卫）。"""
+    page = desktop_page
+    held = []
+    _capability_workspace(page, base_url, {"r1": _DETAIL_FULL, "r2": {"filename": "合同乙", "status": "done", "items": []}})
+    # 叠一层更窄的扣桩（playwright 后注册优先）：只拦原文响应，模拟慢网
+    def hold_evidence(route):
+        held.append(route)  # 扣住原文响应
+    page.route("**/api/local-accounts/**/evidence/*", hold_evidence)
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    page.locator("#capabilities").get_by_text("查看原文").first.click()
+    page.wait_for_timeout(500)
+    assert len(held) == 1, "前置：原文请求已被扣住"
+    # 切到另一份合同（清场）
+    page.locator(".owned-history-item[data-review-id=\"r2\"]").click()
+    page.locator("#detail-title").get_by_text("合同乙").wait_for()
+    # 迟到响应放行：弹窗不得打开、内容不得出现
+    for route in held:
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(
+            {"evidence_id": "ev-1", "verification": "verified", "quote": "唯一句子在此",
+             "snippets": [{"start": 8, "end": 14, "text": "合同正文第一段。唯一句子在此。"}],
+             "ambiguous": False, "clause": None, "document_version": "dv"}, ensure_ascii=False))
+    page.wait_for_timeout(500)
+    assert page.locator("#evidence-dialog").evaluate("(d) => !d.open")
+    assert page.locator("#evidence-context").inner_text() == ""

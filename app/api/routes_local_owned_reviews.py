@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api.routes_local_accounts import _error, _guard, _token
 from app.services.account_store import AccountStore, AuthenticationError, AuthorizationError, _token_digest
+from app.services.evidence import _QUOTE_TRIM, _canon_for_compare, locate_quote_span
 from app.services.store import store as review_store
 
 router = APIRouter(prefix="/local-accounts/contracts")
@@ -29,6 +30,11 @@ _PRECHECK_REASONS = frozenset({"disabled", "no_llm_key", "llm_error", "parse_fai
 # 其余 reason（llm_error/parse_failed/budget_exceeded/error/incomplete_model_output…）= 跑了但失败；
 # available=True 时按内容分 found / empty（跑了、无命中 ≠ 没跑）。
 _MODULE_NOT_RUN_REASONS = frozenset({"disabled", "not_attempted", "no_llm_key"})
+# 模型调用失败类 reason（评分卡与补盲共用同一次调用，codex 组3：llm_error 时
+# run_model_review 只标 scorecard.unavailable、blind_skipped_reason 保持 None、
+# 候选为空——借 scorecard 的失败原因给补盲如实判 failed，不冒充「已检查无命中」）
+_MODEL_FAIL_REASONS = frozenset({"llm_error", "parse_failed", "budget_exceeded",
+                                 "incomplete_model_output", "error", "map_fail_fallback"})
 # 证据原文定位边界：摘句周围有界上下文，多处命中不猜测位置（同补写查证口径）
 _SNIPPET_RADIUS = 160
 _MAX_SNIPPETS = 3
@@ -67,20 +73,30 @@ def _module_view(data, key, items_key, extra=()):
     if available:
         content = obj.get(items_key) or []
         out["state"] = "found" if content else "empty"
+    elif reason in _MODULE_NOT_RUN_REASONS:
+        out["state"] = "not_run"
     else:
-        out["state"] = "not_run" if (reason is None or reason in _MODULE_NOT_RUN_REASONS) else "failed"
+        # reason 缺失/未知失败码一律按失败处理（codex 组3：宁说未完成，不冒充未运行）
+        out["state"] = "failed"
     return out
 
 
 def _blind_view(data):
-    """补盲视图：blind_candidates 在行数据顶层（非模块对象形状），单独判态。"""
+    """补盲视图：blind_candidates 在行数据顶层（非模块对象形状），单独判态。
+    评分卡失败（llm_error 等）时补盲与评分共用同一次调用 → 同判 failed。"""
     candidates = [c for c in (data.get("blind_candidates") or []) if isinstance(c, dict)]
     enabled = data.get("blind_enabled") is True
     skipped = data.get("blind_skipped_reason")
+    scorecard = data.get("scorecard")
+    scorecard_reason = scorecard.get("reason") if isinstance(scorecard, dict) else None
+    model_failed = (isinstance(scorecard, dict) and scorecard.get("available") is False
+                    and scorecard_reason in _MODEL_FAIL_REASONS)
     if not enabled or skipped:
         state, reason = "not_run", (skipped or "disabled")
     elif candidates:
         state, reason = "found", None
+    elif model_failed:
+        state, reason = "failed", scorecard_reason
     else:
         state, reason = "empty", None
     return {"enabled": enabled, "skipped_reason": skipped, "state": state, "reason": reason,
@@ -135,23 +151,35 @@ def _clause_heading(data, clause_id):
     return None
 
 
-def _snippet_positions(text, start, end, quote):
-    """定位证据摘句：优先服务端坐标（校验坐标处文本与摘句一致，防漂移）；
-    无/不符时按摘句全文检索；多处命中不猜测位置（返回全部 ≤ 上限）。"""
-    positions = []
-    if type(start) is int and type(end) is int and 0 <= start < end <= len(text):
-        positions.append((start, end))
-    if not positions and quote:
+def _locate_evidence(text, ref):
+    """证据定位（codex 组2：坐标必须指向真正的摘句，不能只查范围合法）。
+
+    - 有坐标：**先做内容校验**——text[start:end] 与摘句按引擎同口径规范化
+      （evidence._canon_for_compare）相等才采信；不实（错坐标/文档漂移）
+      一律弃用旧坐标，交引擎 locate_quote_span 重新定位；
+    - 重新定位结论 verified=唯一命中；ambiguous=多处命中（列出全部精确
+      命中处，不猜测位置）；missing=锚点缺失（如实上报）。
+    返回 (positions[(s,e)...], located_status)。"""
+    quote = str(ref.get("quote") or "")
+    start, end = ref.get("start"), ref.get("end")
+    if (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
+            and _canon_for_compare(text[start:end]) == _canon_for_compare(quote)):
+        return [(start, end)], "verified"
+    s, e, status = locate_quote_span(text or "", quote)
+    if status == "missing" or s is None or e is None:
+        return [], "missing"
+    if status == "ambiguous":
+        bare = (quote or "").strip().strip(_QUOTE_TRIM).strip()
+        positions = []
         begin = 0
         while len(positions) <= 50:
-            found = text.find(quote, begin)
+            found = text.find(bare, begin)
             if found < 0:
                 break
-            positions.append((found, found + len(quote)))
+            positions.append((found, found + len(bare)))
             begin = found + 1
-    # 同一证据被多层引用时坐标相同：去重，保序
-    unique = list(dict.fromkeys(positions))
-    return unique
+        return (positions or [(s, e)]), "ambiguous"
+    return [(s, e)], "verified"
 
 
 def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
@@ -509,8 +537,8 @@ def evidence_context(review_id: str, request: Request,
         raise HTTPException(409, "证据与当前文档版本不符，请刷新后重试")
     ref = refs[0]
     quote_text = str(ref.get("quote") or "")
-    positions = _snippet_positions(text, ref.get("start"), ref.get("end"), quote_text)
-    if not positions:
+    positions, located = _locate_evidence(text, ref)
+    if located == "missing" or not positions:
         # 锚点缺失（无坐标且摘句在存档正文中无命中）：如实返回引用本身，
         # 不猜测位置、不冒充「已定位」
         snippets.append({"start": None, "end": None, "text": quote_text})
@@ -528,7 +556,7 @@ def evidence_context(review_id: str, request: Request,
     clause = _clause_heading(data, next(iter(clause_ids))) if len(clause_ids) == 1 else None
     return JSONResponse(
         {"evidence_id": evidence_id,
-         "verification": ref.get("verification"),
+         "verification": located,
          "parse_source": ref.get("parse_source"),
          "quote": quote_text or None,
          "snippets": snippets, "ambiguous": ambiguous,
