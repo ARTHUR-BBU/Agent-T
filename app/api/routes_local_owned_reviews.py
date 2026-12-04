@@ -24,6 +24,15 @@ logger = logging.getLogger(__name__)
 _DETAIL_FIELDS = ("filename", "category", "category_label", "status", "stage", "stance", "items",
                   "scorecard", "text_preview", "rule_provenance", "completion")
 _PRECHECK_REASONS = frozenset({"disabled", "no_llm_key", "llm_error", "parse_failed", "budget_exceeded", "busy", "category_confirmation"})
+# 能力模块运行态判别（任务书「如实区分已有内容、无命中、未运行、模型失败、锚点缺失」）：
+# reason ∈ {disabled, not_attempted, no_llm_key} = 没跑（功能关/未配置模型）；
+# 其余 reason（llm_error/parse_failed/budget_exceeded/error/incomplete_model_output…）= 跑了但失败；
+# available=True 时按内容分 found / empty（跑了、无命中 ≠ 没跑）。
+_MODULE_NOT_RUN_REASONS = frozenset({"disabled", "not_attempted", "no_llm_key"})
+# 证据原文定位边界：摘句周围有界上下文，多处命中不猜测位置（同补写查证口径）
+_SNIPPET_RADIUS = 160
+_MAX_SNIPPETS = 3
+_CLAUSE_SNIPPET_MAX = 1200
 
 
 def _precheck_view(data):
@@ -40,6 +49,109 @@ def _precheck_view(data):
         field_value = value.get(key)
         result[key] = field_value[:300] if isinstance(field_value, str) else None
     return result
+
+
+def _module_view(data, key, items_key, extra=()):
+    """规则监督类模块（quality/objections/verify）统一视图：按页面所需字段
+    透出 + 运行态判别（found/empty/not_run/failed，见 _MODULE_NOT_RUN_REASONS）。
+    数据缺席（节点没跑到）= not_attempted；不可用且 reason 不在未跑名单 = 失败。"""
+    obj = data.get(key)
+    if not isinstance(obj, dict):
+        return {"state": "not_run", "reason": "not_attempted", "available": False}
+    available = obj.get("available") is True
+    reason = obj.get("reason")
+    out = {"available": available, "reason": reason}
+    for name in extra:
+        value = obj.get(name)
+        out[name] = value if isinstance(value, (list, str)) else None
+    if available:
+        content = obj.get(items_key) or []
+        out["state"] = "found" if content else "empty"
+    else:
+        out["state"] = "not_run" if (reason is None or reason in _MODULE_NOT_RUN_REASONS) else "failed"
+    return out
+
+
+def _blind_view(data):
+    """补盲视图：blind_candidates 在行数据顶层（非模块对象形状），单独判态。"""
+    candidates = [c for c in (data.get("blind_candidates") or []) if isinstance(c, dict)]
+    enabled = data.get("blind_enabled") is True
+    skipped = data.get("blind_skipped_reason")
+    if not enabled or skipped:
+        state, reason = "not_run", (skipped or "disabled")
+    elif candidates:
+        state, reason = "found", None
+    else:
+        state, reason = "empty", None
+    return {"enabled": enabled, "skipped_reason": skipped, "state": state, "reason": reason,
+            "skipped_messages": [m for m in (data.get("blind_skipped_messages") or [])
+                                 if isinstance(m, str)],
+            "candidates": candidates}
+
+
+def _ai_view(data, statuses):
+    """账户详情的 AI 能力视图（第一批：只读呈现，写操作后续批次）。
+    统一发现清单复用账户报告同款派生（ai_findings.review_findings，
+    statuses=同一只读事务的账户库快照，不触共享状态库）；派生异常如实
+    报 failed，不让详情接口 503。"""
+    try:
+        from app.services import ai_findings as ai_findings_service
+        derived = ai_findings_service.review_findings(data, statuses=dict(statuses))
+        findings = [f for f in (derived.get("findings") or []) if isinstance(f, dict)]
+    except Exception:  # noqa: BLE001 — 派生失败不阻断详情读取
+        logger.exception("账户详情 AI 发现派生失败")
+        findings = None
+    return {
+        "findings": findings,
+        "findings_state": "failed" if findings is None else None,
+        "blind": _blind_view(data),
+        "quality": _module_view(data, "quality", "observations",
+                                extra=("observations", "facts", "pending_questions", "disclaimer")),
+        "objections": _module_view(data, "objections", "objections",
+                                   extra=("objections", "disclaimer")),
+        "verify": _module_view(data, "verify", "questions",
+                               extra=("questions", "disclaimer")),
+    }
+
+
+def _iter_evidence_refs(obj):
+    """递归收集行数据内全部证据引用（dict 且带非空 evidence_id）——纯只读。"""
+    if isinstance(obj, dict):
+        if isinstance(obj.get("evidence_id"), str) and obj.get("evidence_id"):
+            yield obj
+        for value in obj.values():
+            yield from _iter_evidence_refs(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _iter_evidence_refs(value)
+
+
+def _clause_heading(data, clause_id):
+    idx = data.get("clause_index")
+    if isinstance(idx, dict):
+        for entry in (idx.get("clauses") or []):
+            if isinstance(entry, dict) and entry.get("id") == clause_id:
+                return {"id": clause_id, "heading": entry.get("heading") or ""}
+    return None
+
+
+def _snippet_positions(text, start, end, quote):
+    """定位证据摘句：优先服务端坐标（校验坐标处文本与摘句一致，防漂移）；
+    无/不符时按摘句全文检索；多处命中不猜测位置（返回全部 ≤ 上限）。"""
+    positions = []
+    if type(start) is int and type(end) is int and 0 <= start < end <= len(text):
+        positions.append((start, end))
+    if not positions and quote:
+        begin = 0
+        while len(positions) <= 50:
+            found = text.find(quote, begin)
+            if found < 0:
+                break
+            positions.append((found, found + len(quote)))
+            begin = found + 1
+    # 同一证据被多层引用时坐标相同：去重，保序
+    unique = list(dict.fromkeys(positions))
+    return unique
 
 
 def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
@@ -87,8 +199,15 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
             if row is None:
                 raise HTTPException(404, "审查记录不存在")
             data = json.loads(row["data"])
+            statuses = _load_owned_finding_statuses(conn, review_id)
             return {"id": row["id"], **{key: data.get(key) for key in _DETAIL_FIELDS},
-                    "precheck": _precheck_view(data), "scope": "isolated_read_trial"}
+                    "precheck": _precheck_view(data),
+                    "stance_label": data.get("stance_label"),
+                    "stance_declaration": data.get("stance_declaration"),
+                    "clause_index": data.get("clause_index")
+                    if isinstance(data.get("clause_index"), dict) else None,
+                    "ai": _ai_view(data, statuses),
+                    "scope": "isolated_read_trial"}
     except (AuthenticationError, AuthorizationError) as exc:
         raise _error(exc) from exc
     except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError) as exc:
@@ -311,3 +430,107 @@ def export_owned_review(review_id: str, request: Request):
                                    f"filename*=UTF-8''{quote(filename)}",
         },
     )
+
+
+@router.get("/{review_id}/evidence/context")
+def evidence_context(review_id: str, request: Request,
+                     evidence_id: str = Query(default="", max_length=128),
+                     clause_id: str = Query(default="", max_length=128)):
+    """本人证据原文定位（第一批：有界上下文，全文不下发）。
+
+    - 同款防护链（_open_owned_read）：试验开关→本机+独立账户库→会话/TTL→CSRF→
+      owner+有效期，同一只读事务取行；跨账号/过期一律 404 不泄露存在性；
+    - evidence_id 与 clause_id 二选一；证据引用递归自查行数据，绑定校验
+      document_version（codex 校正①：证据号必须绑到同一份合同同一版本）；
+    - 有界上下文：摘句周围 ±160 字；多处命中不猜测位置（同补写查证口径），
+      返回 ambiguous=true + 最多 3 段候选；锚点缺失时如实返回引用本身；
+    - 响应只含有界片段，绝不携带整篇合同正文。"""
+    try:
+        conn, actor, cutoff = _open_owned_read(request)
+    except (AuthenticationError, AuthorizationError) as exc:
+        raise _error(exc) from exc
+    try:
+        row = conn.execute(
+            "SELECT data FROM reviews WHERE id=? AND owner_user_id=? "
+            "AND (? IS NULL OR created_at>=?)",
+            (review_id, actor["id"], cutoff, cutoff)).fetchone()
+        if row is None:
+            raise HTTPException(404, "审查记录不存在")
+        data_text = str(row["data"])
+    except sqlite3.Error as exc:
+        raise HTTPException(503, "账户合同试验暂不可用") from exc
+    finally:
+        conn.close()
+    try:
+        data = json.loads(data_text)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(503, "审查数据结构无效") from exc
+    if not isinstance(data, dict):
+        raise HTTPException(503, "审查数据结构无效")
+    text = data.get("text") or ""
+    if not isinstance(text, str):
+        text = ""
+    doc_version = data.get("document_version") or ""
+    snippets: list[dict] = []
+    ambiguous = False
+    clause = None
+    if clause_id:
+        if evidence_id:
+            raise HTTPException(422, "evidence_id 与 clause_id 只能提供一项")
+        idx = data.get("clause_index")
+        found = None
+        if isinstance(idx, dict):
+            for entry in (idx.get("clauses") or []):
+                if isinstance(entry, dict) and entry.get("id") == clause_id:
+                    found = entry
+                    break
+        if found is None:
+            raise HTTPException(404, "条款不存在或已过期")
+        start, end = found.get("start"), found.get("end")
+        if not (type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
+            raise HTTPException(409, "条款坐标与文档版本不符，请刷新后重试")
+        snippet = text[start:min(len(text), end)]
+        if len(snippet) > _CLAUSE_SNIPPET_MAX:
+            snippet = snippet[:_CLAUSE_SNIPPET_MAX] + "…"
+        snippets.append({"start": start, "end": end, "text": snippet})
+        clause = {"id": clause_id, "heading": found.get("heading") or ""}
+        return JSONResponse(
+            {"evidence_id": None, "verification": None, "parse_source": None,
+             "quote": None, "snippets": snippets, "ambiguous": False,
+             "clause": clause, "document_version": doc_version},
+            headers={"Cache-Control": "no-store"})
+    if not evidence_id:
+        raise HTTPException(422, "请提供 evidence_id 或 clause_id")
+    refs = [r for r in _iter_evidence_refs(data) if r.get("evidence_id") == evidence_id]
+    if not refs:
+        raise HTTPException(404, "证据不存在或已过期")
+    versions = {str(r.get("document_version") or "") for r in refs}
+    if versions != {doc_version}:
+        raise HTTPException(409, "证据与当前文档版本不符，请刷新后重试")
+    ref = refs[0]
+    quote_text = str(ref.get("quote") or "")
+    positions = _snippet_positions(text, ref.get("start"), ref.get("end"), quote_text)
+    if not positions:
+        # 锚点缺失（无坐标且摘句在存档正文中无命中）：如实返回引用本身，
+        # 不猜测位置、不冒充「已定位」
+        snippets.append({"start": None, "end": None, "text": quote_text})
+    elif len(positions) == 1:
+        start, end = positions[0]
+        lo, hi = max(0, start - _SNIPPET_RADIUS), min(len(text), end + _SNIPPET_RADIUS)
+        snippets.append({"start": start, "end": end, "text": text[lo:hi]})
+    else:
+        ambiguous = True
+        for start, end in positions[:_MAX_SNIPPETS]:
+            lo, hi = max(0, start - _SNIPPET_RADIUS), min(len(text), end + _SNIPPET_RADIUS)
+            snippets.append({"start": start, "end": end, "text": text[lo:hi]})
+    clause_ids = {str(r.get("clause_id")) for r in refs
+                  if isinstance(r.get("clause_id"), str) and r.get("clause_id")}
+    clause = _clause_heading(data, next(iter(clause_ids))) if len(clause_ids) == 1 else None
+    return JSONResponse(
+        {"evidence_id": evidence_id,
+         "verification": ref.get("verification"),
+         "parse_source": ref.get("parse_source"),
+         "quote": quote_text or None,
+         "snippets": snippets, "ambiguous": ambiguous,
+         "clause": clause, "document_version": doc_version},
+        headers={"Cache-Control": "no-store"})

@@ -503,3 +503,177 @@ def test_late_response_after_switching_review_does_not_touch_page(desktop_page, 
     assert "合同乙" in page.locator("#detail-title").inner_text(), "迟到响应不得替换当前详情"
     assert "处理中" in page.locator('.owned-history-item[data-review-id="r1"]').inner_text(), (
         "迟到响应不得改写侧栏行（下次加载列表时以服务端数据为准）")
+
+
+# ---------- 第一批能力读口（owned-full-capability）：能力卡渲染 + 原文定位对话框 ----------
+
+_AI_FULL = {
+    "findings": [{"finding_key": "k1", "source_type": "observ", "fact_type": True,
+                  "dimension": "consistency", "title": "金额矛盾", "comment": "两处金额不一致",
+                  "quote": "唯一句子在此", "clause_id": None,
+                  "evidence": {"evidence_id": "ev-obs-1", "document_version": "dv", "quote": "唯一句子在此",
+                               "verification": "verified", "parse_source": "quality"},
+                  "status": "pending", "check_state": None, "question_id": None,
+                  "rule_link": "付款条款", "materialized": True, "item_id": None}],
+    "findings_state": None,
+    "blind": {"enabled": True, "skipped_reason": None, "state": "found", "reason": None,
+              "skipped_messages": [],
+              "candidates": [{"id": "b1", "name": "清单外疑点", "status": "需关注", "note": "备注",
+                              "quote": "唯一句子在此", "tag_source": "blind", "needs_confirm": True,
+                              "primary_clause_id": None, "clause_ids": [],
+                              "evidence": {"evidence_id": "ev-blind-1", "document_version": "dv",
+                                           "quote": "唯一句子在此", "verification": "verified",
+                                           "parse_source": "blind"}}]},
+    "quality": {"available": True, "reason": None, "state": "found",
+                "observations": [{"dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
+                                  "quote": "唯一句子在此", "clause_id": None, "evidence": None}],
+                "facts": [{"kind": "amount", "label": "合同金额", "value": "5 万元"}],
+                "pending_questions": [], "disclaimer": "参谋不是裁判。"},
+    "objections": {"available": True, "reason": None, "state": "found",
+                   "objections": [{"item_id": "rule-1", "direction": "false_positive",
+                                   "quote": "唯一句子在此", "counter_evidence": "存在豁免条款",
+                                   "legal_reasoning": "规则未考虑豁免", "clause_id": None,
+                                   "evidence": None}],
+                   "disclaimer": "异议只是候选线索，不改变逐条核查结论。"},
+    "verify": {"available": True, "reason": None, "state": "found",
+               "questions": [{"id": "q1", "title": "金额是否含税", "state": "pending",
+                              "quote": "唯一句子在此", "evidence": None, "clause_id": None}],
+               "disclaimer": "核验只是线索。"},
+}
+_DETAIL_FULL = {"filename": "样例合同", "status": "done", "stage": "done",
+                "items": [{"id": "rule-1", "name": "交付条款", "status": "需关注", "note": "注意交付时间",
+                           "quote": "唯一句子在此"}],
+                "precheck": {"performed": True},
+                "stance_label": "买方（采购方）", "stance_declaration": "本报告从买方立场审查。",
+                "clause_index": {"strategy": "paragraph", "count": 1,
+                                 "clauses": [{"id": "cl-1", "heading": "第一条", "start": 0, "end": 10, "chars": 10}]},
+                "ai": _AI_FULL}
+
+
+def _capability_workspace(page, base, details):
+    """登录 + 历史行 + 指定详情/证据响应的桩工作台；返回历史行定位函数。"""
+    evidence_calls = []
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body = {"csrf_token": "test-token", "user": _USER}
+        elif "/evidence/context" in path:
+            evidence_calls.append(path)
+            body = {"evidence_id": "ev-1", "verification": "verified", "parse_source": "blind",
+                    "quote": "唯一句子在此",
+                    "snippets": [{"start": 8, "end": 14, "text": "合同正文第一段。唯一句子在此。合同正文第三段。"}],
+                    "ambiguous": False, "clause": {"id": "cl-1", "heading": "第一条"},
+                    "document_version": "dv"}
+        elif path.startswith("/contracts/"):
+            rid = path.split("/contracts/", 1)[1].split("?")[0].split("/")[0]
+            body = details.get(rid, {"filename": rid, "status": "done", "items": []})
+        else:
+            body = {"reviews": [{"id": key, "filename": details[key].get("filename", key), "status": "done"}
+                                for key in details]}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", accounts)
+
+    def categories(route):
+        values = [{"id": "procurement", "label": "采购合同",
+                   "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}}]
+        route.fulfill(status=200, content_type="application/json", body=json.dumps({"categories": values}))
+
+    page.route("**/api/categories", categories)
+    _open_workspace(page, base)
+    return evidence_calls
+
+
+def test_capability_cards_render_and_evidence_dialog_opens(desktop_page, base_url):  # noqa: F811
+    page = desktop_page
+    _capability_workspace(page, base_url, {"r1": _DETAIL_FULL})
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    # 立场声明与阶段进度
+    assert "买方立场" in page.locator("#detail-stance").inner_text()
+    assert "已完成" in page.locator("#detail-stage").inner_text()
+    # AI 发现卡：待你确认徽标 + 关联规则 + 查看原文按钮
+    findings_card = page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现")
+    findings_card.get_by_text("待你确认").wait_for()
+    assert "金额矛盾" in findings_card.inner_text()
+    assert "关联规则：付款条款" in findings_card.inner_text()
+    # 补盲卡：found → 疑点行；质量观察卡：观察+事实材料+免责
+    assert "清单外疑点" in page.locator("#capabilities").inner_text()
+    assert "合同金额 = 5 万元" in page.locator("#capabilities").inner_text()
+    assert "参谋不是裁判" in page.locator("#capabilities").inner_text()
+    # 规则异议卡：原结论与模型反证同屏（首批验收实物②）
+    assert "原规则结论：需关注" in page.locator("#capabilities").inner_text()
+    assert "模型反证：存在豁免条款" in page.locator("#capabilities").inner_text()
+    # 核验卡 + 条款目录
+    assert "金额是否含税" in page.locator("#capabilities").inner_text()
+    assert "第一条" in page.locator("#capabilities").inner_text()
+    # 原文定位：点按钮 → 对话框展示有界上下文与核对状态
+    findings_card.get_by_text("查看原文").first.click()
+    page.locator("#evidence-dialog").wait_for(state="visible")
+    assert "唯一句子在此" in page.locator("#evidence-context").inner_text()
+    assert "第一段" in page.locator("#evidence-context").inner_text()
+    assert "已核对存档原文" in page.locator("#evidence-meta").inner_text()
+    page.locator("#evidence-close").click()
+    # 安全基线：能力区不出现整篇正文（桩里未提供 text 字段，正文绝不下发）
+    assert page.locator("#capabilities").inner_text().count("合同正文第一段") == 0
+
+
+def test_capability_states_distinguish_checked_empty_from_not_run(desktop_page, base_url):  # noqa: F811
+    """首批验收实物③失败对照：「AI 已检查、没有发现」与「AI 没有完成检查」必须可区分。"""
+    page = desktop_page
+    empty_ai = {"findings": [], "findings_state": None,
+                "blind": {"enabled": True, "skipped_reason": None, "state": "empty", "reason": None,
+                          "skipped_messages": [], "candidates": []},
+                "quality": {"available": True, "reason": None, "state": "empty",
+                            "observations": [], "facts": [], "pending_questions": [],
+                            "disclaimer": "参谋不是裁判。"},
+                "objections": {"available": True, "reason": None, "state": "empty",
+                               "objections": [], "disclaimer": "异议只是候选线索。"},
+                "verify": {"available": False, "reason": "disabled", "state": "not_run",
+                           "questions": [], "disclaimer": "核验只是线索。"}}
+    not_run_ai = {"findings": [], "findings_state": None,
+                  "blind": {"enabled": True, "skipped_reason": "no_llm_key", "state": "not_run",
+                            "reason": "no_llm_key", "skipped_messages": [], "candidates": []},
+                  "quality": {"available": False, "reason": "no_llm_key", "state": "not_run",
+                              "observations": [], "facts": [], "pending_questions": [], "disclaimer": ""},
+                  "objections": {"available": False, "reason": "no_llm_key", "state": "not_run",
+                                 "objections": [], "disclaimer": ""},
+                  "verify": {"available": False, "reason": "no_llm_key", "state": "not_run",
+                             "questions": [], "disclaimer": ""}}
+    failed_ai = {"findings": [], "findings_state": None,
+                 "blind": {"enabled": True, "skipped_reason": None, "state": "empty", "reason": None,
+                           "skipped_messages": [], "candidates": []},
+                 "quality": {"available": False, "reason": "llm_error", "state": "failed",
+                             "observations": [], "facts": [], "pending_questions": [], "disclaimer": ""},
+                 "objections": {"available": True, "reason": None, "state": "empty",
+                                "objections": [], "disclaimer": ""},
+                 "verify": {"available": False, "reason": None, "state": "not_run",
+                            "questions": [], "disclaimer": ""}}
+    details = {
+        "r1": {"filename": "跑过无命中", "status": "done", "items": [], "ai": empty_ai,
+               "clause_index": None, "stance_declaration": "", "precheck": {"performed": True}},
+        "r2": {"filename": "未配置模型", "status": "done", "items": [], "ai": not_run_ai,
+               "clause_index": None, "stance_declaration": "", "precheck": {"performed": True}},
+        "r3": {"filename": "模型失败", "status": "done", "items": [], "ai": failed_ai,
+               "clause_index": None, "stance_declaration": "", "precheck": {"performed": True}},
+    }
+    _capability_workspace(page, base_url, details)
+    capabilities = page.locator("#capabilities")
+    # r1：跑过、无命中——「已检查，没有发现」，绝不说「未运行」
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    capabilities.get_by_text("AI 已检查，本次没有补充发现。").wait_for()
+    assert "AI 已检查，未发现清单外疑点" in capabilities.inner_text()
+    # 跑过的三个模块不得标「未运行/未完成」（核验在本样例 disabled，如实标未运行）
+    assert "补盲：未运行" not in capabilities.inner_text()
+    assert "AI 观察：未运行" not in capabilities.inner_text() and "AI 观察：未完成" not in capabilities.inner_text()
+    # r2：没配置模型——「未运行（未配置模型服务）」，绝不冒充「已检查无发现」
+    page.locator(".owned-history-item[data-review-id=\"r2\"]").click()
+    capabilities.get_by_text("补盲：未运行（未配置模型服务）").wait_for()
+    body_text = capabilities.inner_text()
+    assert "AI 已检查" not in body_text
+    assert "AI 未完成发现检查（未配置模型服务）" in body_text
+    assert "AI 观察：未运行（未配置模型服务）" in body_text
+    # r3：模型失败——「未完成（模型调用失败）」
+    page.locator(".owned-history-item[data-review-id=\"r3\"]").click()
+    capabilities.get_by_text("AI 观察：未完成（模型调用失败）").wait_for()

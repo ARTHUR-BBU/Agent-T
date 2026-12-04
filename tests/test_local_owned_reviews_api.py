@@ -187,3 +187,209 @@ def test_owned_read_error_after_response_start_is_not_sent_twice():
     asyncio.run(run())
     assert len(messages) == 1
     assert (b"cache-control", b"no-store") in messages[0]["headers"]
+
+
+# ---------- 第一批·能力读口（owned-full-capability）：详情透出 + 证据定位 ----------
+
+def _capability_client_headers(c, name, password, origin):
+    r = c.post("/api/local-accounts/login", json={"username": name, "password": password}, headers=origin)
+    assert r.status_code == 200
+    return {"X-CSRF-Token": r.json()["csrf_token"]}
+
+
+_FULL_TEXT = "合同正文第一段。唯一句子在此。合同正文第三段。"
+
+
+def _seed_full_review(owned, token):
+    """带全套引擎产物的审查单：补盲/观察/异议/核验/条款索引/证据引用同坐标。"""
+    return owned.create(
+        token, filename="全能力合同", status="done", text=_FULL_TEXT,
+        document_version="dv-test-1", completion="fully_complete",
+        stance="buyer", stance_label="买方（采购方）", stance_declaration="本报告从买方立场审查。",
+        items=[{"id": "rule-1", "name": "交付条款", "status": "需关注", "quote": "唯一句子在此"}],
+        blind_enabled=True,
+        blind_candidates=[{"id": "b1", "name": "清单外疑点", "status": "需关注", "note": "备注",
+                           "quote": "唯一句子在此", "tag_source": "blind", "needs_confirm": True,
+                           "evidence": {"evidence_id": "ev-blind-1", "document_version": "dv-test-1",
+                                        "quote": "唯一句子在此", "start": 8, "end": 14,
+                                        "clause_id": None, "verification": "verified",
+                                        "parse_source": "blind"}}],
+        quality={"available": True,
+                 "observations": [{"dimension": "consistency", "title": "金额矛盾",
+                                   "comment": "两处金额不一致", "quote": "唯一句子在此",
+                                   "clause_id": None,
+                                   "evidence": {"evidence_id": "ev-obs-1", "document_version": "dv-test-1",
+                                                "quote": "唯一句子在此", "start": 8, "end": 14,
+                                                "verification": "verified", "parse_source": "quality"}}],
+                 "facts": [], "pending_questions": [], "disclaimer": "参谋不是裁判。"},
+        objections={"available": True,
+                    "objections": [{"item_id": "rule-1", "direction": "false_positive",
+                                    "quote": "唯一句子在此", "counter_evidence": "存在豁免条款",
+                                    "legal_reasoning": "规则未考虑豁免情形",
+                                    "evidence": {"evidence_id": "ev-obj-1", "document_version": "dv-test-1",
+                                                 "quote": "唯一句子在此", "start": 8, "end": 14,
+                                                 "verification": "verified", "parse_source": "objection"}}],
+                    "rejected_count": 0},
+        verify={"available": True, "questions": [{"id": "q1", "title": "金额是否含税", "state": "pending",
+                                                  "source": "quality_obs", "source_ref": "obs:0"}]},
+        clause_index={"strategy": "paragraph", "count": 1,
+                      "clauses": [{"id": "cl-1", "heading": "第一条", "start": 0, "end": 10, "chars": 10}]},
+    )
+
+
+def test_detail_exposes_capability_view_and_evidence_context(tmp_path, monkeypatch):
+    from app.services import ai_findings as ai_findings_service
+    path = tmp_path / "cap.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    create_active_account(accounts, admin_token, "bobby", "乙", "bobby-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice_token = accounts.login("alice", "alice-password-123")
+    bob_token = accounts.login("bobby", "bobby-password-123")
+    rid = _seed_full_review(owned, alice_token)
+    owned.create(bob_token, filename="乙合同", status="done", text="别家的合同", document_version="dv-b")
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    url = "/api/local-accounts/contracts"
+    with client() as a, client() as b:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        bh = _capability_client_headers(b, "bobby", "bobby-password-123", origin)
+        detail = a.get(f"{url}/{rid}", headers=ah)
+        assert detail.status_code == 200
+        body = detail.json()
+        assert body["stance_label"] == "买方（采购方）" and "本报告" in body["stance_declaration"]
+        assert body["clause_index"]["clauses"][0]["heading"] == "第一条"
+        ai = body["ai"]
+        assert ai["blind"]["state"] == "found" and len(ai["blind"]["candidates"]) == 1
+        assert ai["quality"]["state"] == "found"
+        assert ai["objections"]["state"] == "found"
+        assert ai["verify"]["state"] == "found" and ai["verify"]["questions"][0]["id"] == "q1"
+        # 统一发现清单：派生自 quality.observations（与账户报告同源），finding_key 稳定
+        findings = ai["findings"]
+        assert isinstance(findings, list) and len(findings) == 1
+        key = findings[0]["finding_key"]
+        assert findings[0]["status"] in ("pending", "viewed", "confirmed", "disputed")
+        assert "text" not in body
+        # 人工状态同事务注入（先建账户库状态表→插入 confirmed→详情复核）
+        with accounts._connect() as conn:
+            conn.execute(ai_findings_service._STATUS_DDL)
+            conn.execute("INSERT INTO ai_finding_status (review_id, finding_key, status, updated_at) "
+                         "VALUES (?,?,?,?)", (rid, key, "confirmed", time.time()))
+        again = a.get(f"{url}/{rid}", headers=ah).json()
+        assert again["ai"]["findings"][0]["finding_key"] == key
+        assert again["ai"]["findings"][0]["status"] == "confirmed"
+        # 证据定位：同坐标摘句 → 有界上下文（含前后文）+ 核对状态
+        ctx = a.get(f"{url}/{rid}/evidence/context",
+                    params={"evidence_id": "ev-blind-1"}, headers=ah).json()
+        assert ctx["verification"] == "verified" and ctx["ambiguous"] is False
+        assert "唯一句子在此" in ctx["snippets"][0]["text"]
+        assert "第一段" in ctx["snippets"][0]["text"] and "第三段" in ctx["snippets"][0]["text"]
+        assert ctx["document_version"] == "dv-test-1"
+        # 条款定位：条款坐标切片 + 标题
+        cl = a.get(f"{url}/{rid}/evidence/context",
+                   params={"clause_id": "cl-1"}, headers=ah).json()
+        assert cl["snippets"][0]["text"] == _FULL_TEXT[0:10]
+        assert cl["clause"]["heading"] == "第一条"
+        # 隔离：另一账号查同一审查/证据一律 404；无 CSRF 403
+        assert b.get(f"{url}/{rid}", headers=bh).status_code == 404
+        assert b.get(f"{url}/{rid}/evidence/context",
+                     params={"evidence_id": "ev-blind-1"}, headers=bh).status_code == 404
+        assert a.get(f"{url}/{rid}/evidence/context",
+                     params={"evidence_id": "ev-blind-1"}).status_code == 403
+        # 参数防呆：两个 id 同时给 422；都不给 422；未知证据 404
+        assert a.get(f"{url}/{rid}/evidence/context",
+                     params={"evidence_id": "ev-blind-1", "clause_id": "cl-1"}, headers=ah).status_code == 422
+        assert a.get(f"{url}/{rid}/evidence/context", headers=ah).status_code == 422
+        assert a.get(f"{url}/{rid}/evidence/context",
+                     params={"evidence_id": "no-such"}, headers=ah).status_code == 404
+
+
+def test_capability_states_distinguish_empty_not_run_and_failed(tmp_path, monkeypatch):
+    path = tmp_path / "states.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    tok = accounts.login("alice", "alice-password-123")
+    ran_empty = owned.create(tok, filename="跑过无命中", status="done", text=_FULL_TEXT,
+                             document_version="dv1", blind_enabled=True, blind_candidates=[],
+                             quality={"available": True, "observations": []})
+    not_run = owned.create(tok, filename="未配置模型", status="done", text=_FULL_TEXT,
+                           document_version="dv1", blind_enabled=True,
+                           blind_skipped_reason="no_llm_key",
+                           quality={"available": False, "reason": "no_llm_key"})
+    failed = owned.create(tok, filename="模型失败", status="done", text=_FULL_TEXT,
+                          document_version="dv1",
+                          quality={"available": False, "reason": "llm_error"})
+    legacy = owned.create(tok, filename="旧记录无字段", status="done", text=_FULL_TEXT)
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = "/api/local-accounts/contracts"
+        s1 = a.get(f"{url}/{ran_empty}", headers=ah).json()["ai"]
+        assert s1["blind"]["state"] == "empty"          # 跑了、无命中
+        assert s1["quality"]["state"] == "empty"
+        s2 = a.get(f"{url}/{not_run}", headers=ah).json()["ai"]
+        assert s2["blind"]["state"] == "not_run" and s2["blind"]["skipped_reason"] == "no_llm_key"
+        assert s2["quality"]["state"] == "not_run"       # 未配置模型=没跑，不冒充无发现
+        s3 = a.get(f"{url}/{failed}", headers=ah).json()["ai"]
+        assert s3["quality"]["state"] == "failed" and s3["quality"]["reason"] == "llm_error"
+        s4 = a.get(f"{url}/{legacy}", headers=ah).json()["ai"]
+        assert s4["blind"]["state"] == "not_run"         # 旧记录无字段=未运行
+        assert s4["quality"]["state"] == "not_run"
+
+
+def test_evidence_context_binds_document_version_and_multiple_hits(tmp_path, monkeypatch):
+    path = tmp_path / "evid.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    tok = accounts.login("alice", "alice-password-123")
+    twice_text = "甲方应付款。特殊条款出现。中间隔一段。特殊条款出现。结尾。"
+    wrong_version = owned.create(tok, filename="版本不符", status="done", text=twice_text,
+                                 document_version="dv-1",
+                                 items=[{"id": "i1", "evidence": {
+                                     "evidence_id": "ev-x", "document_version": "dv-OTHER",
+                                     "quote": "特殊条款出现", "verification": "verified"}}])
+    multi_hit = owned.create(tok, filename="多处命中", status="done", text=twice_text,
+                             document_version="dv-1",
+                             items=[{"id": "i1", "evidence": {
+                                 "evidence_id": "ev-y", "document_version": "dv-1",
+                                 "quote": "特殊条款出现", "verification": "unverified"}}])
+    anchor_missing = owned.create(tok, filename="锚点缺失", status="done", text="正文没有这句。",
+                                  document_version="dv-1",
+                                  items=[{"id": "i1", "evidence": {
+                                      "evidence_id": "ev-z", "document_version": "dv-1",
+                                      "quote": "存档中不存在的一句话", "verification": "missing"}}])
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = "/api/local-accounts/contracts"
+        # 版本绑定：证据版本与文档版本不一致 → 409（不猜、不给正文）
+        bad = a.get(f"{url}/{wrong_version}/evidence/context",
+                    params={"evidence_id": "ev-x"}, headers=ah)
+        assert bad.status_code == 409
+        # 多处命中：不猜测位置 → ambiguous + 候选 ≤3
+        multi = a.get(f"{url}/{multi_hit}/evidence/context",
+                      params={"evidence_id": "ev-y"}, headers=ah).json()
+        assert multi["ambiguous"] is True and 2 <= len(multi["snippets"]) <= 3
+        for snippet in multi["snippets"]:
+            assert "特殊条款出现" in snippet["text"]
+        # 锚点缺失：如实返回引用本身，不冒充已定位
+        missing = a.get(f"{url}/{anchor_missing}/evidence/context",
+                        params={"evidence_id": "ev-z"}, headers=ah).json()
+        assert missing["snippets"][0]["start"] is None
+        assert missing["snippets"][0]["text"] == "存档中不存在的一句话"

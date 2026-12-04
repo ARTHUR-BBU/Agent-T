@@ -32,6 +32,7 @@
     $("upload-form").reset(); $("password").value = ""; $("history").replaceChildren(); $("items").replaceChildren();
     categories = []; $("category").replaceChildren(); $("stance").replaceChildren();
     $("detail-title").textContent = ""; $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
+    $("detail-stage").textContent = ""; $("detail-stance").textContent = ""; $("capabilities").replaceChildren();
     show("detail", false); show("upload-form", true); $("submit").disabled = true;
     show("export-actions", false); $("export-report").disabled = true;
   }
@@ -121,6 +122,213 @@
   }
   // 2B 收口：侧栏行状态文案单一来源（loadHistory 与终态回写共用，避免两处口径漂移）
   const historyStatusLabel = (status) => status === "done" ? "已完成" : status === "error" ? "未完成" : "处理中";
+  // ---------- 第一批能力读口（owned-full-capability）：AI 发现/补盲/观察/异议/
+  // 核验 只读呈现 + 原文定位。铁律：DOM API + textContent，不拼 HTML；「跑过
+  // 无命中」与「没跑/失败」必须能区分，不冒充「未发现风险」。写操作（确认/
+  // 争议/再核/追问/建议）属第二批，本页只呈现状态。 ----------
+  const STAGE_LABEL = {triage: "分诊中", scanning: "逐条核查中", scoring: "评分中", done: "已完成", error: "失败"};
+  const REASON_LABEL = {disabled: "功能未开启", not_attempted: "未运行", no_llm_key: "未配置模型服务",
+    llm_error: "模型调用失败", parse_failed: "模型输出解析失败", budget_exceeded: "预算已用尽",
+    busy: "服务繁忙", error: "处理失败", incomplete_model_output: "模型输出不完整"};
+  const FINDING_STATUS = {pending: "待你确认", viewed: "已阅", confirmed: "已确认", disputed: "已提异议"};
+  const DIMENSION_LABEL = {completeness: "完整性", consistency: "一致性", impact: "对您的影响"};
+  const DIRECTION_LABEL = {false_positive: "模型认为可能误判", omission: "模型认为可能漏判"};
+  const VERIFY_VERDICT = {verified: "已核对存档原文", unverified: "未核对存档原文",
+    ambiguous: "位置存疑（多处命中）", missing: "未能定位原文"};
+  const capEl = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  const reasonText = (reason) => REASON_LABEL[reason] || (reason ? String(reason) : "原因未知");
+  const capStateLine = (noun, mod) => {
+    if (!mod || mod.state === "found" || mod.state === "empty") return null;
+    return mod.state === "not_run"
+      ? `${noun}：未运行（${reasonText(mod.reason)}）`
+      : `${noun}：未完成（${reasonText(mod.reason)}）`;
+  };
+  async function showEvidence(reviewId, params) {
+    const startSelection = selection, id = currentReview;
+    if (!session || id !== reviewId) return;
+    try {
+      const query = new URLSearchParams(params).toString();
+      const result = await request(`/contracts/${encodeURIComponent(reviewId)}/evidence/context?${query}`);
+      if (startSelection !== selection || currentReview !== reviewId) return;  // 迟到响应丢弃
+      $("evidence-meta").textContent = [
+        result.clause ? `条款：${result.clause.heading || result.clause.id}` : "",
+        result.verification ? VERIFY_VERDICT[result.verification] || result.verification : "",
+        result.ambiguous ? "该摘句出现多处，请核对上下文" : ""
+      ].filter(Boolean).join(" · ") || "原文摘录";
+      $("evidence-quote").textContent = result.quote ? `引用：${result.quote}` : "";
+      const box = $("evidence-context"); box.replaceChildren();
+      for (const snippet of (result.snippets || [])) {
+        const pre = capEl("pre", "owned-evidence-snippet",
+          (snippet.start !== null && snippet.start !== undefined ? `〔位置 ${snippet.start}〕` : "") + (snippet.text || ""));
+        box.append(pre);
+      }
+      if (!result.snippets || !result.snippets.length) box.append(capEl("p", "owned-muted", "未能定位原文。"));
+      $("evidence-dialog").showModal();
+    } catch (e) { if (startSelection === selection) error(e); }
+  }
+  function evidenceButton(reviewId, evidenceId, clauseId) {
+    if (!evidenceId && !clauseId) return null;   // 锚点缺失：不给按钮，如实呈现引用文本
+    const button = capEl("button", "owned-evidence-btn", "查看原文");
+    button.type = "button";
+    button.addEventListener("click", () => {
+      showEvidence(reviewId, clauseId && !evidenceId ? {clause_id: clauseId} : {evidence_id: evidenceId});
+    });
+    return button;
+  }
+  function renderCapabilities(reviewId, data) {
+    const box = $("capabilities"); box.replaceChildren();
+    const ai = data && data.ai;
+    if (!ai) return;
+    const itemById = {};
+    for (const it of (Array.isArray(data.items) ? data.items : [])) {
+      if (it && it.id) itemById[it.id] = it;
+    }
+    // —— 统一 AI 发现（B7-5a 口径：观察+核验问题合并，人工状态随行）——
+    if (ai.findings_state === "failed") {
+      box.append(capEl("p", "owned-state-line", "AI 发现：生成失败，请稍后刷新重试。"));
+    } else if (Array.isArray(ai.findings)) {
+      const card = capEl("div", "owned-card owned-cap-card");
+      card.append(capEl("h3", null, "AI 发现（规则清单之外的补充观察）"));
+      if (!ai.findings.length) {
+        // 「已检查、没有发现」≠「没跑/没跑完」：只有至少一个来源模块真跑过才说已检查
+        const qRan = ai.quality && (ai.quality.state === "empty" || ai.quality.state === "found");
+        const bRan = ai.blind && (ai.blind.state === "empty" || ai.blind.state === "found");
+        if (qRan || bRan) {
+          card.append(capEl("p", "owned-muted", "AI 已检查，本次没有补充发现。"));
+        } else {
+          const reason = (ai.quality && ai.quality.reason)
+            || (ai.blind && (ai.blind.skipped_reason || ai.blind.reason));
+          card.append(capEl("p", "owned-state-line", `AI 未完成发现检查（${reasonText(reason)}）。`));
+        }
+      }
+      for (const finding of ai.findings) {
+        const row = capEl("div", "owned-cap-row");
+        const cls = finding.status === "confirmed" ? "pass" : finding.status === "disputed" ? "attention" : "notfound";
+        row.append(capEl("span", `owned-badge owned-badge-${cls}`, FINDING_STATUS[finding.status] || finding.status || "待你确认"));
+        row.append(capEl("strong", null, `${DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察"}：${finding.title || "（无标题）"}`));
+        if (finding.comment) row.append(capEl("p", "owned-card-note", finding.comment));
+        if (finding.rule_link) row.append(capEl("p", "owned-muted", `关联规则：${finding.rule_link}`));
+        if (finding.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${finding.quote}`));
+        const button = evidenceButton(reviewId, finding.evidence && finding.evidence.evidence_id, finding.clause_id);
+        if (button) row.append(button);
+        card.append(row);
+      }
+      box.append(card);
+    }
+    // —— 补盲（清单外疑点原文引用）——
+    const blind = ai.blind;
+    if (blind) {
+      const card = capEl("div", "owned-card owned-cap-card");
+      card.append(capEl("h3", null, "AI 补盲（清单之外的风险线索）"));
+      const line = capStateLine("补盲", blind);
+      if (line) { card.append(capEl("p", "owned-state-line", line)); }
+      else if (blind.state === "empty") { card.append(capEl("p", "owned-muted", "AI 已检查，未发现清单外疑点。")); }
+      for (const candidate of (blind.candidates || [])) {
+        const row = capEl("div", "owned-cap-row");
+        row.append(capEl("strong", null, candidate.name || "疑点"));
+        if (candidate.note) row.append(capEl("p", "owned-card-note", candidate.note));
+        if (candidate.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${candidate.quote}`));
+        const evidenceId = candidate.evidence && candidate.evidence.evidence_id;
+        const button = evidenceButton(reviewId, evidenceId, candidate.primary_clause_id || (candidate.clause_ids || [])[0]);
+        if (button) row.append(button);
+        card.append(row);
+      }
+      box.append(card);
+    }
+    // —— 质量观察（参考版语义：不可用整卡静默；未跑/失败给一行如实说明）——
+    const quality = ai.quality;
+    if (quality) {
+      const line = capStateLine("AI 观察", quality);
+      if (line) { box.append(capEl("p", "owned-state-line", line)); }
+      else if (quality.state === "found") {
+        const card = capEl("div", "owned-card owned-cap-card");
+        card.append(capEl("h3", null, "AI 观察（一致性 / 完整性 / 影响）"));
+        for (const observation of (quality.observations || [])) {
+          const row = capEl("div", "owned-cap-row");
+          row.append(capEl("strong", null, `${DIMENSION_LABEL[observation.dimension] || observation.dimension || "观察"}：${observation.title || ""}`));
+          if (observation.comment) row.append(capEl("p", "owned-card-note", observation.comment));
+          if (observation.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${observation.quote}`));
+          const evidenceId = observation.evidence && observation.evidence.evidence_id;
+          const button = evidenceButton(reviewId, evidenceId, observation.clause_id);
+          if (button) row.append(button);
+          card.append(row);
+        }
+        for (const fact of (quality.facts || [])) {
+          if (fact && fact.label) card.append(capEl("p", "owned-muted", `事实材料：${fact.label} = ${fact.value || ""}`));
+        }
+        if (quality.disclaimer) card.append(capEl("p", "owned-muted", quality.disclaimer));
+        box.append(card);
+      }
+    }
+    // —— 规则异议（原结论与模型反证同屏对比；写操作在治理路径，第二批接线）——
+    const objections = ai.objections;
+    if (objections) {
+      const line = capStateLine("规则异议", objections);
+      if (line) { box.append(capEl("p", "owned-state-line", line)); }
+      else if (objections.state === "found") {
+        const card = capEl("div", "owned-card owned-cap-card");
+        card.append(capEl("h3", null, "规则异议（模型对规则结论的反证）"));
+        for (const objection of (objections.objections || [])) {
+          const row = capEl("div", "owned-cap-row");
+          const original = itemById[objection.item_id];
+          row.append(capEl("strong", null,
+            `${DIRECTION_LABEL[objection.direction] || objection.direction}：${original ? original.name : objection.item_id}`));
+          if (original) row.append(capEl("p", "owned-muted", `原规则结论：${original.status || ""}${original.note ? `（${original.note}）` : ""}`));
+          if (objection.counter_evidence) row.append(capEl("p", "owned-card-note", `模型反证：${objection.counter_evidence}`));
+          if (objection.legal_reasoning) row.append(capEl("p", "owned-card-note", `理由：${objection.legal_reasoning}`));
+          if (objection.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${objection.quote}`));
+          const evidenceId = objection.evidence && objection.evidence.evidence_id;
+          const button = evidenceButton(reviewId, evidenceId, objection.clause_id);
+          if (button) row.append(button);
+          card.append(row);
+        }
+        if (objections.disclaimer) card.append(capEl("p", "owned-muted", objections.disclaimer));
+        box.append(card);
+      }
+    }
+    // —— 有界主动核验（只读呈现「需你确认」；确认/再核操作属第二批）——
+    const verify = ai.verify;
+    if (verify) {
+      const line = capStateLine("主动核验", verify);
+      if (line) { box.append(capEl("p", "owned-state-line", line)); }
+      else if (verify.state === "found") {
+        const card = capEl("div", "owned-card owned-cap-card");
+        card.append(capEl("h3", null, "需要你确认（AI 主动核验提出）"));
+        for (const question of (verify.questions || [])) {
+          const row = capEl("div", "owned-cap-row");
+          row.append(capEl("strong", null, question.title || question.id || "核验问题"));
+          const stateText = question.state || question.disposition || "";
+          if (stateText) row.append(capEl("p", "owned-muted", `状态：${stateText}`));
+          if (question.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${question.quote}`));
+          const evidenceId = question.evidence && question.evidence.evidence_id;
+          const button = evidenceButton(reviewId, evidenceId, question.clause_id);
+          if (button) row.append(button);
+          card.append(row);
+        }
+        if (verify.disclaimer) card.append(capEl("p", "owned-muted", verify.disclaimer));
+        box.append(card);
+      }
+    }
+    // —— 合同条款目录（点读原文；全文不下发，按条款坐标切片）——
+    const index = data.clause_index;
+    if (index && Array.isArray(index.clauses) && index.clauses.length) {
+      const card = capEl("div", "owned-card owned-cap-card");
+      card.append(capEl("h3", null, "合同条款目录"));
+      for (const entry of index.clauses) {
+        const row = capEl("div", "owned-cap-row owned-clause-row");
+        row.append(capEl("span", null, `${entry.heading || entry.id}（约 ${entry.chars || (entry.end - entry.start) || 0} 字）`));
+        const button = evidenceButton(reviewId, "", entry.id);
+        if (button) row.append(button);
+        card.append(row);
+      }
+      box.append(card);
+    }
+  }
   async function loadHistory() {
     try {
       const data = await request("/contracts");
@@ -146,7 +354,9 @@
     if (button) button.setAttribute("aria-current", "true");
     invalidateExport();  // 旧导出立即失效：释放锁、清旧提示，按钮交给新流程
     currentReview = id; show("export-actions", false); $("export-report").disabled = true;
-    $("items").replaceChildren(); $("detail-title").textContent = "正在加载"; $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
+    $("items").replaceChildren(); $("capabilities").replaceChildren(); $("detail-title").textContent = "正在加载";
+    $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
+    $("detail-stage").textContent = ""; $("detail-stance").textContent = "";
     async function poll() {
       try {
         const data = await request("/contracts/" + encodeURIComponent(id));
@@ -165,6 +375,9 @@
         }
         const pre = data.precheck;
         $("detail-precheck").textContent = pre?.performed === true ? "已执行预审" : pre?.performed === false ? `未执行预审（${pre.skip_reason || "原因未知"}）` : "预审状态未知";
+        // 阶段进度（参考版阶段语义接回）：预审/分段节点级进度独立于完成态
+        $("detail-stage").textContent = data.stage ? `进度：${STAGE_LABEL[data.stage] || data.stage}` : "";
+        $("detail-stance").textContent = data.stance_declaration || "";
         // 导出入口仅对已完成条目开放（未完成不可点 = 不可导出）
         const exportable = data.status === "done";
         show("export-actions", exportable); $("export-report").disabled = !exportable;
@@ -217,6 +430,7 @@
             $("items").append(card);
           }
         }
+        if (data.status === "done") renderCapabilities(id, data);
         if (data.status === "processing") timer = setTimeout(poll, 2000);
       } catch (e) { if (current === selection) error(e); }
     }

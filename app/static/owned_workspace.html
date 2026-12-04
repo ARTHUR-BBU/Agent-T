@@ -20,11 +20,12 @@
           <div class="owned-fields"><label>合同类型<select id="category" required></select></label><label>我代表哪一方<select id="stance" required></select></label></div>
           <button id="submit" class="primary" type="submit">开始审查</button>
         </form>
-        <section id="detail" class="hidden"><h1 id="detail-title"></h1><p id="detail-status" role="status"></p><p id="detail-precheck" class="owned-muted"></p><div class="owned-actions hidden" id="export-actions"><button id="export-report" class="secondary" type="button" disabled>导出审查报告（DOCX）</button></div><div id="items"></div></section>
+        <section id="detail" class="hidden"><h1 id="detail-title"></h1><p id="detail-status" role="status"></p><p id="detail-stage" class="owned-muted"></p><p id="detail-precheck" class="owned-muted"></p><p id="detail-stance" class="owned-muted"></p><div class="owned-actions hidden" id="export-actions"><button id="export-report" class="secondary" type="button" disabled>导出审查报告（DOCX）</button></div><div id="items"></div><div id="capabilities"></div></section>
       </div>
     </section>
   </main>
   <dialog id="confirm" aria-labelledby="confirm-title"><h2 id="confirm-title">请确认合同类型</h2><p id="confirm-summary"></p><p>请选择使用哪类规则审查。</p><div class="owned-actions"><button id="confirm-switch" class="primary" type="button">使用建议类型</button><button id="confirm-keep" class="secondary" type="button">保留原类型</button><button id="confirm-cancel" class="secondary" type="button">取消</button></div></dialog>
+  <dialog id="evidence-dialog" aria-labelledby="evidence-title"><h2 id="evidence-title">原文定位</h2><p id="evidence-meta" class="owned-muted"></p><blockquote id="evidence-quote" class="owned-card-quote"></blockquote><div id="evidence-context" class="owned-evidence-context"></div><div class="owned-actions"><button id="evidence-close" class="secondary" type="button">关闭</button></div></dialog>
   <script src="/static/owned_workspace.js"></script>
 </body>
 </html>
