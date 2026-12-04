@@ -86,24 +86,89 @@ def test_full_pipeline_no_key_trajectory_and_real_shapes(monkeypatch):
 
 def test_apply_partial_update_whitelist_and_missing_row(tmp_path):
     """worker 阶段落盘：白名单外字段丢弃、None 不写、行缺失静默跳过。"""
+    from app.services.owned_review_jobs import OwnedReviewJobs
     from app.services.owned_review_worker import _apply_partial_update
 
     path = tmp_path / "partial.sqlite"
     accounts = AccountStore(path)
     accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
-    token = accounts.login("admin", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    from tests.helpers import create_active_account
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    alice = accounts.login("alice", "alice-password-123")
     owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
-    rid = owned.create(token, filename="进度", status="processing")
+    jobs = OwnedReviewJobs(owned)
+    rid, job_id, secret = jobs.create(alice, filename="进度", category="procurement")
 
-    _apply_partial_update(accounts, rid, {"stage": "scanning", "evil_field": "x"})
-    data = owned.get(token, rid)
+    _apply_partial_update(jobs, rid, {"stage": "scanning", "evil_field": "x"},
+                          token=alice, job_id=job_id, secret=secret)
+    data = owned.get(alice, rid)
     assert data["stage"] == "scanning" and "evil_field" not in data
 
-    _apply_partial_update(accounts, rid, {"completion": "ai_partial", "scorecard": {"available": False},
-                                          "items": None, "text": None})
-    data = owned.get(token, rid)
+    _apply_partial_update(jobs, rid, {"completion": "ai_partial", "scorecard": {"available": False},
+                                      "items": None, "text": None},
+                          token=alice, job_id=job_id, secret=secret)
+    data = owned.get(alice, rid)
     assert data["completion"] == "ai_partial"
     assert data["scorecard"] == {"available": False}
     assert "text" not in data  # None 值不写（processing 期间不下发正文）
 
-    _apply_partial_update(accounts, "missing-row", {"stage": "scanning"})  # 行缺失静默跳过
+    _apply_partial_update(jobs, "missing-row", {"stage": "scanning"},
+                          token=alice, job_id=job_id, secret=secret)  # 行缺失静默跳过
+
+
+def test_stale_callback_cannot_rewrite_failed_task(tmp_path):
+    """codex 复核轮2 组1：任务已失败（commit failed）后，迟到的阶段回调
+    不得改写评分阶段与检查项——同一写事务复用任务授权检查。"""
+    from app.services.owned_review_jobs import OwnedReviewJobs
+    from app.services.owned_review_worker import _apply_partial_update
+
+    path = tmp_path / "stale.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    from tests.helpers import create_active_account
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    alice = accounts.login("alice", "alice-password-123")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    jobs = OwnedReviewJobs(owned)
+    rid, job_id, secret = jobs.create(alice, filename="进度", category="procurement")
+
+    # 任务运行中：正常落盘
+    _apply_partial_update(jobs, rid, {"stage": "scoring", "scorecard": {"available": True, "total": 1}},
+                          token=alice, job_id=job_id, secret=secret)
+    assert owned.get(alice, rid)["stage"] == "scoring"
+
+    # 任务失败收场 → 迟到回调不得再写
+    jobs.commit(alice, job_id, secret, result={"error": "审查任务未完成，请重新提交"}, failed=True)
+    before = owned.get(alice, rid)
+    _apply_partial_update(jobs, rid, {"stage": "done", "items": [{"id": "late", "name": "迟到检查项"}]},
+                          token=alice, job_id=job_id, secret=secret)
+    after = owned.get(alice, rid)
+    assert after == before, "已失败任务不得被迟到回调改写"
+
+    # 租约过期路径：租约耗尽 → 迟到回调同样静默不写
+    rid2, job_id2, secret2 = jobs.create(alice, filename="撤权", category="procurement", lease_seconds=1)
+    with accounts._connect() as conn:
+        conn.execute("UPDATE owned_review_jobs SET lease_until=1 WHERE id=?", (job_id2,))
+    _apply_partial_update(jobs, rid2, {"stage": "scanning"},
+                          token=alice, job_id=job_id2, secret=secret2)
+    assert "stage" not in (owned.get(alice, rid2) or {}), "租约过期后迟到回调不得写入"
+
+
+def test_real_engine_no_rule_results_short_circuit_is_not_run():
+    """codex 复核轮2 组3：规则清单无可评分条目时引擎短路（no_rule_results），
+    本次模型未执行——补盲视图必须判 not_run，不得显示「已检查无命中」。"""
+    from app.api.routes_local_owned_reviews import _ai_view
+    from app.services.model_review import run_model_review
+
+    result = run_model_review(text="一份没有任何可评分条目的合同。", items=[], category="procurement")
+    # 引擎真实短路形状
+    assert result["scorecard"]["available"] is False
+    assert result["scorecard"]["reason"] == "no_rule_results"
+    assert result["blind_skipped_reason"] is None and result["blind_candidates"] == []
+    assert result["blind_enabled"] is True
+    view = _ai_view({"scorecard": result["scorecard"], "blind_enabled": result["blind_enabled"],
+                     "blind_skipped_reason": result["blind_skipped_reason"],
+                     "blind_candidates": result["blind_candidates"]}, {})
+    assert view["blind"]["state"] == "not_run" and view["blind"]["reason"] == "no_rule_results"

@@ -318,6 +318,8 @@ def test_capability_states_distinguish_empty_not_run_and_failed(tmp_path, monkey
     tok = accounts.login("alice", "alice-password-123")
     ran_empty = owned.create(tok, filename="跑过无命中", status="done", text=_FULL_TEXT,
                              document_version="dv1", blind_enabled=True, blind_candidates=[],
+                             # 真实形状：评分卡随 ai_partial 必落库——评分真出来 = 模型真跑完
+                             scorecard={"available": True, "total": 40},
                              quality={"available": True, "observations": []})
     not_run = owned.create(tok, filename="未配置模型", status="done", text=_FULL_TEXT,
                            document_version="dv1", blind_enabled=True,

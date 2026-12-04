@@ -83,22 +83,27 @@ def _module_view(data, key, items_key, extra=()):
 
 def _blind_view(data):
     """补盲视图：blind_candidates 在行数据顶层（非模块对象形状），单独判态。
-    评分卡失败（llm_error 等）时补盲与评分共用同一次调用 → 同判 failed。"""
+    - 评分卡失败（llm_error 等）时补盲与评分共用同一次调用 → 同判 failed；
+    - no_rule_results（规则清单无可评分条目，引擎短路）→ 模型**没跑** →
+      not_run，绝不判「已检查无命中」（codex 复核轮2 组3）；
+    - 只有评分卡真出了结果（available=True）才允许 empty。"""
     candidates = [c for c in (data.get("blind_candidates") or []) if isinstance(c, dict)]
     enabled = data.get("blind_enabled") is True
     skipped = data.get("blind_skipped_reason")
     scorecard = data.get("scorecard")
+    scorecard_ok = isinstance(scorecard, dict) and scorecard.get("available") is True
     scorecard_reason = scorecard.get("reason") if isinstance(scorecard, dict) else None
-    model_failed = (isinstance(scorecard, dict) and scorecard.get("available") is False
-                    and scorecard_reason in _MODEL_FAIL_REASONS)
     if not enabled or skipped:
         state, reason = "not_run", (skipped or "disabled")
     elif candidates:
         state, reason = "found", None
-    elif model_failed:
+    elif scorecard_ok:
+        state, reason = "empty", None
+    elif scorecard_reason in _MODEL_FAIL_REASONS:
         state, reason = "failed", scorecard_reason
     else:
-        state, reason = "empty", None
+        # no_rule_results / 未知短路：模型未执行，如实判未运行
+        state, reason = "not_run", (scorecard_reason or "not_attempted")
     return {"enabled": enabled, "skipped_reason": skipped, "state": state, "reason": reason,
             "skipped_messages": [m for m in (data.get("blind_skipped_messages") or [])
                                  if isinstance(m, str)],
@@ -157,19 +162,32 @@ def _locate_evidence(text, ref):
     - 有坐标：**先做内容校验**——text[start:end] 与摘句按引擎同口径规范化
       （evidence._canon_for_compare）相等才采信；不实（错坐标/文档漂移）
       一律弃用旧坐标，交引擎 locate_quote_span 重新定位；
-    - 重新定位结论 verified=唯一命中；ambiguous=多处命中（列出全部精确
-      命中处，不猜测位置）；missing=锚点缺失（如实上报）。
+    - **坐标对得上也不自动升级 verified**（codex 复核轮2 组2）：原文票据
+      标了多处命中时，摘句在全文出现多次是客观事实——仍列全部候选位置
+      交用户核对，保留 ambiguous；
+    - 重新定位结论 verified=唯一命中；ambiguous=多处命中；missing=锚点缺失。
     返回 (positions[(s,e)...], located_status)。"""
     quote = str(ref.get("quote") or "")
     start, end = ref.get("start"), ref.get("end")
+    bare = (quote or "").strip().strip(_QUOTE_TRIM).strip()
     if (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
             and _canon_for_compare(text[start:end]) == _canon_for_compare(quote)):
+        # 坐标内容一致：再查唯一性——多处命中不升级 verified
+        occurrences = []
+        begin = 0
+        while len(occurrences) <= 50:
+            found = text.find(bare, begin) if bare else -1
+            if found < 0:
+                break
+            occurrences.append((found, found + len(bare)))
+            begin = found + 1
+        if len(occurrences) > 1:
+            return occurrences, "ambiguous"
         return [(start, end)], "verified"
     s, e, status = locate_quote_span(text or "", quote)
     if status == "missing" or s is None or e is None:
         return [], "missing"
     if status == "ambiguous":
-        bare = (quote or "").strip().strip(_QUOTE_TRIM).strip()
         positions = []
         begin = 0
         while len(positions) <= 50:

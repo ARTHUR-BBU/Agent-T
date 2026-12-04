@@ -11,7 +11,7 @@ from pathlib import Path
 
 from app.graph.pipeline import run_review
 from app.services import llm_budget, owned_llm_transport, stance
-from app.services.account_store import AccountStore, AuthorizationError
+from app.services.account_store import AuthorizationError
 from app.services.owned_llm_ledger import OwnedLLMLedger
 from app.services.owned_review_jobs import OwnedReviewJobs
 from app.services.owned_review_precheck import _RESULT_SCHEMA
@@ -29,15 +29,23 @@ _RESULT_KEYS = frozenset({"text", "items", "policies", "error", "clause_index", 
 _PARTIAL_ALLOWED_KEYS = _RESULT_KEYS | {"stage", "completion"}
 
 
-def _apply_partial_update(accounts: AccountStore, rid: str, fields: dict) -> None:
+def _apply_partial_update(jobs: OwnedReviewJobs, rid: str, fields: dict, *,
+                          token: str, job_id: str, secret: str) -> None:
     """阶段/部分结果有界落盘（账户边界内同一行读改写；codex 组3）：
-    字段白名单外一律丢弃、None 值不写；行不存在静默跳过（任务已迁移/清理）。"""
+    字段白名单外一律丢弃、None 值不写；行不存在静默跳过（任务已迁移/清理）。
+    同一写事务内复用任务授权检查（codex 复核轮2 组1）：撤权、过期、任务已
+    结束（failed/abandoned）或审查行已离开 processing 后，迟到的阶段回调
+    一律不得再写——失败任务不得被迟到回调改写评分与检查项。"""
     payload = {k: v for k, v in (fields or {}).items()
                if k in _PARTIAL_ALLOWED_KEYS and v is not None}
     if not payload:
         return
-    with closing(accounts._connect()) as conn, conn:
+    with closing(jobs.accounts._connect()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
+        try:
+            jobs._authorize_outbound_in_transaction(conn, token, job_id, secret)
+        except AuthorizationError:
+            return  # 迟到回调：任务已不可写，静默丢弃（不影响审查主流程）
         row = conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()
         if row is None:
             return
@@ -168,12 +176,14 @@ class OwnedReviewWorker:
             # 后由 commit 定终态）；字段白名单外一律丢弃；回调失败不影响审查
             # （pipeline 侧同样包了 try/except）。
             def on_stage(stage: str) -> None:
-                _apply_partial_update(self.jobs.accounts, rid, {"stage": stage})
+                _apply_partial_update(self.jobs, rid, {"stage": stage},
+                                      token=token, job_id=job_id, secret=secret)
 
             def on_partial(completion: str, fields: dict) -> None:
                 payload = {k: v for k, v in (fields or {}).items() if v is not None}
                 payload["completion"] = completion
-                _apply_partial_update(self.jobs.accounts, rid, payload)
+                _apply_partial_update(self.jobs, rid, payload,
+                                      token=token, job_id=job_id, secret=secret)
 
             with owned_llm_transport.job_context(self.ledger, token, job_id, secret):
                 result = run_review(filename, raw, category=category, stance=declared_stance,

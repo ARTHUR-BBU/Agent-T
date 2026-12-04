@@ -220,8 +220,10 @@
         if (ranAll) {
           card.append(capEl("p", "owned-muted", "AI 已检查，本次没有补充发现。"));
         } else if (failed) {
+          // 只有确实有来源真跑完（found/empty）才说「部分来源已完成」
+          const ranCount = sources.filter((s) => s.state === "empty" || s.state === "found").length;
           card.append(capEl("p", "owned-state-line",
-            `AI 未完成发现检查（${reasonText(failed.reason)}${sources.length > 1 ? "；部分来源已完成" : ""}）。`));
+            `AI 未完成发现检查（${reasonText(failed.reason)}${ranCount > 0 ? `；已完成 ${ranCount} 项来源` : ""}）。`));
         } else {
           const pendingSource = sources.find((s) => s.state === "not_run");
           card.append(capEl("p", "owned-state-line",
