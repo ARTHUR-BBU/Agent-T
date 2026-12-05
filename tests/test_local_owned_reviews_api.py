@@ -667,7 +667,10 @@ def test_owned_ai_finding_status_confirm_materialize_and_three_way_consistency(t
         assert item["status"] == "已争议撤回"
         # 争议后第三份 Word：confirmed 记录随争议撤回消失（决定状态如实更新）
         after_dispute = _body_of(a.get(f"{url}/{rid}/export", headers=ah).content)
-        assert "已争议撤回" in after_dispute  # 争议后：物化条目撤回+决定状态更新（真实渲染字面）
+        # 争议后：同一条发现的行翻转为「已争议撤回」，旧「（已确认）」消失
+        finding_lines2 = [row for row in after_dispute.split("\n") if "付款周期缺失" in row]
+        assert finding_lines2 and any("已争议撤回" in row for row in finding_lines2)
+        assert not any("（已确认）" in row for row in finding_lines2)
         # 争议后：决定状态翻转为 disputed，confirmed 记录消失
         # 已阅（恢复）→ 状态表 viewed 盖回
         resp = a.post(f"{url}/{rid}/ai-finding/status",
@@ -747,8 +750,11 @@ def test_expired_review_write_gated_and_export_body_matches_page(tmp_path, monke
             return "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
                 cell.text for table in doc.tables for row in table.rows for cell in row.cells)
         after_confirm = _body_of(a.get(f"{url}/{rid}/export", headers=ah).content)
-        assert "已确认" in after_confirm  # 确认后：人工决定如实呈现（真实渲染字面）
-        assert "【AI 发现】付款周期缺失" in after_confirm  # 物化条目进正文（与页面同源）
+        # 行级断言：同一条发现的行必须带「（已确认）」决定（codex 轮6：钉住
+        # 同一条发现的人工决定，报告其他位置的状态字样不参与判定）
+        finding_lines = [row for row in after_confirm.split("\n") if "付款周期缺失" in row]
+        assert finding_lines and any("（已确认）" in row for row in finding_lines)
+        assert not any("已争议撤回" in row for row in finding_lines)
         # 合同过期（默认 TTL 24h：拨老 28h）→ 写口 404，行与状态表都不变
         with accounts._connect() as conn:
             conn.execute("UPDATE reviews SET created_at=? WHERE id=?",
@@ -763,3 +769,64 @@ def test_expired_review_write_gated_and_export_body_matches_page(tmp_path, monke
             assert conn.execute(
                 "SELECT status FROM ai_finding_status WHERE review_id=? AND finding_key=?",
                 (rid, key)).fetchone()[0] == "confirmed"  # 状态表不被过期后请求触碰
+
+
+def test_write_gated_when_ttl_crosses_mid_request(tmp_path, monkeypatch):
+    """codex 复核轮6：处理期间刚好跨过期点 → 返回 404，审查行与状态表均保持原样。
+    用代理时钟只替换写口模块的 time.time：首次调用（入口 cutoff）返回真实当前
+    时间（有效），其后调用（落库前复核）返回远超 TTL 的时刻（已过期）。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+
+    path = tmp_path / "cross.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+
+    import time as real_time_mod
+    real_now = real_time_mod.time()
+    calls = {"n": 0}
+
+    # 先完成只读准备（详情/finding_key/行快照），再装代理时钟——时钟第一次
+    # 调用必须是写请求入口的 cutoff，不被读请求消耗（codex 复核轮7）
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = "/api/local-accounts/contracts"
+        key = a.get(f"{url}/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        with accounts._connect() as conn:
+            row_before = conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()[0]
+
+    class _ProxyClock:
+        """代理 time 模块：time() 第一次真实、其后跳到 TTL 之外；其余属性透传。
+        只挂在写口模块命名空间——旧实现（cutoff 复用入口旧值）在本用例下写口
+        返回 200（错误地写入），修复实现返回 404——用例可区分新旧实现。"""
+
+        def time(self):
+            calls["n"] += 1
+            if calls["n"] <= 1:
+                return real_now  # 写请求入口 cutoff：合同仍有效
+            return real_now + 100000  # 落库前复核：已跨过期点（24h TTL）
+
+        def __getattr__(self, name):
+            return getattr(real_time_mod, name)
+
+    monkeypatch.setattr(routes_mod, "time", _ProxyClock())
+    expired = a.post(f"{url}/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+    assert expired.status_code == 404
+    assert calls["n"] >= 2, "前置：入口与落库前各取一次时间"
+    # 两处数据零变化
+    with accounts._connect() as conn:
+        assert conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()[0] == row_before
+        has_table = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='ai_finding_status'").fetchone()
+        assert has_table is None or conn.execute(
+            "SELECT 1 FROM ai_finding_status WHERE review_id=? AND finding_key=?",
+            (rid, key)).fetchone() is None  # 状态表零写入（表都不该被建出）

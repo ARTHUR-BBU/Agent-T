@@ -787,13 +787,15 @@ def set_owned_ai_finding_status(review_id: str, body: AiFindingStatusRequest,
             except Exception:  # noqa: BLE001
                 logger.exception("owned evidence_index rebuild failed review_id=%s", review_id)
 
-            # 最终落库前同一事务重新核验（codex 复核轮5：处理期间跨过期点的
-            # 路径——会话与有效期任一失效即整体回滚 404，两处数据零变化）
+            # 最终落库前同一事务重新核验（codex 复核轮5→轮6：处理期间跨过期点
+            # 的路径——会话与有效期任一失效即整体回滚 404，两处数据零变化；
+            # 截止时间按当前时刻**重新计算**，不沿用请求开始的旧值）
             actor2 = AccountStore._session(conn, token)
+            cutoff2 = time.time() - ttl if ttl > 0 else None
             row2 = conn.execute(
                 "SELECT 1 FROM reviews WHERE id=? AND owner_user_id=? "
                 "AND (? IS NULL OR created_at>=?)",
-                (review_id, actor2["id"], cutoff, cutoff)).fetchone()
+                (review_id, actor2["id"], cutoff2, cutoff2)).fetchone()
             if row2 is None:
                 conn.rollback()
                 raise HTTPException(404, "审查记录不存在")
