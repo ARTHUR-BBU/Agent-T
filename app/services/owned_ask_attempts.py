@@ -202,9 +202,9 @@ class OwnedAskAttempts:
         **同一写事务**内完成——并发同审查的两个请求由 BEGIN IMMEDIATE
         串行化，第二个在事务内看到第一个的 pending 行，预算不会被并发
         击穿。额度计数 = 该 owner 该审查**全部结局**的 SQL 全量 COUNT
-        （success/failed/pending 都占额度；unknown 不再新增——同编号
-        会被既有 unknown 冲突拦截，其他编号的 unknown 不返还额度，
-        由维护收口后按用户显式重试走 failed 重试通道）。
+        （success/failed/pending/unknown 全部占额度——codex 复核轮9
+        阻塞1：unknown 意味着调用可能已发出且计费，额度必须继续占用；
+        同编号再发被既有 unknown 冲突拦截，换编号也被额度挡住）。
         budget <= 0 或已用 >= budget → ``budget_exceeded``（零登记零调用）。"""
         if type(budget) is not int or isinstance(budget, bool) or budget < 0:
             raise OwnedAskLedgerError("invalid", "外发额度配置无效")
@@ -221,7 +221,7 @@ class OwnedAskAttempts:
                 used = conn.execute(
                     "SELECT count(*) FROM owned_ask_attempts "
                     "WHERE review_id=? AND owner_user_id=? AND outcome IN "
-                    "('success','failed','pending')",
+                    "('success','failed','pending','unknown')",
                     (review_id, actor["id"])).fetchone()[0]
                 if budget <= 0 or used >= budget:
                     raise OwnedAskLedgerError(

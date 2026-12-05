@@ -974,12 +974,25 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
             except OwnedAskLedgerError:
                 pass  # 撤权/过期拒绝收口 → pending 留待 reconcile
             result = {"ok": False, "unconfirmed": True}
-        try:
-            ledger.settle(token, review_id, rid_request, reserved["attempt_id"],
-                          reserved["secret"],
-                          outcome="success" if result.get("ok") else "failed")
-        except OwnedAskLedgerError:
-            pass  # 结算被拒（撤权/过期）：pending 留待收口，不影响本轮返回
+        if not unconfirmed and isinstance(result, dict) \
+                and result.get("timeout") is True:
+            # 调用层超时标记（codex 复核轮9 阻塞2）：请求已发出、响应未达
+            # → 与异常同路径落 unknown，向用户如实显示结果未确认
+            unconfirmed = True
+            try:
+                ledger.mark_unknown(token, review_id, rid_request,
+                                    reserved["attempt_id"], reserved["secret"])
+            except OwnedAskLedgerError:
+                pass  # 撤权/过期拒绝收口 → pending 留待 reconcile
+            result = {"ok": False, "unconfirmed": True}
+        if not unconfirmed:
+            # 已确认结局才结算；unknown 保持 unknown（不落 failed）
+            try:
+                ledger.settle(token, review_id, rid_request, reserved["attempt_id"],
+                              reserved["secret"],
+                              outcome="success" if result.get("ok") else "failed")
+            except OwnedAskLedgerError:
+                pass  # 结算被拒（撤权/过期）：pending 留待收口，不影响本轮返回
         if unconfirmed:
             result["unconfirmed"] = True
         return result

@@ -1072,6 +1072,16 @@ def test_ask_budget_atomic_under_double_reserve_and_timeout_unknown(tmp_path, mo
     except OwnedAskLedgerError as exc:
         second = exc.code
     assert second == "budget_exceeded"  # 额度不被并发/连续击穿
+    # unknown 同样占额度（codex 复核轮9 阻塞1）：调用可能已发出且计费，
+    # 标记 unknown 后换编号仍被额度挡住
+    ledger.mark_unknown(alice, rid, "a1", first["attempt_id"], first["secret"])
+    third = None
+    try:
+        ledger.reserve_with_budget(alice, rid, request_id="a3",
+                                   fingerprint="qh-atomic0003", budget=1)
+    except OwnedAskLedgerError as exc:
+        third = exc.code
+    assert third == "budget_exceeded"
     # ② 超时 → unknown → 同编号重发被阻 + 用户看到「未确认」
     timeout_calls = []
 
@@ -1105,7 +1115,7 @@ def test_ask_budget_atomic_under_double_reserve_and_timeout_unknown(tmp_path, mo
         with accounts._connect() as conn:
             rows = dict(conn.execute("SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
         # rt1 严格 unknown（不是 failed）；① 段直接预留的 a1 保持 pending 不被推断改写
-        assert rows.get("rt1") == "unknown" and rows.get("a1") == "pending"
+        assert rows.get("rt1") == "unknown" and rows.get("a1") == "unknown"
 
 
 def test_ask_thread_readonly_404_after_ttl(tmp_path, monkeypatch):
@@ -1149,3 +1159,66 @@ def test_ask_thread_readonly_404_after_ttl(tmp_path, monkeypatch):
         assert a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
                      headers=ah).status_code == 404
         assert a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).status_code == 404
+
+def test_ask_real_path_timeout_marks_unknown_once(tmp_path, monkeypatch):
+    """codex 复核轮9 阻塞2：真实调用路径超时（llm_client 层注入
+    httpx.ReadTimeout，保留 llm_ask 自身异常处理）→ 账本 1 条 unknown
+    （非 failed）、同编号重发模型替身零二次调用、API 与对话历史如实
+    「结果未确认」。"""
+    import httpx as _httpx
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "rto.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-fake")  # 过 Key 门，真实走到 chat 层
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    calls = []
+
+    def timeout_chat(**kwargs):
+        calls.append(kwargs.get("user"))
+        raise _httpx.ReadTimeout("模拟模型响应超时（测试注入，无网络）")
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", timeout_chat)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        key = a.get(f"/api/local-accounts/contracts/{rid}",
+                    headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"/api/local-accounts/contracts/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"},
+                     headers={**ah, **origin})
+        assert raw.status_code == 200
+        item_id = raw.json()["item_id"]
+        # 第一次提交：真实路径超时 → 未确认
+        resp1 = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                       json={"item_id": item_id, "question": "q-rto",
+                             "request_id": "rto-1"},
+                       headers={**ah, **origin}).json()
+        assert resp1["ok"] is False
+        assert "未确认" in (resp1.get("error") or "")
+        assert len(calls) == 1
+        # 账本严格 unknown（非 failed）
+        with accounts._connect() as conn:
+            rows = dict(conn.execute(
+                "SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
+        assert rows == {"rto-1": "unknown"}
+        # 同编号重发：unknown 冲突拦截 → 零二次调用，仍如实未确认
+        resp2 = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                       json={"item_id": item_id, "question": "q-rto",
+                             "request_id": "rto-1"},
+                       headers={**ah, **origin}).json()
+        assert resp2["ok"] is False and "未确认" in (resp2.get("error") or "")
+        assert len(calls) == 1
+        # 对话历史同口径未确认
+        thread = a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
+                       headers=ah).json()["turns"]
+        assert len(thread) == 1 and "未确认" in (thread[0].get("error") or "")

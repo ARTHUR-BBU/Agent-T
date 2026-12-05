@@ -386,8 +386,8 @@ class OwnedAskService:
             try:
                 raw_result = responder(context)
             except Exception:
-                import logging as _lg
-                _lg.getLogger("dbg").error("responder raised", exc_info=True)
+                # responder 自身异常兜底：外发闸的预留/收口在 responder 内部
+                # 闭环，走到这里=预留前失败或收口后异常 → 按确定失败返回
                 raw_result = {"ok": False}
             normalized = self._normalize_result(raw_result)
             written = self._finalize(token, review_id, rid_request,

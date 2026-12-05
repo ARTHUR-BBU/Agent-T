@@ -418,6 +418,13 @@ def ask_about_item(
             raw = _chat_xai(xai, system, user)  # type: ignore[arg-type]
     except OwnedTransportError:
         raise
+    except httpx.TimeoutException:
+        # 超时=请求可能已到达供应商、响应未达：结果**未确认**而非确定失败
+        # （codex 复核轮9 阻塞2）。状态经 "timeout" 标记传出，由账户 ask
+        # 外发闸落 unknown；异常详情只进服务端日志，客户端给固定话术
+        logger.exception("Ask LLM API timeout")
+        return {"ok": False, "error": "智能解释服务暂时不可用，请稍后重试",
+                "timeout": True}
     except Exception:  # noqa: BLE001
         # 异常详情只进服务端日志，客户端给固定话术（外部审计：exc 可能含
         # 供应商端点/网络拓扑等内部信息，拼进用户可见错误属信息泄露）
