@@ -644,10 +644,10 @@ def set_owned_ai_finding_status(review_id: str, body: AiFindingStatusRequest,
             if (not session or not re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf)
                     or not hmac.compare_digest(csrf, session["csrf_token"])):
                 raise AuthorizationError("请求验证失败")
-            # 有效期截断与读口同口径（codex 复核轮4：过期合同写口一律 404，
-            # 不得把确认状态写进已过期审查）
-            from app.services.store import _TTL_SECONDS
-            cutoff = time.time() - _TTL_SECONDS if _TTL_SECONDS > 0 else None
+            # 有效期与读口共用同一来源（codex 复核轮5：review_store.ttl_seconds
+            # 公开口径）——过期合同写口一律 404，不得写已过期审查
+            ttl = review_store.ttl_seconds
+            cutoff = time.time() - ttl if ttl > 0 else None
             row = conn.execute(
                 "SELECT data FROM reviews WHERE id=? AND owner_user_id=? "
                 "AND (? IS NULL OR created_at>=?)",
@@ -787,6 +787,16 @@ def set_owned_ai_finding_status(review_id: str, body: AiFindingStatusRequest,
             except Exception:  # noqa: BLE001
                 logger.exception("owned evidence_index rebuild failed review_id=%s", review_id)
 
+            # 最终落库前同一事务重新核验（codex 复核轮5：处理期间跨过期点的
+            # 路径——会话与有效期任一失效即整体回滚 404，两处数据零变化）
+            actor2 = AccountStore._session(conn, token)
+            row2 = conn.execute(
+                "SELECT 1 FROM reviews WHERE id=? AND owner_user_id=? "
+                "AND (? IS NULL OR created_at>=?)",
+                (review_id, actor2["id"], cutoff, cutoff)).fetchone()
+            if row2 is None:
+                conn.rollback()
+                raise HTTPException(404, "审查记录不存在")
             conn.execute("UPDATE reviews SET data=? WHERE id=?",
                          (json.dumps(data, ensure_ascii=False), review_id))
             # 状态表（账户库——导出读同一张表，三处一致）

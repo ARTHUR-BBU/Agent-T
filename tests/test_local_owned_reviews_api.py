@@ -614,7 +614,6 @@ def test_owned_ai_finding_status_confirm_materialize_and_three_way_consistency(t
     create_active_account(accounts, admin_token, "bobby", "乙", "bobby-password-123", "user")
     owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
     alice = accounts.login("alice", "alice-password-123")
-    bob = accounts.login("bobby", "bobby-password-123")
     rid = _seed_observation_review(owned, alice)
     monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
     monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
@@ -634,6 +633,15 @@ def test_owned_ai_finding_status_confirm_materialize_and_three_way_consistency(t
         assert a.post(f"{url}/{rid}/ai-finding/status", json={"finding_key": key, "status": "confirmed"},
                       headers=ah).status_code == 403
         # 确认 → ok + 物化（写请求带 Origin：写路径要求来源与 host 匹配）
+        import io as _io
+
+        def _body_of(content):
+            from docx import Document as _Doc
+            doc = _Doc(_io.BytesIO(content))
+            return "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+                cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+        # 确认前：正文无物化 AI 发现条目（codex：决定状态随操作更新）
+        assert "【AI 发现】" not in _body_of(a.get(f"{url}/{rid}/export", headers=ah).content)
         raw = a.post(f"{url}/{rid}/ai-finding/status",
                      json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
         assert raw.status_code == 200, raw.text
@@ -657,6 +665,10 @@ def test_owned_ai_finding_status_confirm_materialize_and_three_way_consistency(t
         detail = a.get(f"{url}/{rid}", headers=ah).json()
         item = next(i for i in detail["items"] if i.get("finding_key") == key)
         assert item["status"] == "已争议撤回"
+        # 争议后第三份 Word：confirmed 记录随争议撤回消失（决定状态如实更新）
+        after_dispute = _body_of(a.get(f"{url}/{rid}/export", headers=ah).content)
+        assert "已争议撤回" in after_dispute  # 争议后：物化条目撤回+决定状态更新（真实渲染字面）
+        # 争议后：决定状态翻转为 disputed，confirmed 记录消失
         # 已阅（恢复）→ 状态表 viewed 盖回
         resp = a.post(f"{url}/{rid}/ai-finding/status",
                       json={"finding_key": key, "status": "viewed"}, headers={**ah, **origin}).json()
@@ -727,14 +739,16 @@ def test_expired_review_write_gated_and_export_body_matches_page(tmp_path, monke
                 "SELECT status FROM ai_finding_status WHERE review_id=? AND finding_key=?",
                 (rid, key)).fetchone()
         assert status_before is not None and status_before[0] == "confirmed"
-        # 导出正文核对：报告正文包含已确认发现的信息（与页面/数据库一致）
-        export = a.get(f"{url}/{rid}/export", headers=ah)
-        assert export.status_code == 200
-        from docx import Document as _Doc
-        doc = _Doc(_io.BytesIO(export.content))
-        body_text = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
-            cell.text for table in doc.tables for row in table.rows for cell in row.cells)
-        assert "付款周期缺失" in body_text  # 已确认发现的标题进正文（与页面同源）
+        # 导出正文核对（codex 复核轮5）：报告正文与刷新后的页面、数据库状态一致
+        # ——只断言导出 200 或标题出现都不够，必须核对人工决定的呈现本身
+        def _body_of(content):
+            from docx import Document as _Doc
+            doc = _Doc(_io.BytesIO(content))
+            return "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+                cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+        after_confirm = _body_of(a.get(f"{url}/{rid}/export", headers=ah).content)
+        assert "已确认" in after_confirm  # 确认后：人工决定如实呈现（真实渲染字面）
+        assert "【AI 发现】付款周期缺失" in after_confirm  # 物化条目进正文（与页面同源）
         # 合同过期（默认 TTL 24h：拨老 28h）→ 写口 404，行与状态表都不变
         with accounts._connect() as conn:
             conn.execute("UPDATE reviews SET created_at=? WHERE id=?",
