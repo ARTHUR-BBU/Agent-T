@@ -830,3 +830,208 @@ def test_write_gated_when_ttl_crosses_mid_request(tmp_path, monkeypatch):
         assert has_table is None or conn.execute(
             "SELECT 1 FROM ai_finding_status WHERE review_id=? AND finding_key=?",
             (rid, key)).fetchone() is None  # 状态表零写入（表都不该被建出）
+
+
+def test_owned_ask_flow_replay_and_isolation(tmp_path, monkeypatch):
+    """第二批追问端点：确认→物化→追问（responder 注入）→对话回看→重放幂等
+    →资格门→隔离。responder 合成桩（monkeypatch，零真实外发）。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "ask.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    create_active_account(accounts, admin_token, "bobby", "乙", "bobby-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")  # 显式预算（默认 0=禁止外发）
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)  # 单例重置（绑定本 tmp 库）
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    answer_calls = []
+
+    def fake_ask(**kwargs):
+        answer_calls.append(kwargs.get("question"))
+        return {"ok": True, "answer": {"问题是啥": "未约定付款期限", "建议怎么改": "补充付款期限条款"},
+                "raw_text": "raw", "quote_verified": True}
+
+    monkeypatch.setattr("app.services.llm_ask.ask_about_item", fake_ask)
+    url = "/api/local-accounts/contracts"
+    with client() as a, client() as b:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        bh = _capability_client_headers(b, "bobby", "bobby-password-123", origin)
+        # 确认观察发现（物化清单条目）
+        key = a.get(f"{url}/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"{url}/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+        assert raw.status_code == 200, raw.text
+        item_id = raw.json()["item_id"]
+        # 追问（responder 合成）
+        resp = a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "付款期限怎么补？",
+                                                "request_id": "req-1"}, headers={**ah, **origin}).json()
+        assert resp["ok"] is True and resp["status"] == "completed" and resp["turn_no"] == 1
+        assert resp["answer"]["建议怎么改"] == "补充付款期限条款"
+        assert answer_calls == ["付款期限怎么补？"]
+        # 对话回看（刷新恢复；claim_* 不下发）
+        _thr = a.get(f"{url}/{rid}/ask/thread", headers=ah)
+        assert _thr.status_code == 200, f"DEBUG thread={_thr.status_code} {_thr.text[:200]}"
+        thread = _thr.json()["turns"]
+        assert len(thread) == 1 and thread[0]["question"] == "付款期限怎么补？"
+        assert all(not k.startswith("claim_") for k in thread[0])
+        # 重放（同编号同问题）：不再调 responder
+        replay = a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "付款期限怎么补？",
+                                                  "request_id": "req-1"}, headers={**ah, **origin}).json()
+        assert replay["status"] == "replayed" and replay["answer"]["建议怎么改"] == "补充付款期限条款"
+        assert answer_calls == ["付款期限怎么补？"]  # 重放零调用
+        with accounts._connect() as conn:
+            n = conn.execute("SELECT count(*) FROM owned_ask_attempts WHERE outcome='success'").fetchone()[0]
+        assert n == 1  # 重放不扣额度（账本 success 恰 1 行）
+        # 隔离：bob 读/问一律 404（资格门「通过条目拒绝」由独立用例钉死）
+        assert b.get(f"{url}/{rid}/ask/thread", headers=bh).status_code == 404
+        assert b.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "？"},
+                      headers={**bh, **origin}).status_code == 404
+        # 无 CSRF 403（origin 在、CSRF 缺）
+        assert a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "？"},
+                      headers=origin).status_code == 403
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+
+
+def test_owned_ask_gate_rules_pass_item_conflict(tmp_path, monkeypatch):
+    """资格门独立钉：普通「通过」条目追问受控拒绝（fail-closed 同共享口径）。"""
+    path = tmp_path / "gate.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = owned.create(alice, filename="通过条目", status="done", text=_SEED_TEXT,
+                       document_version="dv-1",
+                       items=[{"id": "ok-1", "name": "签署条款", "status": "通过", "quote": "双方签字"}])
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    import app.api.routes_local_owned_reviews as routes_mod
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        resp = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                      json={"item_id": "ok-1", "question": "为什么通过？"},
+                      headers={**ah, **origin})
+        assert resp.status_code == 409
+
+
+def test_ask_outbound_budget_gates_zero_and_exhausted_and_revoked(tmp_path, monkeypatch):
+    """codex 复核轮8 组1：预算默认 0 / 预算耗尽 / 调用前撤权 → 模型零调用。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "budget.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.delenv("OWNED_ASK_OUTBOUND_BUDGET", raising=False)  # 默认 0=禁止
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    calls = []
+
+    def fake_ask(**kwargs):
+        calls.append(kwargs.get("question"))
+        return {"ok": True, "answer": {"问题是啥": "x"}}
+
+    monkeypatch.setattr("app.services.llm_ask.ask_about_item", fake_ask)
+    url = "/api/local-accounts/contracts"
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        key = a.get(f"{url}/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"{url}/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+        item_id = raw.json()["item_id"]
+        # 预算 0：failed 态（服务统一安全文案），模型零调用，账本零行
+        resp = a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "q1",
+                                                "request_id": "rq1"}, headers={**ah, **origin}).json()
+        assert resp["ok"] is False and calls == []
+        with accounts._connect() as conn:
+            has_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='owned_ask_attempts'").fetchone()
+            assert has_table is None or conn.execute(
+                "SELECT count(*) FROM owned_ask_attempts").fetchone()[0] == 0  # 账本零写入（表都不建）
+        # 预算耗尽：配 1，第一次成功扣 1，第二次零调用
+        monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "1")
+        resp2 = a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "q2",
+                                                 "request_id": "rq2"}, headers={**ah, **origin}).json()
+        assert resp2["ok"] is True and calls == ["q2"]
+        resp3 = a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "q3",
+                                                 "request_id": "rq3"}, headers={**ah, **origin}).json()
+        assert resp3["ok"] is False and calls == ["q2"]  # 耗尽零调用
+        with accounts._connect() as conn:
+            rows = dict(conn.execute("SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
+        assert rows == {"rq2": "success"}
+        # 调用前撤权：零调用（T1 mutate 拒 + responder 复核双闸）
+        alice if isinstance(alice, str) else None
+        admin_token if isinstance(admin_token, str) else None
+        with accounts._connect() as conn:
+            target = conn.execute("SELECT id FROM account_users WHERE username='alice'").fetchone()[0]
+        accounts.set_active(admin_token, target, False)
+        resp4 = a.post(f"{url}/{rid}/ask", json={"item_id": item_id, "question": "q4",
+                                                 "request_id": "rq4"}, headers={**ah, **origin})
+        assert resp4.status_code == 401
+        assert calls == ["q2"]  # 撤权后零调用
+
+
+def test_ask_wrong_origin_and_thread_readonly(tmp_path, monkeypatch):
+    """codex 复核轮8 组2：Origin 不匹配不得发起追问；对话回看为纯读。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "origin.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    calls = []
+
+    def fake_ask(**kwargs):
+        calls.append(kwargs.get("question"))
+        return {"ok": True, "answer": {"问题是啥": "x"}}
+
+    monkeypatch.setattr("app.services.llm_ask.ask_about_item", fake_ask)
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123",
+                                        {"Origin": "http://127.0.0.1:8000"})
+        key = a.get(f"/api/local-accounts/contracts/{rid}",
+                    headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"/api/local-accounts/contracts/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"},
+                     headers={**ah, **{"Origin": "http://127.0.0.1:8000"}})
+        item_id = raw.json()["item_id"]
+        # Origin 不匹配 → 403，模型零调用
+        bad = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                     json={"item_id": item_id, "question": "q"},
+                     headers={"X-CSRF-Token": ah["X-CSRF-Token"],
+                              "Origin": "http://evil.example"})
+        assert bad.status_code == 403 and calls == []
+        # 正确 Origin 追问成功 → 对话回看（纯读）可用
+        ok = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                    json={"item_id": item_id, "question": "q"},
+                    headers={"X-CSRF-Token": ah["X-CSRF-Token"],
+                             "Origin": "http://127.0.0.1:8000"})
+        assert ok.status_code == 200
+        thread = a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
+                       headers=ah).json()["turns"]
+        assert len(thread) == 1 and thread[0]["state"] == "success"

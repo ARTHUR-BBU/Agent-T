@@ -1,6 +1,7 @@
 """Read-only, isolated account-owned review experiment; not application-wide auth."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import logging
@@ -8,16 +9,18 @@ import os
 import re
 import sqlite3
 import time
+import uuid
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
 from app.api.schemas import AiFindingStatusRequest
+from pydantic import BaseModel
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
-from app.api.routes_local_accounts import _error, _guard, _token
+from app.api.routes_local_accounts import _database_path, _error, _guard, _token
 from app.services.account_store import AccountStore, AuthenticationError, AuthorizationError, _token_digest
 from app.services.evidence import (
     _QUOTE_TRIM,
@@ -833,3 +836,214 @@ def set_owned_ai_finding_status(review_id: str, body: AiFindingStatusRequest,
             raise HTTPException(503, "账户数据库暂不可用") from exc
         finally:
             conn.close()
+
+
+# ---------- 第二批：本人追问（ask）——OwnedAskService 路由层 ----------
+
+class OwnedAskBody(BaseModel):
+    item_id: str
+    question: str
+    request_id: str = ""  # 客户端幂等键；缺省服务端生成
+
+
+_ASK_SERVICE = None
+
+
+def _ask_service():
+    """进程级单例：OwnedAskService 的在途注册表必须跨请求共享（幂等/清扫）。"""
+    global _ASK_SERVICE
+    if _ASK_SERVICE is None:
+        from app.services.owned_ask_service import OwnedAskService
+        from app.services.owned_review_store import OwnedReviewStore
+        from app.services.store import ReviewStore
+        accounts = AccountStore(_database_path())
+        _ASK_SERVICE = OwnedAskService(OwnedReviewStore(accounts, ReviewStore(str(accounts.path))))
+    return _ASK_SERVICE
+
+
+def _csrf_or_403(request: Request, path: Path, token: str) -> None:
+    """写语义路由的会话+CSRF 前置（服务层 mutate 只管 owner/TTL，CSRF 归 HTTP 层）。"""
+    csrf = request.headers.get("x-csrf-token", "")
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        try:
+            AccountStore._session(conn, token)  # 会话有效性（active/受限密码/TTL）
+            session = conn.execute(
+                "SELECT csrf_token FROM account_sessions WHERE token_hash=?",
+                (_token_digest(token),)).fetchone()
+            if (not session or not re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf)
+                    or not hmac.compare_digest(csrf, session["csrf_token"])):
+                raise AuthorizationError("请求验证失败")
+        except (AuthenticationError, AuthorizationError) as exc:
+            raise _error(exc) from exc
+    finally:
+        conn.close()
+
+
+@router.post("/{review_id}/ask")
+def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
+    """本人追问（第二批；codex 任务书：同一检查项追问并回看历史）。
+
+    全部资格门/幂等/上下文指纹/隔离在 OwnedAskService（T1/responder/T2）；
+    路由只做 HTTP 边界：CSRF 前置、responder 注入（共享 llm_ask 真实实现，
+    与生产模型通道同源）、错误码映射。turn 持久化在 owner 行内 ask_thread
+    （零新 schema）；跨账号（含管理员）一律 not_found。"""
+    from app.services.owned_ask_service import AskRequestContext, OwnedAskError
+
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1":
+        raise HTTPException(404, "本机账户试验未开启")
+    try:
+        path = _guard(request, write=True)  # 写语义：来源校验全套（Origin/host/代理头）
+    except OSError as exc:
+        raise HTTPException(503, "账户数据库不可用") from exc
+    token = _token(request)
+    _csrf_or_403(request, path, token)
+    service = _ask_service()
+
+    rid_request = (body.request_id or "").strip() or uuid.uuid4().hex
+
+    def responder(context: AskRequestContext) -> dict:
+        # 外发闸（codex 复核轮8 组1）：①显式预算（默认 0=不得真实外发）
+        # ②call-time 会话复核（撤权/登出零调用）③调用账本 reserve/settle。
+        # 指纹为服务端计算摘要（不收客户端原文）。任何拒绝都零调用零扣额。
+        from contextlib import closing as _closing
+        from app.services import llm_ask as llm_ask_module, llm_call_log, stance as stance_service
+        from app.services.owned_ask_attempts import (
+            OwnedAskAttempts,
+            OwnedAskLedgerError,
+            configured_ask_outbound_budget,
+        )
+        budget = configured_ask_outbound_budget()
+        if budget <= 0:
+            return {"ok": False}
+        gate_accounts = AccountStore(path)
+        ledger = OwnedAskAttempts(gate_accounts, ttl_seconds=review_store.ttl_seconds)
+        try:
+            with _closing(gate_accounts._connect()) as conn:
+                conn.execute("BEGIN")
+                AccountStore._session(conn, token)  # call-time 撤权/登出复核
+        except (AuthenticationError, AuthorizationError, sqlite3.Error):
+            return {"ok": False}  # 会话已失效：零调用
+        try:
+            used = len(ledger.get_attempts(token, review_id, limit=200))
+        except OwnedAskLedgerError:
+            return {"ok": False}
+        if used >= budget:
+            return {"ok": False}  # 预算为零或耗尽：零调用
+        fingerprint = "qh-" + hashlib.sha256(json.dumps(
+            {"review_id": review_id, "item_id": context.item.get("id") or "",
+             "question": context.question}, ensure_ascii=False, sort_keys=True,
+        ).encode("utf-8")).hexdigest()[:16]
+        try:
+            reserved = ledger.reserve(token, review_id, request_id=rid_request,
+                                      fingerprint=fingerprint)
+        except OwnedAskLedgerError:
+            return {"ok": False}  # 幂等冲突/会话失效：零调用（不与 T1 幂等叠加报错）
+        if reserved.get("status") != "reserved":
+            return {"ok": False}
+        try:
+            with llm_call_log.record_node(
+                "ask", review_id,
+                prompt_version=llm_ask_module.PROMPT_VERSION,
+                trace_id=llm_call_log.new_call_id(),
+            ):
+                result = llm_ask_module.ask_about_item(
+                    question=context.question,
+                    item=context.item,
+                    contract_text=context.contract_text,
+                    policies=context.policies,
+                    clause_context=context.clause_context,
+                    category=context.category,
+                    stance=context.stance,
+                    stance_label=stance_service.stance_label(context.category, context.stance),
+                    history=context.history,
+                    skip_status_gate=context.skip_status_gate,
+                    remediation_draft=context.remediation_draft or None,
+                )
+        except Exception:
+            try:
+                ledger.settle(token, review_id, rid_request, reserved["attempt_id"],
+                              reserved["secret"], outcome="failed")
+            except OwnedAskLedgerError:
+                pass  # 撤权/过期拒绝结算 → pending 留待收口 unknown（不推断发送）
+            raise
+        try:
+            ledger.settle(token, review_id, rid_request, reserved["attempt_id"],
+                          reserved["secret"],
+                          outcome="success" if result.get("ok") else "failed")
+        except OwnedAskLedgerError:
+            pass  # 结算被拒（撤权/过期）：pending 留待收口，不影响本轮返回
+        return result
+
+    try:
+        out = service.begin_ask(token, review_id, item_id=body.item_id,
+                                question=body.question,
+                                request_id=rid_request, responder=responder)
+    except OwnedAskError as exc:
+        status = {"not_found": 404, "invalid": 422, "cap": 409,
+                  "conflict": 409, "unauthorized": 401}.get(exc.code, 503)
+        detail = str(exc) if exc.code != "unauthorized" else "会话已失效，请重新登录"
+        raise HTTPException(status, detail) from exc
+    headers = {"Cache-Control": "no-store"}
+    if out.get("status") == "unresolved":
+        return JSONResponse({"ok": False, "unresolved": True,
+                             "turn_no": out.get("turn_no"),
+                             "item_id": out.get("item_id"),
+                             "item_name": out.get("item_name"),
+                             "error": out.get("error")}, headers=headers)
+    return JSONResponse({"ok": out["status"] in ("completed", "replayed"),
+                         "deduped": out.get("deduped", False),
+                         "status": out["status"],
+                         "turn_no": out.get("turn_no"),
+                         "item_id": out.get("item_id"),
+                         "item_name": out.get("item_name"),
+                         "answer": out.get("answer"),
+                         "raw_text": out.get("raw_text"),
+                         "error": out.get("error"),
+                         "quote_verified": out.get("quote_verified")}, headers=headers)
+
+
+@router.get("/{review_id}/ask/thread")
+def owned_ask_thread(review_id: str, request: Request):
+    """本人对话回看（刷新/历史回看恢复；claim_* 内部字段永不下发）。"""
+    from app.services.owned_ask_service import OwnedAskError
+
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1":
+        raise HTTPException(404, "本机账户试验未开启")
+    try:
+        path = _guard(request)
+    except OSError as exc:
+        raise HTTPException(503, "账户数据库不可用") from exc
+    token = _token(request)
+    # 纯读（codex 复核轮8 组2）：只读事务 + 结构校验；保守清扫只发生在
+    # 受控写入路径（追问 T1/T2），GET 不动行数据
+    from app.services.owned_ask_service import _thread_turns
+    conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=10)
+    conn.row_factory = sqlite3.Row
+    try:
+        conn.execute("PRAGMA query_only=ON")
+        conn.execute("BEGIN")
+        try:
+            actor = AccountStore._session(conn, token)
+            row = conn.execute(
+                "SELECT data FROM reviews WHERE id=? AND owner_user_id=?",
+                (review_id, actor["id"])).fetchone()
+            if row is None:
+                raise OwnedAskError("not_found", "审查记录不存在或已过期")
+            try:
+                _, turns = _thread_turns(json.loads(str(row["data"])))
+            except OwnedAskError as exc:
+                raise OwnedAskError("unavailable", "账户问答暂不可用") from exc
+        except (AuthenticationError, AuthorizationError) as exc:
+            raise _error(exc) from exc
+        except OwnedAskError as exc:
+            status = 404 if exc.code == "not_found" else 503
+            raise HTTPException(status, str(exc)) from exc
+    finally:
+        conn.close()
+    safe = [{k: v for k, v in turn.items() if not k.startswith("claim_")}
+            for turn in turns if isinstance(turn, dict)]
+    return JSONResponse({"turns": safe}, headers={"Cache-Control": "no-store"})
