@@ -112,6 +112,7 @@ _REQUESTS_DDL = (
     "CREATE TABLE IF NOT EXISTS owned_revision_requests ("
     "id TEXT PRIMARY KEY, review_id TEXT NOT NULL, owner_user_id TEXT NOT NULL,"
     " kind TEXT NOT NULL CHECK (kind IN ('revision','impact')),"
+    " item_id TEXT NOT NULL,"
     " request_id TEXT NOT NULL, fingerprint TEXT NOT NULL,"
     " outcome TEXT NOT NULL CHECK (outcome IN ('pending','success','failed','unknown')),"
     " created_at REAL NOT NULL, finished_at REAL,"
@@ -135,7 +136,8 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     # 补列（老账户库若带共享旧 schema）：document_version 逐行登记正文版别
     for table, column in (("revision_drafts", "document_version TEXT NOT NULL DEFAULT ''"),
                           ("selected_drafts", "document_version TEXT NOT NULL DEFAULT ''"),
-                          ("impact_reports", "document_version TEXT NOT NULL DEFAULT ''")):
+                          ("impact_reports", "document_version TEXT NOT NULL DEFAULT ''"),
+                          ("owned_revision_requests", "item_id TEXT NOT NULL DEFAULT ''")):
         cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
         if cols and column.split()[0] not in cols:
             try:
@@ -173,10 +175,15 @@ def _load_live_review(conn: sqlite3.Connection, actor_id: str,
     return data
 
 
-def _fingerprint(review_id: str, item_id: str, kind: str, stance: str = "") -> str:
+def _fingerprint(review_id: str, item_id: str, kind: str, stance: str = "",
+                 draft_id: str = "", document_version: str = "") -> str:
+    """请求指纹绑定四元组（codex 复核 74dffd4）：检查项+草案+选定版别+
+    正文版本——换对象复用同编号 = 指纹失配 → conflict 拒绝回放。"""
     return "rv-" + hashlib.sha256(json.dumps(
         {"review_id": review_id, "item_id": item_id, "kind": kind,
-         "stance": stance}, ensure_ascii=False, sort_keys=True,
+         "stance": stance, "draft_id": draft_id,
+         "document_version": document_version}, ensure_ascii=False,
+        sort_keys=True,
     ).encode("utf-8")).hexdigest()[:16]
 
 
@@ -191,8 +198,8 @@ def _quota_used(conn: sqlite3.Connection, review_id: str, owner_id: str,
 
 
 def _reserve_in_conn(conn: sqlite3.Connection, owner_id: str, review_id: str,
-                     kind: str, request_id: str, fingerprint: str,
-                     budget: int) -> dict:
+                     kind: str, item_id: str, request_id: str,
+                     fingerprint: str, budget: int) -> dict:
     """原子预留（须已在 BEGIN IMMEDIATE 事务内）——**回放优先于额度**
     （codex 轮 9 关账项同款）：同编号历史先行，只有新编号才查额度。
     返回 reserved / replay（同编号已留档终态，携带 detail）/ inflight /
@@ -224,10 +231,10 @@ def _reserve_in_conn(conn: sqlite3.Connection, owner_id: str, review_id: str,
     try:
         conn.execute(
             "INSERT INTO owned_revision_requests (id, review_id, owner_user_id,"
-            " kind, request_id, fingerprint, outcome, created_at, finished_at,"
-            " detail) VALUES (?,?,?,?,?,?,'pending',?,NULL,'')",
-            (attempt_id, review_id, owner_id, kind, rid_request, fingerprint,
-             time.time()))
+            " kind, item_id, request_id, fingerprint, outcome, created_at,"
+            " finished_at, detail) VALUES (?,?,?,?,?,?,?,'pending',?,NULL,'')",
+            (attempt_id, review_id, owner_id, kind, item_id, rid_request,
+             fingerprint, time.time()))
     except sqlite3.IntegrityError as exc:
         raise OwnedRevisionError("conflict", "该请求编号已在途，不能重复发起") from exc
     return {"status": "reserved", "attempt_id": attempt_id}
@@ -277,9 +284,11 @@ def generate_revision(accounts: AccountStore, token: str, review_id: str,
                 # 无 Key=调用必不发生：零扣额（D3 发送前拦截不占额度）
                 return {"status": "degraded", "reason": "no_llm_key",
                         "message": "修改建议生成未配置模型通道，暂不可用"}
+            current_dv = str(data.get("document_version") or "")
             reserved = _reserve_in_conn(
-                conn, actor["id"], review_id, "revision", request_id,
-                _fingerprint(review_id, item_id, "revision"), budget)
+                conn, actor["id"], review_id, "revision", item_id, request_id,
+                _fingerprint(review_id, item_id, "revision",
+                             document_version=current_dv), budget)
     except OwnedRevisionError:
         raise
     except (AuthenticationError, AuthorizationError) as exc:
@@ -297,7 +306,8 @@ def generate_revision(accounts: AccountStore, token: str, review_id: str,
                               reserved["outcome"], reserved["detail"])
 
     # 事务外：模型调用（prompt/解析/禁语复用共享内核，零改动）
-    document_version = str(data.get("document_version") or "")
+    # 记账重定向账户库（codex 复核：共享库零写入）
+    document_version = current_dv
     category_label = str(data.get("category_label") or "")
     trace_id = uuid.uuid4().hex[:16]
     system = revision_prompts.build_system()
@@ -305,10 +315,12 @@ def generate_revision(accounts: AccountStore, token: str, review_id: str,
     degraded: Optional[_Degraded] = None
     parsed: Optional[dict] = None
     try:
-        with llm_call_log.record_node(
-            "revision", review_id=review_id,
-            prompt_version=revision_prompts.PROMPT_VERSION, trace_id=trace_id,
-        ):
+        with llm_call_log.record_account_db(accounts.path), \
+                llm_call_log.record_node(
+                    "revision", review_id=review_id,
+                    prompt_version=revision_prompts.PROMPT_VERSION,
+                    trace_id=trace_id,
+                ):
             raw = _revision_llm_call(api_key, system, user)
         parsed = _parse_versions(raw)
         joined = json.dumps(parsed, ensure_ascii=False)
@@ -344,8 +356,21 @@ def generate_revision(accounts: AccountStore, token: str, review_id: str,
         with closing(accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = _session(conn, token)
-            _load_live_review(conn, actor["id"], review_id, ttl)  # 有效期核验
+            data2 = _load_live_review(conn, actor["id"], review_id, ttl)  # 有效期核验
             _ensure_schema(conn)
+            # 落库前复核业务状态（codex 复核 74dffd4）：条目资格在发送后
+            # 可能变化（AI 发现被撤回等）——变化则不落库，响应如实「未写入」
+            item_now = next((i for i in data2.get("items") or []
+                             if isinstance(i, dict) and i.get("id") == item_id), None)
+            if (item_now is None or item_now.get("status") != "需关注"
+                    or not (item_now.get("quote") or "").strip()):
+                _settle_in_conn(conn, actor["id"], review_id,
+                                reserved["attempt_id"], "failed",
+                                "item_changed_after_send")
+                return {"status": "degraded", "reason": "item_changed_after_send",
+                        "message": "生成期间该检查项状态已变化，结果未写入"
+                                   "（调用已发生，已计入额度）"}
+            current_dv_now = str(data2.get("document_version") or "")
             if degraded is not None or parsed is None:
                 _save_draft(conn, review_id, item_id, trace_id,
                             str(item.get("quote") or ""), {}, "degraded",
@@ -384,6 +409,9 @@ def generate_revision(accounts: AccountStore, token: str, review_id: str,
         raise OwnedRevisionError("unavailable", "修改建议暂不可用") from exc
     return {"status": "ok", "draft": payload, "draft_id": draft_id,
             "trace_id": trace_id, "document_version": document_version,
+            # 正文版本在生成期间被换：行仍绑生成时的版本（历史留档），
+            # 响应明确标记，不冒充现行版结论（codex 复核）
+            "version_changed": current_dv_now != document_version,
             "remaining": max(0, budget - used)}
 
 
@@ -589,8 +617,10 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                 return {"status": "degraded", "reason": "no_llm_key",
                         "message": "影响分析未配置模型通道，暂不可用"}
             reserved = _reserve_in_conn(
-                conn, actor["id"], review_id, "impact", request_id,
-                _fingerprint(review_id, item_id, "impact", sel_stance), budget)
+                conn, actor["id"], review_id, "impact", item_id, request_id,
+                _fingerprint(review_id, item_id, "impact", sel_stance,
+                             draft_id=draft_id,
+                             document_version=document_version), budget)
     except OwnedRevisionError:
         raise
     except sqlite3.Error as exc:
@@ -612,10 +642,12 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
     degraded: Optional[_Degraded] = None
     findings: Optional[list] = None
     try:
-        with llm_call_log.record_node(
-            "impact", review_id=review_id,
-            prompt_version=impact_prompts.PROMPT_VERSION, trace_id=trace_id,
-        ):
+        with llm_call_log.record_account_db(accounts.path), \
+                llm_call_log.record_node(
+                    "impact", review_id=review_id,
+                    prompt_version=impact_prompts.PROMPT_VERSION,
+                    trace_id=trace_id,
+                ):
             raw = _impact_llm_call(api_key, system, user)
         findings = _parse_findings(raw, len(excerpts))
     except httpx.TimeoutException:
@@ -641,8 +673,28 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
         with closing(accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = _session(conn, token)
-            _load_live_review(conn, actor["id"], review_id, ttl)
+            data3 = _load_live_review(conn, actor["id"], review_id, ttl)
             _ensure_schema(conn)
+            # 落库前复核（codex 复核 74dffd4）：条目资格+选定版别。
+            # 选定在分析期间被切换：行仍绑**当时的** (draft, stance, 版别)
+            # ——忠实记录分析对象留作历史，响应明确标记 selected_changed，
+            # 绝不冒充当前选定的结论（§6.5 约束 2）。
+            item_now = next((i for i in data3.get("items") or []
+                             if isinstance(i, dict) and i.get("id") == item_id), None)
+            selected_now = conn.execute(
+                "SELECT draft_id, stance FROM selected_drafts"
+                " WHERE review_id=? AND item_id=?", (review_id, item_id)).fetchone()
+            selected_changed = not (selected_now is not None
+                                    and selected_now["draft_id"] == draft_id
+                                    and selected_now["stance"] == sel_stance)
+            if (item_now is None or item_now.get("status") != "需关注"
+                    or not (item_now.get("quote") or "").strip()):
+                _settle_in_conn(conn, actor["id"], review_id,
+                                reserved["attempt_id"], "failed",
+                                "item_changed_after_send")
+                return {"status": "degraded", "reason": "item_changed_after_send",
+                        "message": "分析期间该检查项状态已变化，结果未写入"
+                                   "（调用已发生，已计入额度）"}
             if degraded is not None or findings is None:
                 reason = degraded.reason if degraded else "unknown"
                 _save_impact_in_conn(conn, review_id, item_id, draft_id,
@@ -672,6 +724,8 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
         raise OwnedRevisionError("unavailable", "影响分析暂不可用") from exc
     return {"status": "ok", "report": report, "trace_id": trace_id,
             "document_version": document_version,
+            "selected_changed": selected_changed,
+            "version_changed": str(data3.get("document_version") or "") != document_version,
             "remaining": max(0, budget - used)}
 
 
@@ -792,12 +846,14 @@ def revision_state(accounts: AccountStore, token: str, review_id: str,
             except sqlite3.OperationalError:
                 irow = None
             try:
+                # 请求历史按检查项筛选（codex 复核 74dffd4：A 项的请求
+                # 不得混入 B 项回看）；额度仍按合同汇总（查询见上）
                 req_rows = conn.execute(
                     "SELECT kind, request_id, outcome, detail, created_at,"
                     " finished_at FROM owned_revision_requests"
-                    " WHERE review_id=? AND owner_user_id=?"
+                    " WHERE review_id=? AND owner_user_id=? AND item_id=?"
                     " ORDER BY created_at DESC LIMIT 20",
-                    (review_id, actor["id"])).fetchall()
+                    (review_id, actor["id"], item_id)).fetchall()
             except sqlite3.OperationalError:
                 req_rows = []
             used_rev = used_imp = 0

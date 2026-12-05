@@ -435,3 +435,198 @@ def test_export_renders_revision_section(tmp_path, monkeypatch):
         assert "甲方应于验收后五日内支付货款" in body  # 选定的「平衡」版文本
         assert "牵连检查" in body and "付款期提前与违约条款衔接" in body
         assert "违约条款" in body  # item_name
+
+
+# ---------- codex 复核整改（74dffd4 五条）专项 ----------
+
+def test_calls_logged_to_account_db_shared_zero_write(tmp_path, monkeypatch):
+    """整改①：账户合同的模型调用记录只落账户库，共享库零写入。"""
+    import sqlite3
+    shared_path = tmp_path / "shared-store.sqlite"
+    monkeypatch.setenv("STORE_DB_PATH", str(shared_path))
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=2)
+
+    def stub(**kwargs):
+        # 桩内走真实记账出口（emit 在真实 chat_completion 内部触发），
+        # 落库目标由 record_account_db 上下文决定——端到端验证重定向
+        from app.services import llm_call_log
+        llm_call_log.emit(llm_call_log.LLMCallRecord(
+            call_id=llm_call_log.new_call_id(), node="revision",
+            provider="deepseek", model="deepseek-test", review_id=rid))
+        return _REV_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        r1 = a.post(f"/api/local-accounts/contracts/{rid}/revision",
+                    json={"item_id": "rule-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert r1["status"] == "ok"
+    # 共享库：零写入（连表都不该建）
+    sconn = sqlite3.connect(str(shared_path))
+    tables = {r[0] for r in sconn.execute(
+        "SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+    sconn.close()
+    assert "llm_calls" not in tables
+    # 账户库：revision 调用记录在场且关联本审查编号
+    with accounts._connect() as conn:
+        rows = conn.execute(
+            "SELECT node, review_id, outcome FROM llm_calls").fetchall()
+    assert any(r["node"] == "revision" and r["review_id"] == rid
+               and r["outcome"] == "success" for r in rows)
+
+
+def test_request_id_bound_to_item_draft_stance_version(tmp_path, monkeypatch):
+    """整改②：请求编号绑定四元组——换检查项/换草案复用同编号一律拒绝回放。"""
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=4,
+                                                    impact_budget=4)
+    mode = {"v": "revision"}
+
+    def stub(**kwargs):
+        return _REV_STUB_RAW if mode["v"] == "revision" else _IMPACT_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        r1 = a.post(f"{url}/revision", json={"item_id": "rule-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert r1["status"] == "ok"
+        # 同编号换检查项 → 指纹失配 → 409 拒绝（不回放 rule-1 的结果）
+        other = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq1"},
+                       headers={**ah, **_ORIGIN})
+        assert other.status_code == 409
+        # 影响分析：选定草案 A 分析后，换草案 B 复用同编号 → 409
+        r2 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq2"},
+                    headers={**ah, **_ORIGIN}).json()
+        r3 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq3"},
+                    headers={**ah, **_ORIGIN}).json()
+        a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                               "draft_id": r2["draft_id"],
+                                               "stance": "平衡"},
+               headers={**ah, **_ORIGIN})
+        mode["v"] = "impact"
+        im1 = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                            "draft_id": r2["draft_id"],
+                                            "request_id": "im1"},
+                     headers={**ah, **_ORIGIN}).json()
+        assert im1["status"] == "ok"
+        # 换选定草案（同版别「平衡」）后复用同编号 → 409 拒绝回放旧分析
+        a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                               "draft_id": r3["draft_id"],
+                                               "stance": "平衡"},
+               headers={**ah, **_ORIGIN})
+        im2 = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                            "draft_id": r3["draft_id"],
+                                            "request_id": "im1"},
+                     headers={**ah, **_ORIGIN})
+        assert im2.status_code == 409
+
+
+def test_landing_recheck_blocks_disabled_item(tmp_path, monkeypatch):
+    """整改③：生成途中撤回 AI 发现 → 落库前复核拒绝写入，调用已发生计入额度。"""
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=2)
+
+    def stub(**kwargs):
+        # 模型调用期间把 ai-1 改成非「需关注」（模拟撤回）
+        with accounts._connect() as conn:
+            data_raw = conn.execute("SELECT data FROM reviews WHERE id=?",
+                                    (rid,)).fetchone()[0]
+        data = json.loads(data_raw)
+        for it in data["items"]:
+            if it["id"] == "ai-1":
+                it["status"] = "已争议撤回"
+        with accounts._connect() as conn, conn:
+            conn.execute("UPDATE reviews SET data=? WHERE id=?",
+                         (json.dumps(data, ensure_ascii=False), rid))
+        return _REV_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        r = a.post(f"/api/local-accounts/contracts/{rid}/revision",
+                   json={"item_id": "ai-1", "request_id": "rqd"},
+                   headers={**ah, **_ORIGIN}).json()
+        assert r["status"] == "degraded" and r["reason"] == "item_changed_after_send"
+        assert "未写入" in r["message"]
+        with accounts._connect() as conn:
+            assert conn.execute("SELECT count(*) FROM revision_drafts").fetchone()[0] == 0
+        assert _ledger_rows(accounts) == {"rqd": "failed"}  # 调用已发生：占额度
+
+
+def test_landing_marks_selected_changed(tmp_path, monkeypatch):
+    """整改③：分析途中从「平衡」换「进取」→ 旧结果留作所选版别的历史，
+    响应明确标记 selected_changed；当前选定版回看不冒充有分析。"""
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=3,
+                                                    impact_budget=2)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        monkeypatch.setattr("app.services.llm_client.chat_completion",
+                            lambda **kw: _REV_STUB_RAW)
+        r1 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        r2 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq2"},
+                    headers={**ah, **_ORIGIN}).json()
+        a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                               "draft_id": r1["draft_id"],
+                                               "stance": "平衡"},
+               headers={**ah, **_ORIGIN})
+        # 分析调用期间换选定（平衡 → 进取/草案2）：挂在 stub 第一次 impact 调用内
+        switched = {"done": False}
+
+        def stub_switch(**kwargs):
+            if not switched["done"]:
+                switched["done"] = True
+                resp = a.post(f"{url}/revision/select",
+                              json={"item_id": "ai-1", "draft_id": r2["draft_id"],
+                                    "stance": "进取"},
+                              headers={**ah, **_ORIGIN})
+                assert resp.status_code == 200
+            return _IMPACT_STUB_RAW
+
+        import app.services.llm_client as _lc
+        monkeypatch.setattr(_lc, "chat_completion", stub_switch)
+        im = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                           "draft_id": r1["draft_id"],
+                                           "request_id": "im1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert im["status"] == "ok" and im.get("selected_changed") is True
+        # 回看：当前选定（进取/草案2）没有分析——impact 为 None（不冒充）
+        st = a.get(f"{url}/revision", params={"item_id": "ai-1"}, headers=ah).json()
+        assert st["selected"]["draft_id"] == r2["draft_id"]
+        assert st["impact"] is None
+        # 平衡版的历史分析仍在（绑定当时的 draft+stance）
+        with accounts._connect() as conn:
+            row = conn.execute(
+                "SELECT stance, draft_id FROM impact_reports").fetchone()
+        assert (row["stance"], row["draft_id"]) == ("平衡", r1["draft_id"])
+
+
+def test_state_requests_filtered_per_item(tmp_path, monkeypatch):
+    """整改④：请求历史按检查项筛选（A 项的请求不混入 B 项）；额度按合同汇总。"""
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=3)
+    monkeypatch.setattr("app.services.llm_client.chat_completion",
+                        lambda **kw: _REV_STUB_RAW)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        r1 = a.post(f"{url}/revision", json={"item_id": "rule-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert r1["status"] == "ok"
+        # rule-1 回看：有自己的请求历史
+        st_a = a.get(f"{url}/revision", params={"item_id": "rule-1"},
+                     headers=ah).json()
+        assert st_a["requests"]["revision"]["request_id"] == "rq1"
+        # ai-1 回看：零请求历史（A 项的不混入）
+        st_b = a.get(f"{url}/revision", params={"item_id": "ai-1"},
+                     headers=ah).json()
+        assert st_b["requests"] == {}
+        assert st_b["drafts"] == []
+        # 额度仍按合同汇总：ai-1 视角剩余 = 3-1
+        assert st_b["remaining"]["revision"] == 2

@@ -955,11 +955,13 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
             return {"ok": False}
         unconfirmed = False
         try:
-            with llm_call_log.record_node(
-                "ask", review_id,
-                prompt_version=llm_ask_module.PROMPT_VERSION,
-                trace_id=llm_call_log.new_call_id(),
-            ):
+            # 记账重定向账户库（codex 复核：账户合同调用记录共享库零写入）
+            with llm_call_log.record_account_db(path), \
+                    llm_call_log.record_node(
+                        "ask", review_id,
+                        prompt_version=llm_ask_module.PROMPT_VERSION,
+                        trace_id=llm_call_log.new_call_id(),
+                    ):
                 result = llm_ask_module.ask_about_item(
                     question=context.question,
                     item=context.item,
