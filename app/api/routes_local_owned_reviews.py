@@ -644,9 +644,14 @@ def set_owned_ai_finding_status(review_id: str, body: AiFindingStatusRequest,
             if (not session or not re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf)
                     or not hmac.compare_digest(csrf, session["csrf_token"])):
                 raise AuthorizationError("请求验证失败")
+            # 有效期截断与读口同口径（codex 复核轮4：过期合同写口一律 404，
+            # 不得把确认状态写进已过期审查）
+            from app.services.store import _TTL_SECONDS
+            cutoff = time.time() - _TTL_SECONDS if _TTL_SECONDS > 0 else None
             row = conn.execute(
-                "SELECT data FROM reviews WHERE id=? AND owner_user_id=?",
-                (review_id, actor["id"])).fetchone()
+                "SELECT data FROM reviews WHERE id=? AND owner_user_id=? "
+                "AND (? IS NULL OR created_at>=?)",
+                (review_id, actor["id"], cutoff, cutoff)).fetchone()
             if row is None:
                 raise HTTPException(404, "审查记录不存在")
             try:

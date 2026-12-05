@@ -695,3 +695,57 @@ def test_owned_ai_finding_status_rejects_unanchored_viewpoint_confirm(tmp_path, 
         resp = a.post(f"/api/local-accounts/contracts/{rid}/ai-finding/status",
                       json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin}).json()
         assert resp["ok"] is False and "原文" in resp["error"]
+
+
+def test_expired_review_write_gated_and_export_body_matches_page(tmp_path, monkeypatch):
+    """codex 复核轮4：①合同过期后写口 404，审查行与状态表都不变；
+    ②导出正文核对——报告正文与刷新后的页面、数据库状态一致。"""
+    import io as _io
+    path = tmp_path / "ttl.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = "/api/local-accounts/contracts"
+        key = a.get(f"{url}/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        # 确认（有效期内）：物化 + 状态表落行
+        raw = a.post(f"{url}/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+        assert raw.status_code == 200, raw.text
+        with accounts._connect() as conn:
+            row_before = conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()[0]
+            status_before = conn.execute(
+                "SELECT status FROM ai_finding_status WHERE review_id=? AND finding_key=?",
+                (rid, key)).fetchone()
+        assert status_before is not None and status_before[0] == "confirmed"
+        # 导出正文核对：报告正文包含已确认发现的信息（与页面/数据库一致）
+        export = a.get(f"{url}/{rid}/export", headers=ah)
+        assert export.status_code == 200
+        from docx import Document as _Doc
+        doc = _Doc(_io.BytesIO(export.content))
+        body_text = "\n".join(p.text for p in doc.paragraphs) + "\n" + "\n".join(
+            cell.text for table in doc.tables for row in table.rows for cell in row.cells)
+        assert "付款周期缺失" in body_text  # 已确认发现的标题进正文（与页面同源）
+        # 合同过期（默认 TTL 24h：拨老 28h）→ 写口 404，行与状态表都不变
+        with accounts._connect() as conn:
+            conn.execute("UPDATE reviews SET created_at=? WHERE id=?",
+                         (time.time() - 1000000, rid))
+        expired = a.post(f"{url}/{rid}/ai-finding/status",
+                         json={"finding_key": key, "status": "disputed"}, headers={**ah, **origin})
+        assert expired.status_code == 404
+        # 详情同口径 404（过期对读写一致）
+        assert a.get(f"{url}/{rid}", headers=ah).status_code == 404
+        with accounts._connect() as conn:
+            assert conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()[0] == row_before
+            assert conn.execute(
+                "SELECT status FROM ai_finding_status WHERE review_id=? AND finding_key=?",
+                (rid, key)).fetchone()[0] == "confirmed"  # 状态表不被过期后请求触碰
