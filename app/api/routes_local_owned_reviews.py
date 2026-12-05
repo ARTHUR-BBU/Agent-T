@@ -17,7 +17,12 @@ from fastapi.responses import JSONResponse, Response
 
 from app.api.routes_local_accounts import _error, _guard, _token
 from app.services.account_store import AccountStore, AuthenticationError, AuthorizationError, _token_digest
-from app.services.evidence import _QUOTE_TRIM, _canon_for_compare, locate_quote_span
+from app.services.evidence import (
+    _QUOTE_TRIM,
+    _canon_for_compare,
+    _find_compressed_spans,
+    locate_quote_span,
+)
 from app.services.store import store as review_store
 
 router = APIRouter(prefix="/local-accounts/contracts")
@@ -97,10 +102,12 @@ def _blind_view(data):
         state, reason = "not_run", (skipped or "disabled")
     elif candidates:
         state, reason = "found", None
+    elif scorecard_reason in _MODEL_FAIL_REASONS:
+        # 降级原因优先（codex 复核轮3 组2）：incomplete_model_output 时引擎
+        # 保留参考分数（available=True）但补盲没跑完——不得判「已检查无命中」
+        state, reason = "failed", scorecard_reason
     elif scorecard_ok:
         state, reason = "empty", None
-    elif scorecard_reason in _MODEL_FAIL_REASONS:
-        state, reason = "failed", scorecard_reason
     else:
         # no_rule_results / 未知短路：模型未执行，如实判未运行
         state, reason = "not_run", (scorecard_reason or "not_attempted")
@@ -156,39 +163,13 @@ def _clause_heading(data, clause_id):
     return None
 
 
-def _locate_evidence(text, ref):
-    """证据定位（codex 组2：坐标必须指向真正的摘句，不能只查范围合法）。
-
-    - 有坐标：**先做内容校验**——text[start:end] 与摘句按引擎同口径规范化
-      （evidence._canon_for_compare）相等才采信；不实（错坐标/文档漂移）
-      一律弃用旧坐标，交引擎 locate_quote_span 重新定位；
-    - **坐标对得上也不自动升级 verified**（codex 复核轮2 组2）：原文票据
-      标了多处命中时，摘句在全文出现多次是客观事实——仍列全部候选位置
-      交用户核对，保留 ambiguous；
-    - 重新定位结论 verified=唯一命中；ambiguous=多处命中；missing=锚点缺失。
-    返回 (positions[(s,e)...], located_status)。"""
-    quote = str(ref.get("quote") or "")
-    start, end = ref.get("start"), ref.get("end")
+def _quote_occurrences(text, quote):
+    """规范化定位摘句全部命中（codex 复核轮3 组1）：精确命中 + 压缩匹配
+    （引擎 _find_compressed_spans 同款，忽略空白——「只差空格的另一处命中」
+    也要算数），返回去重后的真实区间。"""
     bare = (quote or "").strip().strip(_QUOTE_TRIM).strip()
-    if (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
-            and _canon_for_compare(text[start:end]) == _canon_for_compare(quote)):
-        # 坐标内容一致：再查唯一性——多处命中不升级 verified
-        occurrences = []
-        begin = 0
-        while len(occurrences) <= 50:
-            found = text.find(bare, begin) if bare else -1
-            if found < 0:
-                break
-            occurrences.append((found, found + len(bare)))
-            begin = found + 1
-        if len(occurrences) > 1:
-            return occurrences, "ambiguous"
-        return [(start, end)], "verified"
-    s, e, status = locate_quote_span(text or "", quote)
-    if status == "missing" or s is None or e is None:
-        return [], "missing"
-    if status == "ambiguous":
-        positions = []
+    positions = []
+    if bare:
         begin = 0
         while len(positions) <= 50:
             found = text.find(bare, begin)
@@ -196,7 +177,39 @@ def _locate_evidence(text, ref):
                 break
             positions.append((found, found + len(bare)))
             begin = found + 1
-        return (positions or [(s, e)]), "ambiguous"
+        compact = re.sub(r"\s+", "", bare.replace("…", "").replace("...", ""))
+        if len(compact) >= 6:
+            for span in _find_compressed_spans(text, compact):
+                if span not in positions:
+                    positions.append(span)
+    return positions
+
+
+def _locate_evidence(text, ref):
+    """证据定位（codex 组2：坐标必须指向真正的摘句，不能只查范围合法）。
+
+    - 有坐标：**先做内容校验**——text[start:end] 与摘句按引擎同口径规范化
+      （evidence._canon_for_compare）相等才采信；不实（错坐标/文档漂移）
+      一律弃用旧坐标，交引擎 locate_quote_span 重新定位；
+    - **坐标对得上也不自动升级 verified**：唯一性检查用规范化匹配（含空白
+      差异命中，复核轮3 组1）——摘句在全文出现多次是客观事实，保留
+      ambiguous 并列全部候选位置交用户核对；
+    - 重新定位结论 verified=唯一命中；ambiguous=多处命中；missing=锚点缺失。
+    返回 (positions[(s,e)...], located_status)。"""
+    quote = str(ref.get("quote") or "")
+    start, end = ref.get("start"), ref.get("end")
+    if (type(start) is int and type(end) is int and 0 <= start < end <= len(text)
+            and _canon_for_compare(text[start:end]) == _canon_for_compare(quote)):
+        # 坐标内容一致：再查唯一性（规范化匹配）——多处命中不升级 verified
+        occurrences = _quote_occurrences(text, quote)
+        if len(occurrences) > 1:
+            return occurrences, "ambiguous"
+        return [(start, end)], "verified"
+    s, e, status = locate_quote_span(text or "", quote)
+    if status == "missing" or s is None or e is None:
+        return [], "missing"
+    if status == "ambiguous":
+        return (_quote_occurrences(text, quote) or [(s, e)]), "ambiguous"
     return [(s, e)], "verified"
 
 

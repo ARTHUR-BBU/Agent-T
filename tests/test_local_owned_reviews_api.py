@@ -490,3 +490,61 @@ def test_verify_question_status_field_passes_through(tmp_path, monkeypatch):
         body = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()
         questions = body["ai"]["verify"]["questions"]
         assert questions[0]["status"] == "confirmed" and questions[1]["status"] == "pending"
+
+
+def test_whitespace_variant_second_hit_stays_ambiguous(tmp_path, monkeypatch):
+    """codex 复核轮3 组1：重复摘句只差空白时不得误报唯一定位——
+    唯一性检查用规范化匹配（压缩命中也算数），保留 ambiguous 并列候选。"""
+    path = tmp_path / "ws.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    tok = accounts.login("alice", "alice-password-123")
+    body = ("甲方应按约定支付货款。第二条：验收标准按国家标准执行。"
+            "中间隔一段。第三条：验收标准按 国家标准执行（排版多一个空格）。结尾。")
+    rid = owned.create(tok, filename="空白差异", status="done", text=body,
+                       document_version="dv-1",
+                       items=[{"id": "i1", "evidence": {
+                           "evidence_id": "ev-ws", "document_version": "dv-1",
+                           "quote": "验收标准按国家标准执行",
+                           "start": body.index("验收标准按国家标准执行"),
+                           "end": body.index("验收标准按国家标准执行") + len("验收标准按国家标准执行"),
+                           # 原票据已如实标注多处命中
+                           "verification": "ambiguous"}}])
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        got = a.get(f"/api/local-accounts/contracts/{rid}/evidence/context",
+                    params={"evidence_id": "ev-ws"}, headers=ah).json()
+        # 坐标处内容对得上也不升级 verified：规范化下两处命中
+        assert got["verification"] == "ambiguous" and got["ambiguous"] is True
+        assert len(got["snippets"]) == 2
+        for snippet in got["snippets"]:
+            # 每个候选位置去空白后都确实包含摘句
+            import re as _re
+            assert "验收标准按国家标准执行" in _re.sub(r"\s+", "", snippet["text"])
+
+
+def test_scorecard_degraded_incomplete_reason_beats_available(tmp_path, monkeypatch):
+    """codex 复核轮3 组2：引擎降级真实形状（scorecard.py postprocess 收尾）——
+    available=True 保留参考分数 + reason=incomplete_model_output。补盲视图必须
+    判 failed（模型没跑完），不得凭 available=True 判「已检查无命中」。"""
+    from app.api.routes_local_owned_reviews import _blind_view
+    # 引擎降级产物真实字段形状（postprocess 收尾 degrade_to_score_only + incomplete 标记）
+    degraded = {"scorecard": {"available": True, "total": 40, "tier": {"key": "b"},
+                              "summary": "规则结果汇总评分 40 分。", "segments": [],
+                              "caps_applied": [], "advisory_only": True,
+                              "incomplete": True, "reason": "incomplete_model_output"},
+                "blind_enabled": True, "blind_skipped_reason": None, "blind_candidates": []}
+    blind = _blind_view(degraded)
+    assert blind["state"] == "failed" and blind["reason"] == "incomplete_model_output"
+    # 对照：真出全量结果（reason 缺失）才允许 empty
+    complete = _blind_view({"scorecard": {"available": True, "total": 40, "reason": None},
+                            "blind_enabled": True, "blind_skipped_reason": None,
+                            "blind_candidates": []})
+    assert complete["state"] == "empty"
