@@ -352,7 +352,7 @@ def _load_owned_finding_statuses(conn: sqlite3.Connection,
 
 
 def _load_owned_row_text(request: Request,
-                         review_id: str) -> tuple[str, dict[str, str]]:
+                         review_id: str) -> tuple[str, dict[str, str], dict]:
     """阶段 A/C 共用的行取数：同一防护链在**同一只读事务**内取行原文与
     该 owner 账户库内的 AI 发现状态（同快照、同授权）。连接随返回/异常
     立即关闭（生命周期不跨阶段持有）。返回 (data 原文, 发现状态表)。"""
@@ -366,7 +366,10 @@ def _load_owned_row_text(request: Request,
             raise HTTPException(404, "审查记录不存在")
         data_text = str(row["data"])
         statuses = _load_owned_finding_statuses(conn, review_id)
-        return data_text, statuses
+        # 修订快照同一事务同取（§6.5 约束：Word 发送前复核同一份修订快照）
+        from app.services.owned_revision import load_revision_snapshot
+        revision_snapshot = load_revision_snapshot(conn, review_id)
+        return data_text, statuses, revision_snapshot
     finally:
         conn.close()
 
@@ -402,7 +405,7 @@ def export_owned_review(review_id: str, request: Request):
         raise HTTPException(404, "账户合同试验未开启")
     # 阶段 A：同快照取行原文 + owner 账户库内的 AI 发现状态
     try:
-        data_text, finding_statuses = _load_owned_row_text(request, review_id)
+        data_text, finding_statuses, revision_snapshot = _load_owned_row_text(request, review_id)
     except (AuthenticationError, AuthorizationError) as exc:
         raise _error(exc) from exc
     except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError) as exc:
@@ -462,8 +465,13 @@ def export_owned_review(review_id: str, request: Request):
         ]
         view["export_scope_note"] = data.get("export_scope_note") or (
             "报告只含本账户该次审查已读取并展示的内容；未读部分不写入结论"
-            "。账户模式试验暂不含修订历史章节。"
+            "。修订历史章节只含已选定草案与连带影响分析；与当前合同版别"
+            "不一致的历史记录如实标注。"
         )
+        # 修订章节（快照组装零库访问；全卷无修订活动 → [] → 整章不渲染，
+        # M4 报告字节契约不受影响）
+        from app.services.owned_revision import revision_section_entries
+        view["revision_section"] = revision_section_entries(data, revision_snapshot)
         docx_bytes = report_service.build_report_docx(view, warnings)
     except ImportError:
         raise HTTPException(status_code=503, detail="服务器未安装 python-docx，无法生成报告") from None
@@ -478,8 +486,9 @@ def export_owned_review(review_id: str, request: Request):
     # 人工确认/争议结论变化（confirmed→disputed）时，旧人工结论不得随
     # 旧快照发出（Codex 双审 P1）
     try:
-        final_text, final_statuses = _load_owned_row_text(request, review_id)
-        if final_text != data_text or final_statuses != finding_statuses:
+        final_text, final_statuses, final_revision = _load_owned_row_text(request, review_id)
+        if (final_text != data_text or final_statuses != finding_statuses
+                or final_revision != revision_snapshot):
             raise HTTPException(status_code=409, detail="审查内容已变化，请刷新后重新导出")
     except HTTPException:
         raise
@@ -1070,3 +1079,98 @@ def owned_ask_thread(review_id: str, request: Request):
     safe = [{k: v for k, v in turn.items() if not k.startswith("claim_")}
             for turn in turns if isinstance(turn, dict)]
     return JSONResponse({"turns": safe}, headers={"Cache-Control": "no-store"})
+
+
+# ---- 修改建议（revision）账户端点（设计稿 D1-D4 + §6.5；codex 放行施工） ----
+
+class OwnedRevisionBody(BaseModel):
+    item_id: str
+    draft_id: str = ""
+    stance: str = ""
+    request_id: str = ""
+
+
+def _revision_error(exc) -> HTTPException:
+    """OwnedRevisionError → HTTP 映射（str(exc)，不裸抛）。"""
+    mapping = {"not_found": 404, "unauthorized": 401, "invalid": 422,
+               "conflict": 409, "budget_exceeded": 409}
+    return HTTPException(mapping.get(exc.code, 503), str(exc))
+
+
+def _revision_gate(request: Request) -> tuple[Path, str, "AccountStore"]:
+    """写语义端点公共防护链：账户开关+写级 Origin+CSRF 前置。"""
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1":
+        raise HTTPException(404, "本机账户试验未开启")
+    try:
+        path = _guard(request, write=True)
+    except OSError as exc:
+        raise HTTPException(503, "账户数据库不可用") from exc
+    token = _token(request)
+    _csrf_or_403(request, path, token)
+    return path, token, AccountStore(path)
+
+
+@router.post("/{review_id}/revision")
+def owned_revision_generate(review_id: str, body: OwnedRevisionBody,
+                            request: Request):
+    """生成三版改写（D4 用户逐项触发；短事务①预留→事务外模型→短事务②落库）。"""
+    from app.services.owned_revision import OwnedRevisionError, generate_revision
+    path, token, accounts = _revision_gate(request)
+    rid_request = (body.request_id or "").strip() or uuid.uuid4().hex
+    try:
+        result = generate_revision(accounts, token, review_id, body.item_id,
+                                   rid_request, ttl=review_store.ttl_seconds)
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{review_id}/revision")
+def owned_revision_state(review_id: str, request: Request,
+                         item_id: str = Query(max_length=128)):
+    """聚合状态回看（刷新恢复；纯读零 AI 零扣额零 schema 变更）。"""
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1":
+        raise HTTPException(404, "本机账户试验未开启")
+    try:
+        path = _guard(request)
+    except OSError as exc:
+        raise HTTPException(503, "账户数据库不可用") from exc
+    from app.services.owned_revision import OwnedRevisionError, revision_state
+    token = _token(request)
+    try:
+        result = revision_state(AccountStore(path), token, review_id,
+                                item_id, ttl=review_store.ttl_seconds)
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{review_id}/revision/select")
+def owned_revision_select(review_id: str, body: OwnedRevisionBody,
+                          request: Request):
+    """选定草案的具体版别（D4：选定≠分析，两个动作）。"""
+    from app.services.owned_revision import OwnedRevisionError, select_draft
+    path, token, accounts = _revision_gate(request)
+    try:
+        result = select_draft(accounts, token, review_id, body.item_id,
+                              body.draft_id, body.stance,
+                              ttl=review_store.ttl_seconds)
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{review_id}/impact")
+def owned_impact_analyze(review_id: str, body: OwnedRevisionBody,
+                         request: Request):
+    """连带影响分析（D4：先选定版别，用户再点「分析影响」；显式 POST）。"""
+    from app.services.owned_revision import OwnedRevisionError, analyze_impact
+    path, token, accounts = _revision_gate(request)
+    rid_request = (body.request_id or "").strip() or uuid.uuid4().hex
+    try:
+        result = analyze_impact(accounts, token, review_id, body.item_id,
+                                body.draft_id, rid_request,
+                                ttl=review_store.ttl_seconds)
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})

@@ -23,6 +23,7 @@ from app.services.store import ReviewStore
 _RELATED_TABLES = (
     "ai_finding_status", "llm_calls", "remediation_calls", "impact_reports",
     "selected_drafts", "revision_drafts", "revision_budget",
+    "owned_revision_requests",
 )
 _COVERED_HOOKS = (
     ("app.services.revision", "_purge_hook"),
