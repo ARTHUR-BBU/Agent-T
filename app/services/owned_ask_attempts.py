@@ -205,7 +205,11 @@ class OwnedAskAttempts:
         （success/failed/pending/unknown 全部占额度——codex 复核轮9
         阻塞1：unknown 意味着调用可能已发出且计费，额度必须继续占用；
         同编号再发被既有 unknown 冲突拦截，换编号也被额度挡住）。
-        budget <= 0 或已用 >= budget → ``budget_exceeded``（零登记零调用）。"""
+        budget <= 0 或已用 >= budget → ``budget_exceeded``（零登记零调用）。
+        **回放优先于额度**（codex 复核轮9 关账项）：同编号历史先行——
+        最后一份额度被本编号的 unknown 用尽时，重发同编号仍回放「未确认」
+        语义（conflict → 上层如实标记 unconfirmed），不被额度墙拦成
+        「处理失败」；只有**新编号**才做额度检查。"""
         if type(budget) is not int or isinstance(budget, bool) or budget < 0:
             raise OwnedAskLedgerError("invalid", "外发额度配置无效")
         rid_request = self._clean_request_id(request_id)
@@ -218,15 +222,7 @@ class OwnedAskAttempts:
                 conn.execute("BEGIN IMMEDIATE")
                 actor = self.accounts._session(conn, token)
                 self._require_live_review(conn, actor["id"], review_id)
-                used = conn.execute(
-                    "SELECT count(*) FROM owned_ask_attempts "
-                    "WHERE review_id=? AND owner_user_id=? AND outcome IN "
-                    "('success','failed','pending','unknown')",
-                    (review_id, actor["id"])).fetchone()[0]
-                if budget <= 0 or used >= budget:
-                    raise OwnedAskLedgerError(
-                        "budget_exceeded",
-                        "问答外发额度已用尽（当前额度 %d，已用 %d）" % (budget, used))
+                # ① 同编号历史先行（回放语义）：幂等冲突判定不依赖剩余额度
                 prior = conn.execute(
                     "SELECT id, outcome, fingerprint FROM owned_ask_attempts "
                     "WHERE review_id=? AND request_id=? ORDER BY created_at DESC, id DESC",
@@ -243,6 +239,16 @@ class OwnedAskAttempts:
                     if row["outcome"] == "unknown":
                         raise OwnedAskLedgerError(
                             "conflict", "该请求存在结果未确定的历史调用，禁止重复预留")
+                # ② 只有新编号才做额度检查（全结局占额度，含 unknown）
+                used = conn.execute(
+                    "SELECT count(*) FROM owned_ask_attempts "
+                    "WHERE review_id=? AND owner_user_id=? AND outcome IN "
+                    "('success','failed','pending','unknown')",
+                    (review_id, actor["id"])).fetchone()[0]
+                if budget <= 0 or used >= budget:
+                    raise OwnedAskLedgerError(
+                        "budget_exceeded",
+                        "问答外发额度已用尽（当前额度 %d，已用 %d）" % (budget, used))
                 try:
                     conn.execute(
                         "INSERT INTO owned_ask_attempts (id,review_id,owner_user_id,session_hash,"

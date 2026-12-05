@@ -1175,7 +1175,7 @@ def test_ask_real_path_timeout_marks_unknown_once(tmp_path, monkeypatch):
     owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
     alice = accounts.login("alice", "alice-password-123")
     rid = _seed_observation_review(owned, alice)
-    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")
+    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "1")  # 最后一份额度（codex 补测场景）
     monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
     monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
     monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")

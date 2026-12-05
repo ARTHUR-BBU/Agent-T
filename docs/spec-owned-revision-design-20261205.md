@@ -40,13 +40,14 @@
 | `/contracts/{rid}/items/{iid}/revision` | POST | 生成三版草稿；body 带 `request_id`（幂等） |
 | `/contracts/{rid}/items/{iid}/revision` | GET | 回看该检查项历史草稿（含生成状态/未确认文案） |
 | `/contracts/{rid}/items/{iid}/revision/select` | POST | 选定一版（`draft_id`+stance），写 selected_drafts |
-| `/contracts/{rid}/items/{iid}/impact` | GET | 影响报告回看（按版别过滤渲染） |
+| `/contracts/{rid}/items/{iid}/impact` | POST | **显式触发**影响分析（D4：先选定版别，用户再点「分析影响」；body 带 `request_id` 幂等） |
+| `/contracts/{rid}/items/{iid}/impact` | GET | 影响报告回看（按版别过滤渲染，刷新只读） |
 
 错误映射沿用 ask：`OwnedAskError`（not_found/unavailable/conflict/budget_exceeded）→ HTTP 码，`str(exc)` 不裸抛。
 
 ## 5. 边界模板逐项（每条配反例测试）
 
-**a. 同事务授权闸**：生成调用与草稿落库同一写事务，事务内 `_session(token)` 复核——迟到回调（撤权/登出后）不能改写。反例：撤权后伪造回调断言拒绝。
+**a. 短事务边界（§6.5 约束 1）**：模型调用**不放数据库事务内**——调用前**短事务**①校验（会话/有效期/可改写判据）并原子预留额度；拿到结果后另起**短事务**②核验会话、有效期和选定状态，再落库。两段事务间不持锁等模型；迟到回调（撤权/登出后）在事务②被拒，不能改写。反例：撤权后伪造回调断言拒绝；分析期间过期断言事务②拒绝落库。
 
 **b. TTL 截断**：生成/回看/选定全部按 `review_store.ttl_seconds` 算 cutoff，落库前按当前时刻重算。过期合同四端点一律 404，不漏草稿。反例：代理时钟跨过期点（只挂写口模块命名空间），处理期间过期的草稿不得回看。
 
@@ -64,7 +65,7 @@
 
 反例：chat 层注入超时（保留调用层自身异常处理）→ 断言零草稿落库+账本严格 unknown+同编号重发零二次调用+回看如实未确认。
 
-**f. 版别四元组绑定（轮 8 指示）**：`impact_reports` 账户行绑定 `(owner, review, item, draft, document_version)` 五元组；生成与影响分析时读取审查单当前 `document_version` 写入行。**模型分析期间换版别 → 旧结果不挂新版本**：读侧按行内 `document_version` 与审查单当前版别比对——一致才标「现行」；不一致渲染为「历史记录（版别不一致）」，不冒充当前版别的结论。选定（selected_drafts）同样绑定版别，换版别后已选定记录降级为历史显示、需用户重新确认。
+**f. 版别四元组绑定（轮 8 指示 + §6.5 约束 2）**：`impact_reports` 账户行绑定 `(owner, review, item, draft, document_version)` 五元组；**分析和导出同时绑定合同正文版别与用户选定的草案版别**——生成与影响分析时读取审查单当前 `document_version` 写入行，同一草案的稳妥/平衡/进取三版逐版区分（选定、影响分析、导出都以「版」为单位）。**模型分析期间换版别 → 旧结果不挂新版本**：读侧按行内 `document_version` 与审查单当前版别比对——一致才标「现行」；不一致渲染为「历史记录（版别不一致）」，不冒充当前版别的结论。选定（selected_drafts）同样绑定版别，换版别后已选定记录降级为历史显示、需用户重新确认。
 
 **g. 导出正文核对（python-docx 三方一致）**：账户版导出纳入 `revision_report_section`（修订快照：选定草稿三版文案+影响分析+决定状态字面「已确认/已争议撤回」）。反例：python-docx 解析导出文件，行级断言与 API 读口、账户库状态表三方一致。
 
@@ -91,7 +92,7 @@
 ## 7. 测试计划摘要
 
 - 预算：并发双预留只成功一个（等价串行序列）；额度耗尽零调用零登记。
-- 超时：注入异常 → 零草稿 → 回看 failed 如实 → 同编号重放零二次调用。
+- 超时：chat 层注入超时（保留调用层自身异常处理）→ 零草稿 → 账本严格 **unknown**（非 failed，D3：已发出或可能已发出即占额度）→ 回看如实「未确认」→ 同编号重发零二次调用。
 - TTL：代理时钟跨过期点，四端点全 404。
 - 版别：生成后改 document_version → 读口标「历史（版别不一致）」不冒充现行。
 - 导出：python-docx 解析钉决定状态字面。
