@@ -548,3 +548,150 @@ def test_scorecard_degraded_incomplete_reason_beats_available(tmp_path, monkeypa
                             "blind_enabled": True, "blind_skipped_reason": None,
                             "blind_candidates": []})
     assert complete["state"] == "empty"
+
+
+def test_relocate_branch_also_sees_whitespace_variant_hits(tmp_path, monkeypatch):
+    """codex 第二批前置：无坐标旧票据重新定位也必须用规范化匹配——
+    空白差异的另一处命中不得漏（重新定位分支与坐标分支同一套匹配）。"""
+    path = tmp_path / "reloc.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    tok = accounts.login("alice", "alice-password-123")
+    body = ("开头。赔偿方案按合同约定执行。"
+            "中间隔开。补充条款：赔偿方案按 合同约定执行（多一个空格）。收尾。")
+    rid = owned.create(tok, filename="无坐标旧票据", status="done", text=body,
+                       document_version="dv-1",
+                       items=[{"id": "i1", "evidence": {
+                           # 旧票据：无坐标、verification 只标了 verified（历史误标）
+                           "evidence_id": "ev-old", "document_version": "dv-1",
+                           "quote": "赔偿方案按合同约定执行",
+                           "verification": "verified"}}])
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        got = a.get(f"/api/local-accounts/contracts/{rid}/evidence/context",
+                    params={"evidence_id": "ev-old"}, headers=ah).json()
+        # 重新定位用规范化匹配：空白差异命中也算，ambiguous + 两处候选
+        assert got["verification"] == "ambiguous" and got["ambiguous"] is True
+        assert len(got["snippets"]) == 2
+
+
+# ---------- 第二批：AI 发现状态写口（确认/争议/已阅） ----------
+
+_SEED_TEXT = "甲方应按约定支付货款。乙方应按期交付设备。"
+
+
+def _seed_observation_review(owned, token):
+    """带一条可物化观察（含原文引句）的审查单，返回 (rid, data)。"""
+    return owned.create(
+        token, filename="确认链合同", status="done", text=_SEED_TEXT,
+        document_version="dv-c1", completion="fully_complete",
+        items=[{"id": "rule-1", "name": "付款条款", "status": "需关注", "quote": "甲方应按约定支付货款"}],
+        quality={"available": True,
+                 "observations": [{"dimension": "consistency", "title": "付款周期缺失",
+                                   "comment": "未约定付款期限", "quote": "甲方应按约定支付货款",
+                                   "clause_id": None,
+                                   "evidence": {"evidence_id": "ev-c1", "document_version": "dv-c1",
+                                                "quote": "甲方应按约定支付货款",
+                                                "start": _SEED_TEXT.index("甲方应按约定支付货款"),
+                                                "end": _SEED_TEXT.index("甲方应按约定支付货款") + 11,
+                                                "verification": "verified", "parse_source": "quality"}}],
+                 "facts": [], "pending_questions": [], "disclaimer": "参谋不是裁判。"})
+
+
+def test_owned_ai_finding_status_confirm_materialize_and_three_way_consistency(tmp_path, monkeypatch):
+    path = tmp_path / "confirm.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    create_active_account(accounts, admin_token, "bobby", "乙", "bobby-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    bob = accounts.login("bobby", "bobby-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    url = "/api/local-accounts/contracts"
+    with client() as a, client() as b:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        bh = _capability_client_headers(b, "bobby", "bobby-password-123", origin)
+        # 从详情派生清单拿真实 finding_key（与页面同源）
+        finding = a.get(f"{url}/{rid}", headers=ah).json()["ai"]["findings"][0]
+        key = finding["finding_key"]
+        assert finding["status"] in ("pending", "viewed")
+        # 隔离：另一账号写口 404；无 CSRF 403
+        assert b.post(f"{url}/{rid}/ai-finding/status", json={"finding_key": key, "status": "confirmed"},
+                      headers={**bh, **origin}).status_code == 404
+        assert a.post(f"{url}/{rid}/ai-finding/status", json={"finding_key": key, "status": "confirmed"},
+                      headers=ah).status_code == 403
+        # 确认 → ok + 物化（写请求带 Origin：写路径要求来源与 host 匹配）
+        raw = a.post(f"{url}/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+        assert raw.status_code == 200, raw.text
+        resp = raw.json()
+        assert resp["ok"] is True and resp["materialized"] is True and resp["item_id"]
+        # ①详情回显 confirmed ②物化条目出现在 items ③状态表同库落行（三处一致之详情+表）
+        detail = a.get(f"{url}/{rid}", headers=ah).json()
+        assert detail["ai"]["findings"][0]["status"] == "confirmed"
+        assert any(i.get("finding_key") == key and i.get("tag_source") == "ai_finding"
+                   for i in detail["items"])
+        with accounts._connect() as conn:
+            row = conn.execute("SELECT status FROM ai_finding_status WHERE review_id=? AND finding_key=?",
+                               (rid, key)).fetchone()
+        assert row is not None and row[0] == "confirmed"
+        # ③导出仍 200（状态注入链读同一张表——codex 验收「刷新并重新导出」）
+        assert a.get(f"{url}/{rid}/export", headers=ah).status_code == 200
+        # 争议 → 物化条目撤回，状态表更新
+        resp = a.post(f"{url}/{rid}/ai-finding/status",
+                      json={"finding_key": key, "status": "disputed"}, headers={**ah, **origin}).json()
+        assert resp["ok"] is True
+        detail = a.get(f"{url}/{rid}", headers=ah).json()
+        item = next(i for i in detail["items"] if i.get("finding_key") == key)
+        assert item["status"] == "已争议撤回"
+        # 已阅（恢复）→ 状态表 viewed 盖回
+        resp = a.post(f"{url}/{rid}/ai-finding/status",
+                      json={"finding_key": key, "status": "viewed"}, headers={**ah, **origin}).json()
+        assert resp["ok"] is True
+        with accounts._connect() as conn:
+            assert conn.execute("SELECT status FROM ai_finding_status WHERE review_id=? AND finding_key=?",
+                                (rid, key)).fetchone()[0] == "viewed"
+        # Design B：规则条目档位全程未被改动
+        assert detail["items"][0]["id"] == "rule-1" and detail["items"][0]["status"] == "需关注"
+
+
+def test_owned_ai_finding_status_rejects_unanchored_viewpoint_confirm(tmp_path, monkeypatch):
+    """观点类发现无原文锚点 → 确认拒绝（同演示版物化判据）。"""
+    path = tmp_path / "unanchored.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    # impact 维度 = 观点类（fact_type=False），quote 不在正文中 = 无锚点
+    rid = owned.create(alice, filename="观点无锚", status="done", text=_SEED_TEXT,
+                       document_version="dv-1",
+                       quality={"available": True,
+                                "observations": [{"dimension": "impact", "title": "影响未知",
+                                                  "comment": "需要人工判断", "quote": "正文里没有这句话",
+                                                  "clause_id": None, "evidence": None}],
+                                "facts": [], "pending_questions": [], "disclaimer": ""})
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        key = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        resp = a.post(f"/api/local-accounts/contracts/{rid}/ai-finding/status",
+                      json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin}).json()
+        assert resp["ok"] is False and "原文" in resp["error"]

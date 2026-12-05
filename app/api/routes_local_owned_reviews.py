@@ -12,6 +12,8 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
+from app.api.schemas import AiFindingStatusRequest
+
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
 
@@ -208,9 +210,13 @@ def _locate_evidence(text, ref):
     s, e, status = locate_quote_span(text or "", quote)
     if status == "missing" or s is None or e is None:
         return [], "missing"
-    if status == "ambiguous":
-        return (_quote_occurrences(text, quote) or [(s, e)]), "ambiguous"
-    return [(s, e)], "verified"
+    # 引擎结论之后仍过同一套规范化唯一性复核（codex 第二批前置）：引擎对
+    # 无坐标票据只做精确匹配多命中判定，空白差异命中由规范化匹配补齐
+    positions = _quote_occurrences(text, quote)
+    if len(positions) > 1:
+        return positions, "ambiguous"
+    return ([(s, e)] if status == "verified" else (positions or [(s, e)])), \
+        ("ambiguous" if status == "ambiguous" else "verified")
 
 
 def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
@@ -593,3 +599,220 @@ def evidence_context(review_id: str, request: Request,
          "snippets": snippets, "ambiguous": ambiguous,
          "clause": clause, "document_version": doc_version},
         headers={"Cache-Control": "no-store"})
+
+
+# ---------- 第二批：本人 AI 发现状态写口（确认/争议/已阅） ----------
+
+@router.post("/{review_id}/ai-finding/status")
+def set_owned_ai_finding_status(review_id: str, body: AiFindingStatusRequest,
+                                request: Request):
+    """本人 AI 发现状态写口（第二批，codex 任务书：确认/争议/采纳）。
+
+    与演示版同一语义（复用 apply_confirmation/compose_decision/materialize
+    纯函数与同一物化判据），差异只在持久化边界：**状态表与审查行同在账户库**
+    ——决定链+状态表+检查项物化+证据索引重建单事务闭环（演示版跨两库分写）。
+    导出（_load_owned_finding_statuses）读同一张表：详情/导出/状态表三处一致。
+    并发纪律与演示版同源：全程 verify_service.lock_for(review_id)（review_id
+    全局唯一，与共享流无碰撞）。规则档位 Design B 校验照搬（items 不动）。"""
+    from app.services.verify import apply_confirmation, lock_for
+    from app.services.ai_findings import has_verified_anchor, materialize
+
+    if body.status not in ("viewed", "confirmed", "disputed"):
+        raise HTTPException(422, "非法状态")
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1":
+        raise HTTPException(404, "本机账户试验未开启")
+    try:
+        path = _guard(request, write=True)
+        if not path.is_file():
+            raise HTTPException(503, "账户数据库不可用")
+    except OSError as exc:
+        raise HTTPException(503, "账户数据库不可用") from exc
+    token = _token(request)
+    csrf = request.headers.get("x-csrf-token", "")
+    with lock_for(review_id):
+        try:
+            conn = sqlite3.connect(str(path), timeout=10)
+            conn.row_factory = sqlite3.Row  # _session 等复用代码需要 Row 行
+        except sqlite3.Error as exc:
+            raise HTTPException(503, "账户数据库暂不可用") from exc
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            actor = AccountStore._session(conn, token)
+            session = conn.execute(
+                "SELECT csrf_token FROM account_sessions WHERE token_hash=?",
+                (_token_digest(token),)).fetchone()
+            if (not session or not re.fullmatch(r"[A-Za-z0-9_-]{43}", csrf)
+                    or not hmac.compare_digest(csrf, session["csrf_token"])):
+                raise AuthorizationError("请求验证失败")
+            row = conn.execute(
+                "SELECT data FROM reviews WHERE id=? AND owner_user_id=?",
+                (review_id, actor["id"])).fetchone()
+            if row is None:
+                raise HTTPException(404, "审查记录不存在")
+            try:
+                data = json.loads(str(row["data"]))
+            except (ValueError, TypeError) as exc:
+                raise HTTPException(503, "审查数据结构无效") from exc
+            if not isinstance(data, dict) or data.get("status") != "done":
+                raise HTTPException(409, "审查尚未完成，暂不能操作")
+            if not isinstance(data.get("items"), list):
+                data["items"] = []
+
+            # 键解析与详情页同源：统一在 derive_claims_view 归一化视图上解析
+            from app.services.evidence import (
+                compose_decision,
+                derive_claims_view,
+                normalize_review_evidence,
+                rebuild_evidence_index,
+            )
+            norm_row, _w, _cw = derive_claims_view(data)
+            from app.services import ai_findings as ai_findings_service
+            finding = next(
+                (f for f in ai_findings_service.review_findings(norm_row).get("findings") or []
+                 if f["finding_key"] == body.finding_key), None)
+            if finding is None:
+                conn.rollback()
+                return JSONResponse({"ok": False, "error": "finding_not_found"},
+                                    headers={"Cache-Control": "no-store"})
+            anchored = (bool(finding.get("quote") or finding.get("clause_id"))
+                        if finding.get("fact_type")
+                        else has_verified_anchor(finding, norm_row))
+            if body.status == "confirmed" and not anchored:
+                conn.rollback()
+                return JSONResponse(
+                    {"ok": False, "error": "该发现无原文引句与坐标，不能作为清单条目（无原文依据）"},
+                    headers={"Cache-Control": "no-store"})
+
+            # 派生问题的确认/争议走决定链（B7-6b 老钱复议 1.1 同判据）
+            if (finding.get("question_id")
+                    and (finding.get("fact_type")
+                         or finding.get("quote") or finding.get("clause_id"))
+                    and body.status in ("confirmed", "disputed")):
+                try:
+                    updated = apply_confirmation(
+                        data.get("verify") or {},
+                        question_id=str(finding["question_id"]),
+                        choice="confirm" if body.status == "confirmed" else "dispute",
+                        human_note="",
+                    )
+                except KeyError:
+                    conn.rollback()
+                    return JSONResponse({"ok": False, "error": "问题不存在"},
+                                        headers={"Cache-Control": "no-store"})
+                except ValueError as exc:
+                    conn.rollback()
+                    return JSONResponse({"ok": False, "error": str(exc)},
+                                        headers={"Cache-Control": "no-store"})
+                status_snap = {str(i.get("id")): i.get("status")
+                               for i in data["items"] if isinstance(i, dict) and i.get("id")}
+                claim_view, _vw, _vcw = derive_claims_view({
+                    "text": data.get("text") or "",
+                    "document_version": data.get("document_version") or "",
+                    "rule_pack": data.get("rule_pack"),
+                    "items": data["items"],
+                    "verify": updated,
+                })
+                vq = next((q for q in (claim_view.get("verify") or {}).get("questions") or []
+                           if isinstance(q, dict) and q.get("id") == finding["question_id"]), None)
+                claim_id = (vq or {}).get("claim_id") or ""
+                if claim_id and isinstance(vq, dict):
+                    existing_decision = None
+                    u_note = u_quote = ""
+                    for q in updated.get("questions") or []:
+                        if isinstance(q, dict) and q.get("id") == finding["question_id"]:
+                            existing_decision = (q.get("decision")
+                                                 if isinstance(q.get("decision"), dict) else None)
+                            u_note = q.get("human_note") or ""
+                            u_quote = q.get("revised_quote") or ""
+                    from datetime import datetime, timezone
+                    decision = compose_decision(
+                        document_version=data.get("document_version") or "",
+                        claim_id=claim_id,
+                        claim_content_hash=vq.get("claim_content_hash") or "",
+                        evidence_ids=[r.get("evidence_id") for r in vq.get("evidence_refs") or []],
+                        decision_type="human_confirm" if body.status == "confirmed" else "human_dispute",
+                        choice=body.status,
+                        human_note=u_note,
+                        revised_quote=u_quote,
+                        decided_at=datetime.now(timezone.utc).isoformat(),
+                        existing=existing_decision,
+                    )
+                    for q in updated.get("questions") or []:
+                        if isinstance(q, dict) and q.get("id") == finding["question_id"]:
+                            q["decision"] = decision
+                # Design B：verify 更新不带 items（规则档位绝不动）
+                data["verify"] = updated
+                after_snap = {str(i.get("id")): i.get("status")
+                              for i in data["items"] if isinstance(i, dict) and i.get("id")}
+                if after_snap != status_snap:
+                    conn.rollback()
+                    logger.error("Design B violation on owned confirm review_id=%s", review_id)
+                    raise HTTPException(status_code=500, detail="内部错误：规则档位被意外改动")
+
+            # 检查项物化/停用/复活（B7-6b 老钱复议 1.1：物化判据=有无原文锚点）
+            items = list(data["items"])
+            existing_item = next((i for i in items if isinstance(i, dict)
+                                  and i.get("finding_key") == body.finding_key
+                                  and i.get("tag_source") == "ai_finding"), None)
+            item_id = (existing_item or {}).get("id")
+            if body.status == "confirmed" and (finding.get("fact_type") or anchored):
+                if existing_item is None:
+                    new_item = materialize(
+                        finding_key=body.finding_key,
+                        quote=(finding.get("quote") or "") if finding.get("fact_type")
+                        else "",
+                        evidence=finding.get("evidence"),
+                        clause_id=finding.get("clause_id") or "",
+                        note=finding.get("comment") or "",
+                        title=finding.get("title") or "")
+                    items.append(new_item)
+                    item_id = new_item["id"]
+                else:
+                    existing_item["status"] = "需关注"
+                data["items"] = items
+            elif body.status == "disputed" and existing_item is not None:
+                existing_item["status"] = "已争议撤回"
+                data["items"] = items
+
+            # 证据索引重建（行内缓存，可丢弃可重建；失败不影响状态落档）
+            try:
+                index = rebuild_evidence_index(normalize_review_evidence(data))
+                data["evidence_index"] = {"version": index.get("version", 1),
+                                          "by_span": index.get("by_span") or {}}
+            except Exception:  # noqa: BLE001
+                logger.exception("owned evidence_index rebuild failed review_id=%s", review_id)
+
+            conn.execute("UPDATE reviews SET data=? WHERE id=?",
+                         (json.dumps(data, ensure_ascii=False), review_id))
+            # 状态表（账户库——导出读同一张表，三处一致）
+            conn.execute(ai_findings_service._STATUS_DDL)
+            conn.execute(
+                "INSERT OR REPLACE INTO ai_finding_status"
+                " (review_id, finding_key, status, updated_at) VALUES (?,?,?,?)",
+                (review_id, body.finding_key, body.status, time.time()))
+            conn.commit()
+            return JSONResponse({"ok": True, "finding_status": body.status,
+                                 "item_id": item_id,
+                                 "materialized": bool(item_id and body.status == "confirmed"
+                                                      and (finding.get("fact_type") or anchored))},
+                                headers={"Cache-Control": "no-store"})
+        except (AuthenticationError, AuthorizationError) as exc:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            raise _error(exc) from exc
+        except HTTPException:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            raise
+        except (sqlite3.Error, OSError, ValueError, TypeError, AttributeError) as exc:
+            try:
+                conn.rollback()
+            except sqlite3.Error:
+                pass
+            raise HTTPException(503, "账户数据库暂不可用") from exc
+        finally:
+            conn.close()
