@@ -196,6 +196,68 @@ class OwnedAskAttempts:
                         "PRAGMA foreign_key_check(owned_ask_attempts)").fetchone() is not None):
                     raise RuntimeError("问答调用账本存在引用完整性违例，需要离线迁移")
 
+    def reserve_with_budget(self, token: str, review_id: str, *, request_id: str,
+                            fingerprint: str, budget: int) -> dict:
+        """原子预算预留（codex 复核轮9 组1）：额度检查与 pending 登记在
+        **同一写事务**内完成——并发同审查的两个请求由 BEGIN IMMEDIATE
+        串行化，第二个在事务内看到第一个的 pending 行，预算不会被并发
+        击穿。额度计数 = 该 owner 该审查**全部结局**的 SQL 全量 COUNT
+        （success/failed/pending 都占额度；unknown 不再新增——同编号
+        会被既有 unknown 冲突拦截，其他编号的 unknown 不返还额度，
+        由维护收口后按用户显式重试走 failed 重试通道）。
+        budget <= 0 或已用 >= budget → ``budget_exceeded``（零登记零调用）。"""
+        if type(budget) is not int or isinstance(budget, bool) or budget < 0:
+            raise OwnedAskLedgerError("invalid", "外发额度配置无效")
+        rid_request = self._clean_request_id(request_id)
+        fp = self._clean_fingerprint(fingerprint)
+        secret = secrets.token_urlsafe(32)
+        secret_hash = hashlib.sha256(secret.encode()).hexdigest()
+        attempt_id = uuid.uuid4().hex
+        try:
+            with closing(self.accounts._connect()) as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                actor = self.accounts._session(conn, token)
+                self._require_live_review(conn, actor["id"], review_id)
+                used = conn.execute(
+                    "SELECT count(*) FROM owned_ask_attempts "
+                    "WHERE review_id=? AND owner_user_id=? AND outcome IN "
+                    "('success','failed','pending')",
+                    (review_id, actor["id"])).fetchone()[0]
+                if budget <= 0 or used >= budget:
+                    raise OwnedAskLedgerError(
+                        "budget_exceeded",
+                        "问答外发额度已用尽（当前额度 %d，已用 %d）" % (budget, used))
+                prior = conn.execute(
+                    "SELECT id, outcome, fingerprint FROM owned_ask_attempts "
+                    "WHERE review_id=? AND request_id=? ORDER BY created_at DESC, id DESC",
+                    (review_id, rid_request)).fetchall()
+                for row in prior:
+                    if row["fingerprint"] != fp:
+                        raise OwnedAskLedgerError(
+                            "conflict", "该请求编号已绑定其他内容，不能改变指纹重新预留")
+                    if row["outcome"] == "pending":
+                        return {"status": "inflight", "attempt_id": row["id"]}
+                    if row["outcome"] == "success":
+                        raise OwnedAskLedgerError(
+                            "conflict", "该请求已有成功调用记录，不能重复预留")
+                    if row["outcome"] == "unknown":
+                        raise OwnedAskLedgerError(
+                            "conflict", "该请求存在结果未确定的历史调用，禁止重复预留")
+                try:
+                    conn.execute(
+                        "INSERT INTO owned_ask_attempts (id,review_id,owner_user_id,session_hash,"
+                        "request_id,fingerprint,secret_hash,outcome,created_at,finished_at,"
+                        "input_tokens,output_tokens) VALUES (?,?,?,?,?,?,?,'pending',?,NULL,NULL,NULL)",
+                        (attempt_id, review_id, actor["id"], _token_digest(token),
+                         rid_request, fp, secret_hash, time.time()))
+                except sqlite3.IntegrityError as exc:
+                    raise OwnedAskLedgerError("conflict", "该请求编号已在途，不能重复预留") from exc
+        except (AuthenticationError, AuthorizationError) as exc:
+            raise OwnedAskLedgerError("unauthorized", "会话已失效，请重新登录") from exc
+        except sqlite3.Error as exc:
+            raise OwnedAskLedgerError("unavailable", "问答调用账本暂不可用") from exc
+        return {"status": "reserved", "attempt_id": attempt_id, "secret": secret}
+
     @classmethod
     def create_reference_objects(cls, conn: sqlite3.Connection) -> None:
         """在任意连接上创建表+索引+标记行——**仅供迁移参考库**使用（参考

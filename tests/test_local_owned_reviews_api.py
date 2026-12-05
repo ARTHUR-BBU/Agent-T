@@ -1035,3 +1035,117 @@ def test_ask_wrong_origin_and_thread_readonly(tmp_path, monkeypatch):
         thread = a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
                        headers=ah).json()["turns"]
         assert len(thread) == 1 and thread[0]["state"] == "success"
+
+
+def test_ask_budget_atomic_under_double_reserve_and_timeout_unknown(tmp_path, monkeypatch):
+    """codex 复核轮9 组1+组3：①额度只剩 1 时原子预留不被并发击穿；
+    ②模型响应超时（异常）→ mark_unknown → 同编号重发被阻止（零二次调用）
+    → 用户如实看到「结果未确认」。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    from app.services.owned_ask_attempts import (
+        OwnedAskAttempts,
+        OwnedAskLedgerError,
+    )
+    path = tmp_path / "atomic.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "1")
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    # ① 原子预留：budget=1，两次串行 reserve_with_budget（同事务语义，
+    #    并发由 BEGIN IMMEDIATE 串行化——两次调用即并发双请求的等价序列）
+    ledger = OwnedAskAttempts(accounts, ttl_seconds=86400.0)
+    first = ledger.reserve_with_budget(alice, rid, request_id="a1",
+                                       fingerprint="qh-atomic0001", budget=1)
+    assert first["status"] == "reserved"
+    second = None
+    try:
+        ledger.reserve_with_budget(alice, rid, request_id="a2",
+                                   fingerprint="qh-atomic0002", budget=1)
+    except OwnedAskLedgerError as exc:
+        second = exc.code
+    assert second == "budget_exceeded"  # 额度不被并发/连续击穿
+    # ② 超时 → unknown → 同编号重发被阻 + 用户看到「未确认」
+    timeout_calls = []
+
+    def timeout_ask(**kwargs):
+        timeout_calls.append(kwargs.get("question"))
+        raise TimeoutError("模拟模型响应超时（测试注入，无网络）")
+
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setattr("app.services.llm_ask.ask_about_item", timeout_ask)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        key = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"/api/local-accounts/contracts/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+        assert raw.status_code == 200
+        item_id = raw.json()["item_id"]
+        monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")
+        resp1 = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                       json={"item_id": item_id, "question": "q-timeout", "request_id": "rt1"},
+                       headers={**ah, **origin}).json()
+        assert resp1["ok"] is False
+        assert "未确认" in (resp1.get("error") or "")  # 如实显示结果未确认
+        assert timeout_calls == ["q-timeout"]
+        # 同编号重发：账本 unknown 冲突 → gate 拦截 → 零二次调用
+        resp2 = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                       json={"item_id": item_id, "question": "q-timeout", "request_id": "rt1"},
+                       headers={**ah, **origin}).json()
+        assert resp2["ok"] is False and "未确认" in (resp2.get("error") or "")
+        assert timeout_calls == ["q-timeout"]  # 零二次调用
+        with accounts._connect() as conn:
+            rows = dict(conn.execute("SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
+        # rt1 严格 unknown（不是 failed）；① 段直接预留的 a1 保持 pending 不被推断改写
+        assert rows.get("rt1") == "unknown" and rows.get("a1") == "pending"
+
+
+def test_ask_thread_readonly_404_after_ttl(tmp_path, monkeypatch):
+    """codex 复核轮9 组2：过期合同的对话回看 404，不漏已保存对话。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "ttl-thread.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = owned.create(alice, filename="过期对话", status="done", text=_SEED_TEXT,
+                       document_version="dv-1",
+                       ask_thread={"turns": [{"turn_no": 1, "request_id": "rq-old",
+                                              "item_id": "rule-1", "item_name": "付款条款",
+                                              "state": "success", "question": "旧问题",
+                                              "created_at": 1.0, "answer": {"问题是啥": "旧答案"},
+                                              "raw_text": None, "error": None,
+                                              "quote_verified": None, "finished_at": 2.0,
+                                              "claim_instance": "i", "claim_op": "o",
+                                              "claim_hash": "h"}]})
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        # 有效期内可回看
+        thread = a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
+                       headers=ah).json()["turns"]
+        assert len(thread) == 1 and thread[0]["question"] == "旧问题"
+        # 详情同口径 200
+        assert a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).status_code == 200
+        # 过期（拨老 28h）→ 回看与详情一致 404，不漏已保存对话
+        import time as _t
+        with accounts._connect() as conn:
+            conn.execute("UPDATE reviews SET created_at=? WHERE id=?",
+                         (_t.time() - 1000000, rid))
+        assert a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
+                     headers=ah).status_code == 404
+        assert a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).status_code == 404

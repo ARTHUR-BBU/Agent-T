@@ -927,23 +927,24 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                 AccountStore._session(conn, token)  # call-time 撤权/登出复核
         except (AuthenticationError, AuthorizationError, sqlite3.Error):
             return {"ok": False}  # 会话已失效：零调用
-        try:
-            used = len(ledger.get_attempts(token, review_id, limit=200))
-        except OwnedAskLedgerError:
-            return {"ok": False}
-        if used >= budget:
-            return {"ok": False}  # 预算为零或耗尽：零调用
         fingerprint = "qh-" + hashlib.sha256(json.dumps(
             {"review_id": review_id, "item_id": context.item.get("id") or "",
              "question": context.question}, ensure_ascii=False, sort_keys=True,
         ).encode("utf-8")).hexdigest()[:16]
+        # 原子预算预留（codex 复核轮9 组1）：额度检查与登记同一写事务，
+        # 并发请求由 BEGIN IMMEDIATE 串行化——预算不被并发击穿
         try:
-            reserved = ledger.reserve(token, review_id, request_id=rid_request,
-                                      fingerprint=fingerprint)
-        except OwnedAskLedgerError:
-            return {"ok": False}  # 幂等冲突/会话失效：零调用（不与 T1 幂等叠加报错）
+            reserved = ledger.reserve_with_budget(token, review_id, request_id=rid_request,
+                                                  fingerprint=fingerprint, budget=budget)
+        except OwnedAskLedgerError as exc:
+            if exc.code == "conflict":
+                # 同编号存在未确定/已成功历史（codex 复核轮9 组3）：重发被阻止，
+                # 用户如实看到「结果未确认」而非诱导重试的「处理失败」
+                return {"ok": False, "unconfirmed": True}
+            return {"ok": False}  # budget_exceeded/会话失效：零调用零登记
         if reserved.get("status") != "reserved":
             return {"ok": False}
+        unconfirmed = False
         try:
             with llm_call_log.record_node(
                 "ask", review_id,
@@ -964,18 +965,23 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                     remediation_draft=context.remediation_draft or None,
                 )
         except Exception:
+            # 异常=发送结果无法确认（超时/连接中断后可能已送达）→ mark_unknown：
+            # 同编号阻止重复外发（codex 复核轮9 组3），向用户如实显示结果未确认
+            unconfirmed = True
             try:
-                ledger.settle(token, review_id, rid_request, reserved["attempt_id"],
-                              reserved["secret"], outcome="failed")
+                ledger.mark_unknown(token, review_id, rid_request,
+                                    reserved["attempt_id"], reserved["secret"])
             except OwnedAskLedgerError:
-                pass  # 撤权/过期拒绝结算 → pending 留待收口 unknown（不推断发送）
-            raise
+                pass  # 撤权/过期拒绝收口 → pending 留待 reconcile
+            result = {"ok": False, "unconfirmed": True}
         try:
             ledger.settle(token, review_id, rid_request, reserved["attempt_id"],
                           reserved["secret"],
                           outcome="success" if result.get("ok") else "failed")
         except OwnedAskLedgerError:
             pass  # 结算被拒（撤权/过期）：pending 留待收口，不影响本轮返回
+        if unconfirmed:
+            result["unconfirmed"] = True
         return result
 
     try:
@@ -1028,9 +1034,13 @@ def owned_ask_thread(review_id: str, request: Request):
         conn.execute("BEGIN")
         try:
             actor = AccountStore._session(conn, token)
+            # 有效期与详情同口径（codex 复核轮9 组2：过期合同回看 404，不漏对话）
+            ttl = review_store.ttl_seconds
+            cutoff = time.time() - ttl if ttl > 0 else None
             row = conn.execute(
-                "SELECT data FROM reviews WHERE id=? AND owner_user_id=?",
-                (review_id, actor["id"])).fetchone()
+                "SELECT data FROM reviews WHERE id=? AND owner_user_id=? "
+                "AND (? IS NULL OR created_at>=?)",
+                (review_id, actor["id"], cutoff, cutoff)).fetchone()
             if row is None:
                 raise OwnedAskError("not_found", "审查记录不存在或已过期")
             try:

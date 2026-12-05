@@ -385,7 +385,9 @@ class OwnedAskService:
             item_id_eff = outcome["item_id_eff"]
             try:
                 raw_result = responder(context)
-            except Exception:  # noqa: BLE001 — 内部异常转固定文案，不泄漏细节
+            except Exception:
+                import logging as _lg
+                _lg.getLogger("dbg").error("responder raised", exc_info=True)
                 raw_result = {"ok": False}
             normalized = self._normalize_result(raw_result)
             written = self._finalize(token, review_id, rid_request,
@@ -619,6 +621,12 @@ class OwnedAskService:
                 answer = cleaned
         raw = result.get("raw_text")
         raw = raw[:_RAW_LIMIT] if isinstance(raw, str) else None
+        if not ok and result.get("unconfirmed") is True:
+            # 外发结果无法确认（超时/发送是否发生不明）：如实「未确认」受控文案，
+            # 不用「处理失败，请重试」诱导重发（unknown 编号禁止重复外发）
+            return {"state": "failed", "answer": None, "raw_text": None,
+                    "error": "追问结果未确认（处理超时），请稍后在对话记录中查看",
+                    "quote_verified": None, "finished_at": time.time()}
         if not ok:
             # 失败统一安全文案：responder 的 error/raw_text 原文不落档
             return {"state": "failed", "answer": None, "raw_text": None,
