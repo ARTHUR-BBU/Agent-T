@@ -247,16 +247,21 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
             raise _Unconfirmed
         if retry_pending and retry_unconfirmed:
             # 显式另起一次：绑定操作编号并记入审查单（同一写事务）——
-            # 同一编号的重复提交只回看，不再调用（codex 复核 614bae1）
+            # 同一编号的重复提交只回看，不再调用（codex 复核 614bae1）。
+            # 已登记的操作编号**逐个保留**（清单，非单值）：旧编号在刷新、
+            # 重启或另一次重试之后仍只回放，不被新编号覆盖（codex 复核
+            # 97ebb95 阻塞1：单值存储被 B 覆盖 A 后，重发 A 会再次调用扣额）
             op = (retry_op or "").strip()
             if not op or len(op) > 128:
                 raise OwnedRevisionError(
                     "invalid", "重试须携带本次操作的编号（请刷新页面后重试）")
             ops = fresh.get("remediate_retry_ops")
             ops = dict(ops) if isinstance(ops, dict) else {}
-            if ops.get(item_id) == op:
-                raise _Unconfirmed  # 同一次提交的重发：只回看
-            ops[item_id] = op
+            used_ops = [o for o in (ops.get(item_id) or []) if isinstance(o, str)]
+            if op in used_ops:
+                raise _Unconfirmed  # 该编号的重发：只回看
+            used_ops.append(op)
+            ops[item_id] = used_ops[-20:]  # 只留最近 20 个，防审查单无限膨胀
             fresh["remediate_retry_ops"] = ops
             conn.execute(
                 "UPDATE reviews SET data=? WHERE id=? AND owner_user_id=?",

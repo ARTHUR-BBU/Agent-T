@@ -184,11 +184,16 @@ def note_call_started(guard: CallGuard, *,
 
     ``verify``（可选，账户模式使用）：在**登记的同一写事务内**执行发送前
     核验（codex 复核 614bae1：核验通过后、登记前的空隙会让撤权后的请求
-    仍然发出）。核验抛异常 → 整个事务回滚，本次调用不登记也不发出。"""
+    仍然发出）。本函数显式 ``BEGIN IMMEDIATE`` **先开写事务再核验**——
+    纯读的核验不会触发 SQLite 隐式事务，「先核验后 BEGIN」等于没锁
+    （codex 复核 97ebb95：实测 conn.in_transaction=False）。核验抛异常
+    → 整个事务回滚，本次调用不登记也不发出。"""
     _check_guard(guard, guard.review_id, guard.item_id)
     opener = connect if connect is not None else store_module.store._conn
     with closing(opener()) as conn, conn:
         if verify is not None:
+            if not conn.in_transaction:
+                conn.execute("BEGIN IMMEDIATE")
             verify(conn)
         cur = conn.execute(
             "UPDATE remediation_calls SET started_calls=started_calls+1 "

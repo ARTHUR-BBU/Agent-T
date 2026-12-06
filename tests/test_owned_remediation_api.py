@@ -686,7 +686,7 @@ def test_explicit_retry_bound_to_op_id_and_duplicate_replays(tmp_path, monkeypat
     新编号才是新尝试。"""
     import httpx
     accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=6)
-    mode = {"v": "timeout"}
+    mode = {"v": "ok"}  # payment 一次成功（只耗 1 次尝试），给 A/B 场景留尝试配额
     calls = []
 
     def net_stub(**kwargs):
@@ -700,33 +700,62 @@ def test_explicit_retry_bound_to_op_id_and_duplicate_replays(tmp_path, monkeypat
         ah = _login_headers(a)
         url = f"/api/local-accounts/contracts/{rid}/items/payment/remediate"
         first = a.post(url, headers={**ah, **_ORIGIN}).json()
-        assert first["unconfirmed"] is True and calls == [1]
-        # 显式重试不带操作编号 → 422（无法与重复提交区分，一律拒绝）
-        no_op = a.post(url, json={"retry_unconfirmed": True}, headers={**ah, **_ORIGIN})
-        assert no_op.status_code == 422 and calls == [1]
-        # 带编号 R1 重试：模型恢复 → 成功
-        mode["v"] = "ok"
-        r1 = a.post(url, json={"retry_unconfirmed": True, "request_id": "op-1"},
-                    headers={**ah, **_ORIGIN}).json()
-        assert r1["mode"] == "draft" and len(calls) == 2
-        # 完成后同一编号重发：缓存回放，零调用
+        assert first["mode"] == "draft" and calls == [1]
+        assert first["mode"] == "draft"  # 成功后重复请求命中缓存（断言见下）
+
+        # 完成后同一编号重发：条目已是 success，回放缓存草稿，零调用零登记
         dup = a.post(url, json={"retry_unconfirmed": True, "request_id": "op-1"},
                      headers={**ah, **_ORIGIN}).json()
-        assert dup["mode"] == "draft" and len(calls) == 2
-        assert _calls_rows(accounts)["payment"] == (2, 2, "success")
-        # 换一条目再走一次「重试后仍超时」：同一编号的重复提交只回看
+        assert dup["mode"] == "draft" and len(calls) == 1
+        assert _calls_rows(accounts)["payment"] == (1, 1, "success")
+        # 换一条目复现 codex 场景：重试 A → 重试 B → 重发 A。已登记的编号
+        # 逐个保留，A 不被 B 覆盖——重发 A 只回看，不再次调用扣额
         mode["v"] = "timeout"
         url2 = f"/api/local-accounts/contracts/{rid}/items/term/remediate"
         t1 = a.post(url2, headers={**ah, **_ORIGIN}).json()
-        assert t1["unconfirmed"] is True and len(calls) == 3
-        t2 = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-2"},
+        assert t1["unconfirmed"] is True and len(calls) == 2
+        # 显式重试不带操作编号 → 422（无法与重复提交区分，一律拒绝）
+        no_op = a.post(url2, json={"retry_unconfirmed": True}, headers={**ah, **_ORIGIN})
+        assert no_op.status_code == 422 and len(calls) == 2
+        ta = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-A"},
                     headers={**ah, **_ORIGIN}).json()
-        assert t2["unconfirmed"] is True and len(calls) == 4
-        dup2 = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-2"},
-                      headers={**ah, **_ORIGIN}).json()
-        assert dup2["unconfirmed"] is True and len(calls) == 4  # 同编号只回看
-        # 新编号才开新尝试（此时已到共享版每合同 4 次尝试硬上限——防线本身
-        # 由 test_remediate_boundaries 覆盖，这里不再构造第 5 次）
+        assert ta["unconfirmed"] is True and len(calls) == 3
+        tb = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-B"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert tb["unconfirmed"] is True and len(calls) == 4
+        # 重发 A：编号 A 已登记 → 只回看，零调用（97ebb95 阻塞1）
+        ra = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-A"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert ra["unconfirmed"] is True and len(calls) == 4
+        # 重发 B：同理只回看
+        rb = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-B"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert rb["unconfirmed"] is True and len(calls) == 4
+        assert _calls_rows(accounts)["term"] == (3, 3, "unconfirmed")
+
+
+def test_note_call_started_verifies_inside_write_txn(tmp_path, monkeypatch):
+    """结构断言（codex 复核 97ebb95 阻塞2）：核验收到的连接必须已在写
+    事务内（BEGIN IMMEDIATE 先于核验）——纯读核验不触发隐式事务，
+    「先核验后 BEGIN」等于没锁。"""
+    from app.services.remediation_budget import CallGuard, _create, note_call_started
+    path = tmp_path / "txn.sqlite"
+    accounts = AccountStore(path)
+    with accounts._connect() as conn, conn:
+        conn.execute("CREATE TABLE reviews (id TEXT PRIMARY KEY, created_at REAL, data TEXT)")
+        _create(conn)
+        conn.execute(
+            "INSERT INTO remediation_calls (review_id,item_id,attempts,reserved_calls,state,"
+            "lock_version,active_reserved,started_calls,generation_token)"
+            " VALUES (?,?,1,1,'processing',1,1,0,'g')", ("r1", "it1"))
+    seen = []
+    note_call_started(CallGuard("r1", "it1"), connect=accounts._connect,
+                      verify=lambda conn: seen.append(conn.in_transaction))
+    assert seen == [True]  # 核验发生在写事务内
+    with accounts._connect() as conn:
+        started = conn.execute(
+            "SELECT started_calls FROM remediation_calls").fetchone()[0]
+    assert started == 1  # 核验通过后登记照常完成
 
 
 def test_per_call_verify_rolls_back_registration(tmp_path, monkeypatch):
