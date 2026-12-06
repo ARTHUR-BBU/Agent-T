@@ -431,7 +431,7 @@ def ask_about_item(
         logger.exception("Ask LLM API error")
         return {"ok": False, "error": "智能解释服务暂时不可用，请稍后重试"}
 
-    parsed = _parse_structured(raw)
+    parsed, answer_structured = _parse_structured_ex(raw)
     if parsed and _is_rubber_stamp(parsed) and not is_opinion and remediation_draft is None:
         parsed["风险等级"] = parsed.get("风险等级") or "中"
         parsed["问题是啥"] = "该条已标为需关注，不能视为安全通过，请结合原文复核。"
@@ -487,6 +487,9 @@ def ask_about_item(
         "raw_text": "" if is_opinion or remediation_draft is not None else _scrub_banned_echo(raw or ""),
         "quote_verified": quote_ok,
         "evidence": evidence,
+        # 模型是否按约定 JSON 结构回答：False=非 JSON 文本兜底包装（账户端
+        # 据此按结构校验失败处理，codex 复核 ca7a49f；共享旧路径不读）
+        "answer_structured": answer_structured,
     }
 
 
@@ -701,6 +704,14 @@ def _chat_xai(
 
 
 def _parse_structured(raw: str) -> dict[str, Any]:
+    """兼容旧调用方（只取 dict）；结构化与否经 ``_parse_structured_ex``。"""
+    return _parse_structured_ex(raw)[0]
+
+
+def _parse_structured_ex(raw: str) -> tuple[dict[str, Any], bool]:
+    """返回 (回答对象, 是否按约定 JSON 结构解析成功)。
+    非 JSON 文本走旧兜底（整段塞进「问题是啥」——共享旧产品行为不变），
+    ``structured=False`` 供账户端按结构校验失败处理（codex 复核 ca7a49f）。"""
     text = raw.strip()
     fence = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", text)
     if fence:
@@ -708,7 +719,7 @@ def _parse_structured(raw: str) -> dict[str, Any]:
     try:
         obj = json.loads(text)
         if isinstance(obj, dict):
-            return {k: _coerce_ask_field(obj.get(k, "")) for k in OUTPUT_FIELDS}
+            return {k: _coerce_ask_field(obj.get(k, "")) for k in OUTPUT_FIELDS}, True
     except json.JSONDecodeError:
         pass
     return {
@@ -718,7 +729,7 @@ def _parse_structured(raw: str) -> dict[str, Any]:
         "问题是啥": _coerce_ask_field(raw),
         "建议怎么改": "",
         "还想问": "",
-    }
+    }, False
 
 
 def _is_rubber_stamp(parsed: dict[str, Any]) -> bool:

@@ -1028,6 +1028,14 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                 pass  # 撤权/过期拒绝收口 → pending 留待 reconcile
             result = {"ok": False, "unconfirmed": True}
         if not unconfirmed and isinstance(result, dict) \
+                and result.get("ok") is True \
+                and result.get("answer_structured") is False:
+            # 模型没有按约定 JSON 结构回答（非 JSON 兜底包装，codex 复核
+            # ca7a49f 裁决：账户端按结构校验失败处理）——如实「未获得有效
+            # 回答」；调用照常结算（ok=False → settle failed，已发生的调用
+            # 计入额度）
+            result = {"ok": False, "unusable": True}
+        if not unconfirmed and isinstance(result, dict) \
                 and result.get("ok") is True:
             answer_obj = result.get("answer")
             if isinstance(answer_obj, dict) and "quote_verified" in answer_obj:
@@ -1073,22 +1081,26 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                              "error": out.get("error")}, headers=headers)
     # ok 只代表「这次提问有了答案」：未确认的回放（同编号只回看）不算成功，
     # 否则前端会当成功分支吞掉、用户看不到「结果未确认」
-    return JSONResponse({"ok": out["status"] in ("completed", "replayed")
-                         and not out.get("unconfirmed"),
-                         "deduped": out.get("deduped", False),
-                         "status": out["status"],
-                         "turn_no": out.get("turn_no"),
-                         "item_id": out.get("item_id"),
-                         "item_name": out.get("item_name"),
-                         "answer": out.get("answer"),
-                         "raw_text": out.get("raw_text"),
-                         "error": out.get("error"),
-                         "quote_verified": out.get("quote_verified"),
-                         # 结构化结局（仅未确认/未发送带；前端据此判定，
-                         # 不靠文案匹配——588e0c2 复核后前端接线实测对齐）
-                         "unconfirmed": out.get("unconfirmed", False),
-                         "outcome": out.get("outcome"),
-                         "blocked_reason": out.get("blocked_reason")}, headers=headers)
+    payload = {"ok": out["status"] in ("completed", "replayed")
+               and not out.get("unconfirmed"),
+               "deduped": out.get("deduped", False),
+               "status": out["status"],
+               "turn_no": out.get("turn_no"),
+               "item_id": out.get("item_id"),
+               "item_name": out.get("item_name"),
+               "answer": out.get("answer"),
+               "raw_text": out.get("raw_text"),
+               "error": out.get("error"),
+               "quote_verified": out.get("quote_verified")}
+    # 结构化结局（仅未确认/未发送带，成功响应不带空键；前端据此判定，
+    # 不靠文案匹配——588e0c2 复核后前端接线实测对齐）
+    if out.get("unconfirmed"):
+        payload["unconfirmed"] = True
+    if out.get("outcome"):
+        payload["outcome"] = out["outcome"]
+    if out.get("blocked_reason"):
+        payload["blocked_reason"] = out["blocked_reason"]
+    return JSONResponse(payload, headers=headers)
 
 
 @router.get("/{review_id}/ask/thread")
@@ -1241,6 +1253,8 @@ class OwnedRemediateEditBody(BaseModel):
 class OwnedRemediateBody(BaseModel):
     # 用户显式另起一次（上一次结果未确认时）；缺省只回看该次状态、不重发
     retry_unconfirmed: bool = False
+    # 本次重试的操作编号（客户端为该次点击生成）：同一编号的重复提交只回看
+    request_id: str = Field(default="", max_length=128)
 
 
 class OwnedRemediateAdoptBody(BaseModel):
@@ -1267,7 +1281,8 @@ def owned_remediate_generate(review_id: str, item_id: str, request: Request,
     try:
         result = generate(accounts, token, review_id, item_id,
                           ttl=review_store.ttl_seconds,
-                          retry_unconfirmed=bool(body and body.retry_unconfirmed))
+                          retry_unconfirmed=bool(body and body.retry_unconfirmed),
+                          retry_op=(body.request_id if body else "") or "")
         # 输出走共享版同一 Schema 校验（与共享版响应契约一致）；
         # unconfirmed 是账户端专有标记（共享 Schema 之外），校验后补回
         unconfirmed = result.pop("unconfirmed", False) is True

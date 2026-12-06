@@ -178,11 +178,18 @@ def reserve(review_id: str, item_id: str, calls: int = 1, *, guard: CallGuard | 
 
 
 def note_call_started(guard: CallGuard, *,
-                      connect: Callable[[], sqlite3.Connection] | None = None) -> None:
-    """发起请求前持久记数；崩溃时把已发请求按可能计费保守计算。"""
+                      connect: Callable[[], sqlite3.Connection] | None = None,
+                      verify: Callable[[sqlite3.Connection], None] | None = None) -> None:
+    """发起请求前持久记数；崩溃时把已发请求按可能计费保守计算。
+
+    ``verify``（可选，账户模式使用）：在**登记的同一写事务内**执行发送前
+    核验（codex 复核 614bae1：核验通过后、登记前的空隙会让撤权后的请求
+    仍然发出）。核验抛异常 → 整个事务回滚，本次调用不登记也不发出。"""
     _check_guard(guard, guard.review_id, guard.item_id)
     opener = connect if connect is not None else store_module.store._conn
     with closing(opener()) as conn, conn:
+        if verify is not None:
+            verify(conn)
         cur = conn.execute(
             "UPDATE remediation_calls SET started_calls=started_calls+1 "
             "WHERE review_id=? AND item_id=? AND state='processing' AND lock_version=1 "

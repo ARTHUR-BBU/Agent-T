@@ -432,7 +432,7 @@
       mountPanels(reviewId);
       const panel = document.querySelector(`[data-role="${role}-panel"][data-item-id="${CSS.escape(key)}"]`);
       if (panel) { const input = panel.querySelector("textarea"); if (input) input.focus(); }
-    }, {"aria-expanded": "false"});
+    }, {"aria-expanded": String(expandedPanels.has(role + ":" + key))});
     button.dataset.role = "toggle"; button.dataset.panelRole = role; button.dataset.panelKey = key;
     return button;
   }
@@ -586,7 +586,7 @@
     msg.append(capEl("p", "owned-msg-about", about), capEl("p", "owned-msg-q", turn.question || ""));
     const answer = capEl("div", "owned-msg-ans");
     if (turn.state === "success" && turn.answer && typeof turn.answer === "object") {
-      answer.append(renderAnswer(turn.answer, turn.raw_text || "", turn.quote_verified !== false));
+      answer.append(renderAnswer(turn.answer, turn.raw_text || "", turn.quote_verified === true));
     } else if (turn.state === "processing") {
       answer.append(capEl("p", "owned-msg-state", "正在回答…"));
     } else if (turn.state === "failed") {
@@ -856,8 +856,16 @@
       card3.append(capEl("p", "owned-rev-line", "正在检查…"));
     } else if (!imp) {
       if (!pendingImpact && !held) {
-        card3.append(revButton("检查其他条款", "impact", reviewId, item, true),
-          capEl("p", "owned-rev-caption", `可用次数 ${remI}`));
+        if (enabled.impact === false) {
+          // 未开启（默认 0）：按钮不出，如实说明（codex 复核 ca7a49f：
+          // 未开启却显示可点击按钮会诱导无效操作）
+          card3.append(capEl("p", "owned-rev-caption", "检查次数未开启，请联系管理员"));
+        } else if (remI === 0) {
+          card3.append(capEl("p", "owned-rev-caption", "检查次数已用完"));
+        } else {
+          card3.append(revButton("检查其他条款", "impact", reviewId, item, true),
+            capEl("p", "owned-rev-caption", `可用次数 ${remI}`));
+        }
       }
     } else {
       const bound = imp.bound || {};

@@ -211,7 +211,7 @@ def test_demo_script_main_path_from_workspace_home(page, base_url,
     assert notice.is_visible(), "顶部试运行提示条必须可见"
     notice_text = notice.inner_text()
     assert "多人账户隔离仍在验收中，请暂勿上传真实合同" in notice_text
-    assert "「问答」与「修改建议」暂未开放" in notice_text
+    assert "问答与修改建议已开放试运行" in notice_text
 
     # 接口口径：工作台可用 + 不误称合同已隔离
     with urllib.request.urlopen(

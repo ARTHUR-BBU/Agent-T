@@ -1360,3 +1360,74 @@ def test_ask_outcome_flags_and_revision_enabled_field(tmp_path, monkeypatch):
         st = a.get(f"{url}/revision", params={"item_id": item_id}, headers=ah).json()
         assert st["enabled"] == {"revision": False, "impact": False}
         assert st["remaining"] == {"revision": 0, "impact": 0}
+
+
+def test_ask_stale_flags_cleared_and_non_json_unusable(tmp_path, monkeypatch):
+    """codex 复核 ca7a49f 返修：
+    ① 同编号先被拦截（outcome=not_sent）后成功 → 旧标记随新结局清除；
+    ② 模型非 JSON 回答（兜底包装）→ 结构校验失败「未获得有效回答」，
+       调用照常计额（settle failed）。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "flags2.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.delenv("OWNED_ASK_OUTBOUND_BUDGET", raising=False)  # 先未开启
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-fake")
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    mode = {"v": "nonjson"}
+    calls = []
+
+    def chat_stub(**kwargs):
+        calls.append(1)
+        if mode["v"] == "nonjson":
+            return "这不是 JSON，是一段普通文本回答。"  # 结构校验失败路径
+        return json.dumps({"风险等级": "中", "这条在查啥": "x",
+                           "原文在哪": "甲方应按约定支付货款", "问题是啥": "付款期限未约定",
+                           "建议怎么改": "补充付款期限", "改写稿": "", "还想问": ""},
+                          ensure_ascii=False)
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", chat_stub)
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = f"/api/local-accounts/contracts/{rid}"
+        key = a.get(url, headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        item_id = a.post(f"{url}/ai-finding/status",
+                         json={"finding_key": key, "status": "confirmed"},
+                         headers={**ah, **origin}).json()["item_id"]
+        # ① 同编号：先被未开启拦截（落档 not_sent）
+        r0 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "同一编号的问题",
+                                        "request_id": "same-1"}, headers={**ah, **origin}).json()
+        assert r0["outcome"] == "not_sent" and r0["blocked_reason"] == "not_enabled"
+        # 开启额度后，同编号重试 → 成功；旧的 not_sent 标记被清除
+        monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")
+        mode["v"] = "json"
+        r1 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "同一编号的问题",
+                                        "request_id": "same-1"}, headers={**ah, **origin}).json()
+        assert r1["status"] == "completed" and calls == [1]
+        assert "outcome" not in r1 and "blocked_reason" not in r1
+        thread = a.get(f"{url}/ask/thread", headers=ah).json()["turns"]
+        turn = next(t for t in thread if t["request_id"] == "same-1")
+        assert turn["state"] == "success" and "outcome" not in turn
+        # ② 非 JSON 回答：结构校验失败「未获得有效回答」，调用照常计额
+        mode["v"] = "nonjson"
+        r2 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "换个问法",
+                                        "request_id": "nj-1"}, headers={**ah, **origin}).json()
+        assert r2["ok"] is False and r2["status"] == "failed"
+        assert "未获得有效回答" in r2["error"]
+        assert len(calls) == 2  # 调用已发生
+        with accounts._connect() as conn:
+            outcomes = dict(conn.execute(
+                "SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
+        assert outcomes["nj-1"] == "failed"  # 照常结算（不冒充成功）
+        thread = a.get(f"{url}/ask/thread", headers=ah).json()["turns"]
+        turn2 = next(t for t in thread if t["request_id"] == "nj-1")
+        assert turn2["state"] == "failed" and "未获得有效回答" in turn2["error"]

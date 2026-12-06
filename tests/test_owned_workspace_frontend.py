@@ -16,7 +16,7 @@ from tests.test_frontend_e2e import base_url, desktop_page, pw_browser, _free_po
 
 _ADMIN = {"id": "admin", "username": "admin", "display_name": "管理员", "role": "admin", "must_change_password": False}
 _USER = {"id": "u1", "username": "alice", "display_name": "甲", "role": "user", "must_change_password": False}
-_FORMAL_NOTICE = "试运行提示：多人账户隔离仍在验收中，请暂勿上传真实合同；「问答」与「修改建议」暂未开放。"
+_FORMAL_NOTICE = "试运行提示：多人账户隔离仍在验收中，请暂勿上传真实合同。问答与修改建议已开放试运行。"
 _EMPTY_HISTORY_HINT = "还没有审查记录，上传第一份合同后会显示在这里。"
 
 
@@ -1242,7 +1242,7 @@ def test_revision_restores_drafts_selection_and_impact_after_reopen(desktop_page
     全量恢复，有记录的检查项自动展开；版别不一致、此前选定的结果、未覆盖、降级、
     请求未确认/处理中都如实标出，不冒充当前版别的结论。"""
     page = desktop_page
-    details = {f"r{i}": _detail(f"恢复合同{i}") for i in range(1, 9)}
+    details = {f"r{i}": _detail(f"恢复合同{i}") for i in range(1, 10)}
     api = _InteractionApi(details)
     api.revision.update({
         ("r1", "rule-1"): _state(
@@ -1272,6 +1272,9 @@ def test_revision_restores_drafts_selection_and_impact_after_reopen(desktop_page
         ("r6", "rule-1"): _state(remaining={"revision": 3, "impact": 3}),
         ("r7", "rule-1"): _state(enabled={"revision": False, "impact": False}),
         ("r8", "rule-1"): _state(enabled={"revision": True, "impact": True}),
+        ("r9", "rule-1"): _state(
+            drafts=[_draft("d1", is_selected=True, selected_stance="平衡")], selected=_SELECTED,
+            enabled={"revision": True, "impact": False}, remaining={"revision": 1, "impact": 0}),
     })
     open_ = _interaction_workspace(page, base_url, api)
 
@@ -1366,6 +1369,16 @@ def test_revision_restores_drafts_selection_and_impact_after_reopen(desktop_page
     _item_card(page).get_by_role("button", name="AI 修改建议").click()
     panel = _rev_panel(page)
     expect(panel).to_contain_text("本合同的生成次数已用完。")
+
+    # r9：已选定但影响分析未开启——可点按钮不出现，如实说明（未开启≠已用完）。
+    # 有记录的检查项打开时面板已自动展开，直接断言面板内容
+    open_("r9")
+    panel = _rev_panel(page)
+    expect(panel).to_contain_text("检查次数未开启，请联系管理员")
+    assert panel.get_by_role("button", name="检查其他条款").count() == 0
+    # 展开按钮的显示状态与面板实际状态一致（打开时已自动展开 → 显示「已展开」）
+    expect(_item_card(page).get_by_role("button", name="AI 修改建议")).to_have_attribute(
+        "aria-expanded", "true")
 
 
 def test_revision_select_and_impact_are_separate_user_actions(desktop_page, base_url):  # noqa: F811
@@ -1803,3 +1816,49 @@ def _docx_text(data: bytes) -> str:
     document = Document(io.BytesIO(data))
     return "\n".join(paragraph.text for paragraph in document.paragraphs) + "\n" + "\n".join(
         cell.text for table in document.tables for row in table.rows for cell in row.cells)
+
+
+def test_answer_without_quote_verified_flag_is_treated_unverified(desktop_page, base_url):  # noqa: F811
+    """核验标记缺失（旧数据/未带字段）一律按未核验：不展示原文摘句、
+    不出可复制改写稿（codex 复核 ca7a49f：只有明确 true 才算已核验）。"""
+    page = desktop_page
+    api = _InteractionApi({"r1": _detail("缺标记合同")})
+    turn = _turn(1, "success", "这个改写稿可信吗？", answer=_ANSWER)  # 不带 quote_verified
+    api.threads["r1"] = [turn]
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    panel = _item_card(page).locator("[data-role='ask-panel']")
+    expect(panel).to_be_visible()
+    text = panel.inner_text()
+    assert "未定位到原文" in text
+    assert "模型编的一句" not in text
+    assert panel.get_by_role("button", name="复制改写稿").count() == 0
+
+def test_probe_r9_seq_console(desktop_page, base_url):  # noqa: F811
+    import json as _json
+    page = desktop_page
+    page.on("pageerror", lambda e: print("PAGEERROR:", str(e)[:400]))
+    details = {f"r{i}": _detail(f"探针合同{i}") for i in range(1, 10)}
+    api = _InteractionApi(details)
+    api.revision.update({
+        ("r7", "rule-1"): _state(enabled={"revision": False, "impact": False}),
+        ("r8", "rule-1"): _state(enabled={"revision": True, "impact": True}),
+        ("r9", "rule-1"): _state(
+            drafts=[_draft("d1", is_selected=True, selected_stance="平衡")], selected=_SELECTED,
+            enabled={"revision": True, "impact": False}, remaining={"revision": 1, "impact": 0}),
+    })
+    page.route("**/api/local-accounts/**", api)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=_json.dumps({"categories": [
+            {"id": "procurement", "label": "采购合同",
+             "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}}]},
+            ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    page.locator(".owned-history-item").first.wait_for(timeout=15000)
+    for rid in ("r7", "r8", "r9"):
+        page.locator(f'.owned-history-item[data-review-id="{rid}"]').click()
+        page.locator("#detail-status").get_by_text("审查已完成").wait_for(timeout=15000)
+        page.wait_for_load_state("networkidle")
+        panels = page.locator('[data-role="rev-panel"]').count()
+        caps = page.locator('[data-role="rev-panel"]').first.inner_text()[:150] if panels else "（无面板）"
+        print(f"PROBE {rid}: panels={panels} first={caps}")

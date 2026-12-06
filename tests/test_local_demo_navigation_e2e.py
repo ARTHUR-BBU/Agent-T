@@ -268,7 +268,7 @@ def _fail(page, message: str):
 
 def test_homepage_is_owned_workspace_with_boundary_notice(page, base_url):
     """首页（演示全环境）= 账户工作台：登录表单可见 + 如实试运行提示
-    （隔离仍在验收、暂勿上传真实合同 / 问答与修改建议暂未开放）原文可见。"""
+    （隔离仍在验收、暂勿上传真实合同 / 问答与修改建议已开放试运行）原文可见。"""
     page.goto(base_url + "/")
     try:
         assert page.title() == "合同审查", "演示环境首页标题不再带「试用」字样"
@@ -279,8 +279,8 @@ def test_homepage_is_owned_workspace_with_boundary_notice(page, base_url):
         text = notice.inner_text()
         assert "多人账户隔离仍在验收中，请暂勿上传真实合同" in text, (
             "提示条必须如实保留「隔离仍在验收、暂勿上传真实合同」")
-        assert "「问答」与「修改建议」暂未开放" in text, (
-            "提示条必须如实保留「问答与修改建议暂未开放」")
+        assert "问答与修改建议已开放试运行" in text, (
+            "提示条必须如实保留「问答与修改建议已开放试运行」")
     except (AssertionError, PlaywrightTimeoutError) as exc:
         _fail(page, str(exc))
 

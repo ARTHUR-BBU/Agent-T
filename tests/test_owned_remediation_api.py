@@ -551,8 +551,9 @@ def test_timeout_marks_unconfirmed_and_repeat_only_replays(tmp_path, monkeypatch
         detail = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()
         assert detail["remediation_states"]["payment"] == "unconfirmed"
         assert detail["remediations"] is None
-        # 用户显式另起一次：新尝试；上一次未确认的调用仍占额度
-        retried = a.post(url, json={"retry_unconfirmed": True}, headers={**ah, **_ORIGIN})
+        # 用户显式另起一次（带操作编号）：新尝试；上一次未确认的调用仍占额度
+        retried = a.post(url, json={"retry_unconfirmed": True, "request_id": "retry-1"},
+                         headers={**ah, **_ORIGIN})
         assert retried.status_code == 200, retried.text
         assert retried.json()["mode"] == "draft" and "unconfirmed" not in retried.json()
         assert len(calls) == 2
@@ -676,3 +677,90 @@ def test_detail_and_export_never_expose_previous_record(tmp_path, monkeypatch):
         assert exported.status_code == 200
         text = "\n".join(p.text for p in Document(io.BytesIO(exported.content)).paragraphs)
         assert _DRAFT_TEXT not in text and "行动指引" in text
+
+
+# ---------- codex 复核 614bae1 返修：重试绑操作编号 + 逐次核验同事务 ----------
+
+def test_explicit_retry_bound_to_op_id_and_duplicate_replays(tmp_path, monkeypatch):
+    """显式重试须带操作编号：同一编号的重复提交只回看（不调用不登记），
+    新编号才是新尝试。"""
+    import httpx
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=6)
+    mode = {"v": "timeout"}
+    calls = []
+
+    def net_stub(**kwargs):
+        calls.append(1)
+        if mode["v"] == "timeout":
+            raise httpx.ReadTimeout("模拟超时")
+        return _DRAFT_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", net_stub)
+    with client() as a:
+        ah = _login_headers(a)
+        url = f"/api/local-accounts/contracts/{rid}/items/payment/remediate"
+        first = a.post(url, headers={**ah, **_ORIGIN}).json()
+        assert first["unconfirmed"] is True and calls == [1]
+        # 显式重试不带操作编号 → 422（无法与重复提交区分，一律拒绝）
+        no_op = a.post(url, json={"retry_unconfirmed": True}, headers={**ah, **_ORIGIN})
+        assert no_op.status_code == 422 and calls == [1]
+        # 带编号 R1 重试：模型恢复 → 成功
+        mode["v"] = "ok"
+        r1 = a.post(url, json={"retry_unconfirmed": True, "request_id": "op-1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert r1["mode"] == "draft" and len(calls) == 2
+        # 完成后同一编号重发：缓存回放，零调用
+        dup = a.post(url, json={"retry_unconfirmed": True, "request_id": "op-1"},
+                     headers={**ah, **_ORIGIN}).json()
+        assert dup["mode"] == "draft" and len(calls) == 2
+        assert _calls_rows(accounts)["payment"] == (2, 2, "success")
+        # 换一条目再走一次「重试后仍超时」：同一编号的重复提交只回看
+        mode["v"] = "timeout"
+        url2 = f"/api/local-accounts/contracts/{rid}/items/term/remediate"
+        t1 = a.post(url2, headers={**ah, **_ORIGIN}).json()
+        assert t1["unconfirmed"] is True and len(calls) == 3
+        t2 = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-2"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert t2["unconfirmed"] is True and len(calls) == 4
+        dup2 = a.post(url2, json={"retry_unconfirmed": True, "request_id": "op-2"},
+                      headers={**ah, **_ORIGIN}).json()
+        assert dup2["unconfirmed"] is True and len(calls) == 4  # 同编号只回看
+        # 新编号才开新尝试（此时已到共享版每合同 4 次尝试硬上限——防线本身
+        # 由 test_remediate_boundaries 覆盖，这里不再构造第 5 次）
+
+
+def test_per_call_verify_rolls_back_registration(tmp_path, monkeypatch):
+    """逐次核验与登记同一写事务：核验失败的那次调用，登记一并回滚
+    （started_calls 不含它）——撤权后不再出现「核验过了但登记也过了」
+    的空隙。"""
+    long_text = "合同条款内容。" * 1100
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=3, text=long_text,
+                                     name="verify-txn")
+    admin_token = accounts.login("admin", "testing-password-123")
+    with accounts._connect() as conn:
+        alice_id = conn.execute(
+            "SELECT id FROM account_users WHERE username='alice'").fetchone()[0]
+    calls = []
+    scan_raw = json.dumps({"found": False, "summary": "", "quotes": []})
+
+    def revoke_after_first(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            # 第一段照常发出；返回后（第二段的发送前核验之前）停用账户
+            accounts.set_active(admin_token, alice_id, False)
+        return scan_raw
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", revoke_after_first)
+    with client() as a:
+        ah = _login_headers(a)
+        res = a.post(f"/api/local-accounts/contracts/{rid}/items/payment/remediate",
+                     headers={**ah, **_ORIGIN})
+        assert res.status_code == 401
+    assert len(calls) == 1  # 后续段没有发出
+    with accounts._connect() as conn:
+        row = conn.execute(
+            "SELECT attempts, reserved_calls, started_calls, state FROM remediation_calls"
+            " WHERE item_id='payment'").fetchone()
+    # 已发出的 1 次保守计额；核验失败的第 2 次登记回滚（started_calls 停在 1）
+    assert (row["attempts"], row["reserved_calls"], row["started_calls"]) == (1, 3, 1)
+    assert row["state"] == "failed"

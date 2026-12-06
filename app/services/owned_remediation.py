@@ -166,11 +166,14 @@ def _result_response(item_id: str, item_name: str, result: dict) -> dict:
 # ---- 生成 ----
 
 def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
-             *, ttl: float, retry_unconfirmed: bool = False) -> dict:
+             *, ttl: float, retry_unconfirmed: bool = False,
+             retry_op: str = "") -> dict:
     """生成补充参考：负清单/保护领域只给行动指引（零模型）；其余先查
     「写在别处」，确缺失出中性示范草稿。按检查项缓存，重复请求不重调。
     上一次调用结果未确认（超时）时，重复提交只回看该状态；只有用户
-    显式带 ``retry_unconfirmed`` 才另起一次。"""
+    显式带 ``retry_unconfirmed`` 才另起一次——每次显式重试须绑定操作
+    编号 ``retry_op``（客户端为该次点击生成）：同一编号只回看，不再
+    调用（codex 复核 614bae1：同一次提交的网络重发不得重复扣额）。"""
     budget = remediation_call_budget_from_env()
     # 读事务：会话+本人+有效期+资格+缓存
     try:
@@ -238,9 +241,26 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
         state_row = conn.execute(
             "SELECT state FROM remediation_calls WHERE review_id=? AND item_id=?",
             (review_id, item_id)).fetchone()
-        if (state_row is not None and state_row["state"] == "unconfirmed"
-                and not retry_unconfirmed):
+        retry_pending = (state_row is not None
+                         and state_row["state"] == "unconfirmed")
+        if retry_pending and not retry_unconfirmed:
             raise _Unconfirmed
+        if retry_pending and retry_unconfirmed:
+            # 显式另起一次：绑定操作编号并记入审查单（同一写事务）——
+            # 同一编号的重复提交只回看，不再调用（codex 复核 614bae1）
+            op = (retry_op or "").strip()
+            if not op or len(op) > 128:
+                raise OwnedRevisionError(
+                    "invalid", "重试须携带本次操作的编号（请刷新页面后重试）")
+            ops = fresh.get("remediate_retry_ops")
+            ops = dict(ops) if isinstance(ops, dict) else {}
+            if ops.get(item_id) == op:
+                raise _Unconfirmed  # 同一次提交的重发：只回看
+            ops[item_id] = op
+            fresh["remediate_retry_ops"] = ops
+            conn.execute(
+                "UPDATE reviews SET data=? WHERE id=? AND owner_user_id=?",
+                (json.dumps(fresh, ensure_ascii=False), review_id, live_actor["id"]))
         live_item = _eligible_item(fresh, item_id)
         now_no_llm = (llm_remediate.is_negative_item(live_item)
                       or llm_remediate.needs_specialist(live_item, fresh.get("text") or ""))
@@ -296,23 +316,25 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
 
         def before_call() -> None:
             """逐次调用的发送前核验（codex 复核 b869441：分段补写在撤权后
-            不得继续发出）：每次发送前重新核验会话、有效期、正文与条目
-            资格，通过后才登记该次调用；不通过则中止，后续调用不再发出。"""
+            不得继续发出）：每次发送前核验会话、有效期、正文与条目资格，
+            **与该次调用的登记同一写事务**（codex 复核 614bae1：核验通过
+            后、登记前的空隙会让撤权后的请求仍然发出）；不通过则整体回滚，
+            该次调用不登记也不发出。"""
+            def verify(conn: sqlite3.Connection) -> None:
+                live_actor = _session(conn, token)
+                fresh = _load_live_review(conn, live_actor["id"], review_id, ttl)
+                _eligible_item(fresh, item_id)
+                if not _same_source(fresh, document_version, text):
+                    raise OwnedRevisionError(
+                        "conflict", "合同正文已变化，已停止后续调用，请刷新页面后重试")
             try:
-                with closing(connect()) as conn:
-                    conn.execute("BEGIN")
-                    live_actor = _session(conn, token)
-                    fresh = _load_live_review(conn, live_actor["id"], review_id, ttl)
-                    _eligible_item(fresh, item_id)
-                    if not _same_source(fresh, document_version, text):
-                        raise OwnedRevisionError(
-                            "conflict", "合同正文已变化，已停止后续调用，请刷新页面后重试")
+                remediation_budget.note_call_started(
+                    guard, connect=connect, verify=verify)
             except OwnedRevisionError as exc:
                 raise _SendBlocked(exc) from exc
             except sqlite3.Error as exc:
                 raise _SendBlocked(OwnedRevisionError(
                     "unavailable", "补充参考暂不可用")) from exc
-            remediation_budget.note_call_started(guard, connect=connect)
 
         # 事务外：模型调用（记账落账户库）
         seen = {}

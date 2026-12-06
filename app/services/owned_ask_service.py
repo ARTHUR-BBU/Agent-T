@@ -579,6 +579,14 @@ class OwnedAskService:
                     or entry.get("claim_hash") != fresh_hash):
                 raise _ContextDrift()  # 正文/note/草稿/statuses 等漂移
             turn.update(normalized)
+            # 结局标记随新结局整体覆盖：此前被拦截留下的 not_sent/blocked_reason
+            # 在这次真正成功后必须清除，否则历史仍显示「没有发送」（codex
+            # 复核 ca7a49f）
+            for flag in ("outcome", "blocked_reason"):
+                if flag in normalized:
+                    turn[flag] = normalized[flag]
+                else:
+                    turn.pop(flag, None)
 
         try:
             data = self.owned.mutate(token, review_id, write)
@@ -655,6 +663,14 @@ class OwnedAskService:
                     "error": _BLOCKED_MESSAGES[blocked], "quote_verified": None,
                     "finished_at": time.time(), "outcome": "not_sent",
                     "blocked_reason": blocked}
+        if not ok and result.get("unusable") is True:
+            # 模型没有按约定 JSON 结构回答（非 JSON 文本被兜底包装成回答，
+            # codex 复核 ca7a49f 裁决：按结构校验失败处理）——如实「未获得
+            # 有效回答」；调用已发生照常计额（settle 由 responder 按 ok=False 收口）
+            return {"state": "failed", "answer": None, "raw_text": None,
+                    "error": "未获得有效回答（模型没有按约定格式回答），请更换问法再试",
+                    "quote_verified": None, "finished_at": time.time(),
+                    "outcome": "unusable"}
         if not ok:
             # 失败统一安全文案：responder 的 error/raw_text 原文不落档
             return {"state": "failed", "answer": None, "raw_text": None,
