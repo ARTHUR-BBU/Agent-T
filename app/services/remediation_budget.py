@@ -9,7 +9,7 @@ import uuid
 from contextlib import closing
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
 from app.services import store as store_module
 
@@ -27,13 +27,17 @@ class CallGuard:
 
 
 @contextmanager
-def item_lock(review_id: str, item_id: str) -> Iterator[CallGuard | None]:
+def item_lock(review_id: str, item_id: str, *,
+              db_path: Path | None = None) -> Iterator[CallGuard | None]:
     """依托数据库同目录的固定数量条带锁，进程退出后操作系统自动释放。
 
     SQLite WAL 本就要求同机文件系统；锁不支持跨主机网络文件系统。
     条带发生碰撞时安全地返回忙，不会并发发送模型请求。
     """
-    db_path = Path(store_module.store._path).resolve()
+    # db_path 缺省=共享审查库；账户模式传入账户库路径——锁文件只落在该库
+    # 同目录，不在共享库目录创建任何文件
+    db_path = (db_path if db_path is not None
+               else Path(store_module.store._path)).resolve()
     directory = db_path.parent / (db_path.name + ".remediation-locks")
     directory.mkdir(parents=True, exist_ok=True)
     digest = hashlib.sha256((review_id + "\x00" + item_id).encode("utf-8")).digest()
@@ -104,19 +108,30 @@ def _create(conn: sqlite3.Connection) -> None:
     )
 
 
-def reserve(review_id: str, item_id: str, calls: int = 1, *, guard: CallGuard | None = None) -> str:
-    """跨线程/进程原子预留；孤儿任务仅在持有同一条带锁时识别。"""
+def reserve(review_id: str, item_id: str, calls: int = 1, *, guard: CallGuard | None = None,
+            connect: Callable[[], sqlite3.Connection] | None = None,
+            is_expired: Callable[[float], bool] | None = None,
+            precheck: Callable[[sqlite3.Connection], None] | None = None) -> str:
+    """跨线程/进程原子预留；孤儿任务仅在持有同一条带锁时识别。
+
+    ``connect``/``is_expired``/``precheck`` 缺省=共享审查库行为（账户模式
+    传入账户库连接、同源 TTL 判定与发送前核验）。``precheck`` 在预留的
+    **同一写事务内**、过期判定之后执行：抛异常即整体回滚——零登记零调用。"""
     if guard is not None:
         _check_guard(guard, review_id, item_id)
     if calls < 1 or calls > MAX_CALLS_PER_REVIEW:
         raise ValueError("补写模型调用预留量超出范围")
-    with closing(store_module.store._conn()) as conn:
+    opener = connect if connect is not None else store_module.store._conn
+    expired = is_expired if is_expired is not None else store_module.store._is_expired
+    with closing(opener()) as conn:
         conn.execute("BEGIN IMMEDIATE")
         _create(conn)
         review = conn.execute("SELECT created_at FROM reviews WHERE id=?", (review_id,)).fetchone()
-        if review is None or store_module.store._is_expired(review[0]):
+        if review is None or expired(review[0]):
             conn.commit()
             return "expired"
+        if precheck is not None:
+            precheck(conn)
         row = conn.execute(
             "SELECT state, lock_version, active_reserved, started_calls "
             "FROM remediation_calls WHERE review_id=? AND item_id=?",
@@ -162,10 +177,12 @@ def reserve(review_id: str, item_id: str, calls: int = 1, *, guard: CallGuard | 
         return "reserved"
 
 
-def note_call_started(guard: CallGuard) -> None:
+def note_call_started(guard: CallGuard, *,
+                      connect: Callable[[], sqlite3.Connection] | None = None) -> None:
     """发起请求前持久记数；崩溃时把已发请求按可能计费保守计算。"""
     _check_guard(guard, guard.review_id, guard.item_id)
-    with closing(store_module.store._conn()) as conn, conn:
+    opener = connect if connect is not None else store_module.store._conn
+    with closing(opener()) as conn, conn:
         cur = conn.execute(
             "UPDATE remediation_calls SET started_calls=started_calls+1 "
             "WHERE review_id=? AND item_id=? AND state='processing' AND lock_version=1 "
@@ -174,8 +191,10 @@ def note_call_started(guard: CallGuard) -> None:
             raise RuntimeError("补写调用没有有效预留")
 
 
-def finish(review_id: str, item_id: str, *, success: bool) -> None:
-    with closing(store_module.store._conn()) as conn, conn:
+def finish(review_id: str, item_id: str, *, success: bool,
+           connect: Callable[[], sqlite3.Connection] | None = None) -> None:
+    opener = connect if connect is not None else store_module.store._conn
+    with closing(opener()) as conn, conn:
         _create(conn)
         conn.execute(
             "UPDATE remediation_calls SET state=? WHERE review_id=? AND item_id=? "

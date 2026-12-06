@@ -864,6 +864,13 @@ def _replay_impact(accounts: AccountStore, token: str, review_id: str,
     raise OwnedRevisionError("unavailable", "请求状态暂不可用")
 
 
+def _dv_select(conn: sqlite3.Connection, table: str) -> str:
+    """读口 SELECT 列表里的正文版别列：旧结构（迁移副本里的共享版表，尚无
+    该列）用空串占位——读侧不改 schema，旧行照常读出、版别按「未登记」。"""
+    cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+    return "document_version" if "document_version" in cols else "'' AS document_version"
+
+
 # ---- 聚合状态回看（刷新恢复；纯读零 AI 零扣额零 schema 变更） ----
 
 def revision_state(accounts: AccountStore, token: str, review_id: str,
@@ -889,7 +896,8 @@ def revision_state(accounts: AccountStore, token: str, review_id: str,
             req_rows: list = []
             try:
                 srow = conn.execute(
-                    "SELECT draft_id, stance, document_version FROM selected_drafts"
+                    "SELECT draft_id, stance, " + _dv_select(conn, "selected_drafts") +
+                    " FROM selected_drafts"
                     " WHERE review_id=? AND item_id=?", (review_id, item_id)).fetchone()
                 if srow is not None:
                     sel = {"draft_id": srow["draft_id"], "stance": srow["stance"],
@@ -899,7 +907,7 @@ def revision_state(accounts: AccountStore, token: str, review_id: str,
                 pass  # selected_drafts 未建（从未选过）
             try:
                 drows = conn.execute(
-                    "SELECT id, created_at, status, payload, document_version"
+                    "SELECT id, created_at, status, payload, " + _dv_select(conn, "revision_drafts") +
                     " FROM revision_drafts WHERE review_id=? AND item_id=?"
                     " ORDER BY created_at DESC, id DESC",
                     (review_id, item_id)).fetchall()
@@ -909,7 +917,8 @@ def revision_state(accounts: AccountStore, token: str, review_id: str,
                 if sel is not None:
                     irow = conn.execute(
                         "SELECT draft_id, stance, status, payload, reason,"
-                        " created_at, document_version FROM impact_reports"
+                        " created_at, " + _dv_select(conn, "impact_reports") +
+                        " FROM impact_reports"
                         " WHERE review_id=? AND item_id=? AND draft_id=? AND stance=?"
                         " ORDER BY created_at DESC, id DESC LIMIT 1",
                         (review_id, item_id, sel["draft_id"], sel["stance"])).fetchone()
@@ -1029,21 +1038,22 @@ def load_revision_snapshot(conn: sqlite3.Connection, review_id: str) -> dict:
     snapshot: dict = {"drafts": [], "selected": [], "impacts": []}
     try:
         snapshot["drafts"] = conn.execute(
-            "SELECT id, item_id, created_at, payload, status, document_version"
+            "SELECT id, item_id, created_at, payload, status, " + _dv_select(conn, "revision_drafts") +
             " FROM revision_drafts WHERE review_id=?"
             " ORDER BY created_at DESC, id DESC", (review_id,)).fetchall()
     except sqlite3.OperationalError:
         pass  # 从未生成过草案
     try:
         snapshot["selected"] = conn.execute(
-            "SELECT item_id, draft_id, stance, document_version, selected_at"
+            "SELECT item_id, draft_id, stance, " + _dv_select(conn, "selected_drafts") + ", selected_at"
             " FROM selected_drafts WHERE review_id=?", (review_id,)).fetchall()
     except sqlite3.OperationalError:
         pass
     try:
         snapshot["impacts"] = conn.execute(
             "SELECT id, item_id, draft_id, stance, status, payload, reason,"
-            " created_at, document_version FROM impact_reports"
+            " created_at, " + _dv_select(conn, "impact_reports") +
+            " FROM impact_reports"
             " WHERE review_id=? ORDER BY created_at DESC, id DESC",
             (review_id,)).fetchall()
     except sqlite3.OperationalError:

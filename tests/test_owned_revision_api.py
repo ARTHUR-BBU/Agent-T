@@ -867,3 +867,84 @@ def test_quota_exit_rechecks_item_before_sending(tmp_path, monkeypatch):
         assert _ledger_rows(accounts) == {"rq1": "success"}  # 零扣额
         with accounts._connect() as conn:
             assert conn.execute("SELECT count(*) FROM impact_reports").fetchone()[0] == 0
+# ---------- 已有账户库升级兼容（codex D1：已有账户库用迁移测试验证兼容） ----------
+
+def test_existing_account_db_with_shared_schema_tables_upgrades_in_place(tmp_path, monkeypatch):
+    """已有账户库里带旧（共享版）结构的修订表——迁移副本的形态，没有
+    document_version 列。新代码读不报错、首次写入时幂等补列、流程照常；
+    旧版留下的选定行如实标为历史（版别未登记），不冒充现行。"""
+    import sqlite3 as _sq
+    from app.services import impact as _impact
+    from app.services import remediation_budget as _rb
+    from app.services import revision as _rev
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=3, impact_budget=2)
+    db = str(accounts.path)
+    # 用共享模块自己的建表逻辑造出旧结构（与迁移副本同源），并留一条
+    # 旧版的选定行（当时不登记正文版别）
+    with monkeypatch.context() as scoped:
+        scoped.setenv("STORE_DB_PATH", db)
+        with _rev._connect():
+            pass
+    conn = _sq.connect(db)
+    try:
+        with conn:
+            conn.execute(_impact._SELECTED_DDL)
+            conn.execute(_impact._IMPACT_REPORTS_DDL)
+            _rb._create(conn)
+            conn.execute(
+                "INSERT INTO selected_drafts (review_id,item_id,draft_id,stance,selected_at)"
+                " VALUES (?,?,?,?,?)", (rid, "ai-1", "legacy-draft", "平衡", 1.0))
+        for table in ("revision_drafts", "selected_drafts", "impact_reports"):
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            assert "document_version" not in cols, table  # 确实是旧结构
+    finally:
+        conn.close()
+    mode = {"v": "revision"}
+
+    def stub(**kwargs):
+        return _REV_STUB_RAW if mode["v"] == "revision" else _IMPACT_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        # 旧结构、尚未写入：读口不报错；旧选定行如实标为历史
+        before = a.get(f"{url}/revision", params={"item_id": "ai-1"}, headers=ah)
+        assert before.status_code == 200, before.text
+        assert before.json()["drafts"] == []
+        assert before.json()["selected"] == {
+            "draft_id": "legacy-draft", "stance": "平衡",
+            "document_version": "", "version_changed": True}
+        # 首次写入：幂等补列后流程照常
+        r1 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert r1["status"] == "ok"
+        sel = a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                                     "draft_id": r1["draft_id"],
+                                                     "stance": "平衡"},
+                     headers={**ah, **_ORIGIN})
+        assert sel.status_code == 200, sel.text
+        mode["v"] = "impact"
+        im = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                           "draft_id": r1["draft_id"],
+                                           "request_id": "im1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert im["status"] == "ok"
+        st = a.get(f"{url}/revision", params={"item_id": "ai-1"}, headers=ah).json()
+        assert st["selected"]["version_changed"] is False
+        assert st["impact"]["state"] == "ok" and st["impact"]["version_changed"] is False
+        assert a.get(f"{url}/export", headers=ah).status_code == 200
+    conn = _sq.connect(db)
+    try:
+        for table in ("revision_drafts", "selected_drafts", "impact_reports",
+                      "owned_revision_requests"):
+            cols = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+            assert "document_version" in cols or table == "owned_revision_requests", table
+        # 旧版选定行已被本次选定替换（同一检查项只保留一个当前选定）
+        rows = conn.execute(
+            "SELECT draft_id, document_version FROM selected_drafts WHERE item_id='ai-1'"
+        ).fetchall()
+        assert [tuple(r) for r in rows] == [(r1["draft_id"], "dv-r1")]
+    finally:
+        conn.close()

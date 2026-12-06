@@ -14,8 +14,12 @@ from contextlib import closing
 from pathlib import Path
 from urllib.parse import quote
 
-from app.api.schemas import AiFindingStatusRequest
-from pydantic import BaseModel
+from app.api.schemas import (
+    AiFindingStatusRequest,
+    RemediateContextResponse,
+    RemediateResponse,
+)
+from pydantic import BaseModel, Field
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse, Response
@@ -268,7 +272,11 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
                 raise HTTPException(404, "审查记录不存在")
             data = json.loads(row["data"])
             statuses = _load_owned_finding_statuses(conn, review_id)
+            # 补充参考视图（刷新恢复）：与共享版读侧同规则——受保护条目的
+            # 历史草稿按行动指引呈现，不展示旧草稿
+            from app.services.owned_remediation import read_view as _remediation_view
             return {"id": row["id"], **{key: data.get(key) for key in _DETAIL_FIELDS},
+                    "remediations": _remediation_view(data),
                     "precheck": _precheck_view(data),
                     "stance_label": data.get("stance_label"),
                     "stance_declaration": data.get("stance_declaration"),
@@ -446,13 +454,16 @@ def export_owned_review(review_id: str, request: Request):
              "dimension_label": _dim_labels.get(f.get("dimension") or "", "观点")}
             for f in obs_findings if f.get("fact_type") is False
         ]
-        _rems = data.get("remediations") or {}
+        # 与详情读侧同一安全视图：受保护条目的历史草稿页面上不展示，
+        # 报告里同样不得写出（存储不变，只改呈现）
+        from app.services.owned_remediation import read_view as _export_remediation_view
+        _rems = _export_remediation_view(data) or {}
         view["remediation_records"] = [
             {"item_id": iid,
              "item_name": next((it.get("name") or "" for it in (data.get("items") or [])
                                 if isinstance(it, dict) and it.get("id") == iid), ""),
              **(r if isinstance(r, dict) else {})}
-            for iid, r in (_rems.items() if isinstance(_rems, dict) else [])
+            for iid, r in _rems.items()
         ]
         _thread = data.get("ask_thread") or {}
         _t_list = _thread.get("turns") if isinstance(_thread, dict) else None
@@ -1189,6 +1200,91 @@ def owned_impact_analyze(review_id: str, body: OwnedRevisionBody,
         result = analyze_impact(accounts, token, review_id, body.item_id,
                                 body.draft_id, rid_request,
                                 ttl=review_store.ttl_seconds)
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+# ---- 补写（remediate）账户端点（docs/spec-owned-remediate-design-20261206.md） ----
+
+class OwnedRemediateEditBody(BaseModel):
+    clause_draft: str = Field(min_length=1, max_length=6000)
+    expected_draft: str = Field(max_length=6000)
+
+
+def _remediate_guard(request: Request) -> tuple[str, AccountStore]:
+    """补写写端点公共防护链（写级 Origin + CSRF）；读端点由服务层核会话。"""
+    _path, token, accounts = _revision_gate(request)
+    return token, accounts
+
+
+@router.post("/{review_id}/items/{item_id}/remediate")
+def owned_remediate_generate(review_id: str, item_id: str, request: Request):
+    """生成补充参考（负清单类目只给行动指引；其余先查「写在别处」再出草稿）。
+    按检查项缓存，重复请求不重调模型；全程不改检查项档位。"""
+    from app.services.owned_remediation import generate
+    from app.services.owned_revision import OwnedRevisionError
+    token, accounts = _remediate_guard(request)
+    try:
+        result = generate(accounts, token, review_id, item_id,
+                          ttl=review_store.ttl_seconds)
+        # 输出走共享版同一 Schema 校验（与共享版响应契约一致）
+        result = RemediateResponse(**result).model_dump()
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    except ValueError as exc:  # Schema 校验不通过：不把未校验的结果发给客户端
+        raise HTTPException(503, "补充参考暂不可用") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.get("/{review_id}/items/{item_id}/remediate/context/{quote_index}")
+def owned_remediate_context(review_id: str, item_id: str, request: Request,
+                            quote_index: int):
+    """已保存摘句周围的有限原文（多处命中不猜位置）；纯读。"""
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1":
+        raise HTTPException(404, "本机账户试验未开启")
+    try:
+        path = _guard(request)
+    except OSError as exc:
+        raise HTTPException(503, "账户数据库不可用") from exc
+    from app.services.owned_remediation import context
+    from app.services.owned_revision import OwnedRevisionError
+    token = _token(request)
+    try:
+        result = context(AccountStore(path), token, review_id, item_id,
+                         quote_index, ttl=review_store.ttl_seconds)
+        result = RemediateContextResponse(**result).model_dump()
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{review_id}/items/{item_id}/remediate/edit")
+def owned_remediate_edit(review_id: str, item_id: str,
+                         body: OwnedRemediateEditBody, request: Request):
+    """调整示范文本：只保存用户自己改的内容，不调模型、不改档位；
+    expected_draft 防并发覆盖。"""
+    from app.services.owned_remediation import edit
+    from app.services.owned_revision import OwnedRevisionError
+    token, accounts = _remediate_guard(request)
+    try:
+        result = edit(accounts, token, review_id, item_id, body.clause_draft,
+                      body.expected_draft, ttl=review_store.ttl_seconds)
+        result = RemediateResponse(**result).model_dump()
+    except OwnedRevisionError as exc:
+        raise _revision_error(exc) from exc
+    except ValueError as exc:
+        raise HTTPException(503, "补充参考暂不可用") from exc
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{review_id}/items/{item_id}/remediate/adopt")
+def owned_remediate_adopt(review_id: str, item_id: str, request: Request):
+    """标记选用：只表态不核查；不改档位是铁律。"""
+    from app.services.owned_remediation import adopt
+    from app.services.owned_revision import OwnedRevisionError
+    token, accounts = _remediate_guard(request)
+    try:
+        result = adopt(accounts, token, review_id, item_id,
+                       ttl=review_store.ttl_seconds)
     except OwnedRevisionError as exc:
         raise _revision_error(exc) from exc
     return JSONResponse(result, headers={"Cache-Control": "no-store"})
