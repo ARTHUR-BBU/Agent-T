@@ -1027,7 +1027,10 @@ def revision_state(accounts: AccountStore, token: str, review_id: str,
             "drafts": drafts, "selected": sel, "impact": impact,
             "requests": requests,
             "remaining": {"revision": max(0, budget_r - used_rev) if budget_r else 0,
-                          "impact": max(0, budget_i - used_imp) if budget_i else 0}}
+                          "impact": max(0, budget_i - used_imp) if budget_i else 0},
+            # 两类模型调用是否已开启：剩余为 0 时据此区分「未开启」与「已用尽」
+            # （默认 0=未开启；前端接线实测两者文案无法区分）
+            "enabled": {"revision": budget_r > 0, "impact": budget_i > 0}}
 
 
 # ---- Word 导出：修订章节快照组装（发送前复核同一份修订快照） ----

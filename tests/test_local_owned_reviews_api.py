@@ -1286,3 +1286,77 @@ def test_ask_real_path_success_with_network_only_stub(tmp_path, monkeypatch):
             outcomes = dict(conn.execute(
                 "SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
         assert outcomes == {"real-1": "success"}
+def test_ask_outcome_flags_and_revision_enabled_field(tmp_path, monkeypatch):
+    """前端接线对齐（588e0c2 复核后补）：
+    ① 额度未开启/已用尽 → 结构化 blocked_reason + 如实文案（不诱导重试）；
+    ② 超时 → 响应与对话轮次带结构化 unconfirmed 标记；
+    ③ 修改建议聚合状态带 enabled（剩余 0 时区分未开启/已用尽）。"""
+    import httpx as _httpx
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "flags.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.delenv("OWNED_ASK_OUTBOUND_BUDGET", raising=False)  # 默认 0=未开启
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-fake")
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    mode = {"v": "ok"}
+    calls = []
+
+    def chat_stub(**kwargs):
+        calls.append(1)
+        if mode["v"] == "timeout":
+            raise _httpx.ReadTimeout("模拟模型响应超时（测试注入，无网络）")
+        return json.dumps({"风险等级": "中", "这条在查啥": "x", "原文在哪": "甲方应按约定支付货款",
+                           "问题是啥": "付款期限未约定", "建议怎么改": "补充付款期限",
+                           "改写稿": "", "还想问": ""}, ensure_ascii=False)
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", chat_stub)
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        url = f"/api/local-accounts/contracts/{rid}"
+        key = a.get(url, headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"{url}/ai-finding/status", json={"finding_key": key, "status": "confirmed"},
+                     headers={**ah, **origin})
+        item_id = raw.json()["item_id"]
+        # ① 未开启：结构化 blocked_reason + 文案说明「没有发送」
+        r0 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "q0",
+                                        "request_id": "qb0"}, headers={**ah, **origin}).json()
+        assert r0["status"] == "failed" and r0["outcome"] == "not_sent"
+        assert r0["blocked_reason"] == "not_enabled" and "没有发送" in r0["error"]
+        assert calls == []
+        # ② 已用尽：第一次成功，第二次结构化 exhausted
+        monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "1")
+        r1 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "q1",
+                                        "request_id": "qb1"}, headers={**ah, **origin}).json()
+        assert r1["status"] == "completed" and calls == [1]
+        r2 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "q2",
+                                        "request_id": "qb2"}, headers={**ah, **origin}).json()
+        assert r2["outcome"] == "not_sent" and r2["blocked_reason"] == "exhausted"
+        assert "已用尽" in r2["error"] and calls == [1]
+        # ③ 超时：响应与轮次带结构化 unconfirmed
+        monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "5")
+        mode["v"] = "timeout"
+        r3 = a.post(f"{url}/ask", json={"item_id": item_id, "question": "q3",
+                                        "request_id": "qb3"}, headers={**ah, **origin}).json()
+        assert r3["unconfirmed"] is True and r3["outcome"] == "unconfirmed"
+        assert "未确认" in r3["error"]
+        thread = a.get(f"{url}/ask/thread", headers=ah).json()["turns"]
+        turn3 = next(t for t in thread if t["request_id"] == "qb3")
+        assert turn3["outcome"] == "unconfirmed" and turn3["state"] == "failed"
+        # 同编号重发回放：结构化标记随存档返回
+        r3b = a.post(f"{url}/ask", json={"item_id": item_id, "question": "q3",
+                                         "request_id": "qb3"}, headers={**ah, **origin}).json()
+        assert r3b["status"] == "replayed" and r3b["unconfirmed"] is True
+        # ④ 修改建议聚合状态带 enabled；剩余 0 时区分未开启/已用尽
+        st = a.get(f"{url}/revision", params={"item_id": item_id}, headers=ah).json()
+        assert st["enabled"] == {"revision": False, "impact": False}
+        assert st["remaining"] == {"revision": 0, "impact": 0}

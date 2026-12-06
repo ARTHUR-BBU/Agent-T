@@ -1153,6 +1153,19 @@ def test_ask_unconfirmed_result_offers_only_refresh_lookback(desktop_page, base_
         expect(status).to_be_hidden()
         assert api.reads("ask/thread") == reads_before + 1
     assert len(api.posts("ask")) == 2   # 「刷新回看」零发送
+    # 结构化标记优先于文案：服务端带 unconfirmed=true 即按未确认处理，
+    # 就算文案将来换了措辞也不靠匹配（后端 588e0c2 后已结构化落档）
+    api.replies["ask"] = {"ok": True, "status": "failed", "turn_no": 4,
+                          "error": "这次没有得出结果", "unconfirmed": True,
+                          "outcome": "unconfirmed"}
+    api.threads.setdefault("r1", []).append(
+        _turn(4, "failed", "再换一种问法", error="这次没有得出结果"))
+    field.fill("再换一种问法")
+    panel.get_by_role("button", name="发送").click()
+    expect(status).to_contain_text("这次没有得出结果")
+    expect(status.get_by_role("button", name="刷新回看")).to_be_visible()
+    expect(field).to_have_value("")
+    assert panel.get_by_role("button", name=resend).count() == 0
     # 确定失败（处理失败，请重试）不属于未确认：原因原样呈现，输入保留供用户自行决定
     api.replies["ask"] = {"ok": True, "status": "failed", "turn_no": 3, "error": "处理失败，请重试"}
     field.fill("换个问法再问一次？")
@@ -1229,7 +1242,7 @@ def test_revision_restores_drafts_selection_and_impact_after_reopen(desktop_page
     全量恢复，有记录的检查项自动展开；版别不一致、此前选定的结果、未覆盖、降级、
     请求未确认/处理中都如实标出，不冒充当前版别的结论。"""
     page = desktop_page
-    details = {f"r{i}": _detail(f"恢复合同{i}") for i in range(1, 8)}
+    details = {f"r{i}": _detail(f"恢复合同{i}") for i in range(1, 9)}
     api = _InteractionApi(details)
     api.revision.update({
         ("r1", "rule-1"): _state(
@@ -1257,6 +1270,8 @@ def test_revision_restores_drafts_selection_and_impact_after_reopen(desktop_page
             requests={"impact": {"request_id": "im9", "outcome": "pending"}},
             remaining={"revision": 0, "impact": 1}),
         ("r6", "rule-1"): _state(remaining={"revision": 3, "impact": 3}),
+        ("r7", "rule-1"): _state(enabled={"revision": False, "impact": False}),
+        ("r8", "rule-1"): _state(enabled={"revision": True, "impact": True}),
     })
     open_ = _interaction_workspace(page, base_url, api)
 
@@ -1338,12 +1353,19 @@ def test_revision_restores_drafts_selection_and_impact_after_reopen(desktop_page
     expect(panel).to_contain_text("请先在上方选定一版，再检查其他条款。")
     assert panel.get_by_role("button", name="检查其他条款").is_disabled()
 
-    # r7：额度 0（未开启或已用尽）——如实并列，不给生成入口
+    # r7：额度 0 且未开启——如实说「未开启」，不给生成入口
+    #（未选定时影响分析卡只提示先选定，检查次数文案不出现在该状态）
     open_("r7")
     _item_card(page).get_by_role("button", name="AI 修改建议").click()
     panel = _rev_panel(page)
-    expect(panel).to_contain_text("本合同的生成次数已用完或未开启。")
+    expect(panel).to_contain_text("本合同的生成次数未开启。")
     assert panel.get_by_role("button", name="生成修改建议").count() == 0
+
+    # r8：额度 0 但已开启——如实说「已用完」
+    open_("r8")
+    _item_card(page).get_by_role("button", name="AI 修改建议").click()
+    panel = _rev_panel(page)
+    expect(panel).to_contain_text("本合同的生成次数已用完。")
 
 
 def test_revision_select_and_impact_are_separate_user_actions(desktop_page, base_url):  # noqa: F811

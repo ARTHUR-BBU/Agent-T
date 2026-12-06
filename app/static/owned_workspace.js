@@ -667,7 +667,10 @@
       if (reopened) mountPanels(reviewId); else renderAllThreads();
     } catch (e) { if (snapCurrent(snap) && seq === threadSeq) error(e); }
   }
-  const askUncertain = (data) => data.unconfirmed === true || /未确认|未落档/.test(str(data.error));
+  // 优先看服务端的结构化标记（unconfirmed / outcome）；旧记录或旧服务不带标记时
+  // 退回文案匹配（受控文案固定含「未确认」）
+  const askUncertain = (data) => data.unconfirmed === true || data.outcome === "unconfirmed"
+    || /未确认|未落档/.test(str(data.error));
   async function sendAsk(reviewId, key, input) {
     const question = input.value.trim();
     const panel = input.closest("[data-role='ask-panel']");
@@ -764,6 +767,10 @@
     const drafts = Array.isArray(data.drafts) ? data.drafts.filter((d) => d && typeof d === "object") : [];
     const imp = data.impact || null, remaining = data.remaining || {};
     const remR = Number(remaining.revision) || 0, remI = Number(remaining.impact) || 0;
+    // 额度为 0 的原因：聚合状态带 enabled 时如实区分「未开启」与「已用完」；
+    // 不带（旧服务）时两种情形前端无法区分，如实并列
+    const enabled = data.enabled || {};
+    const quotaWord = (isOpen) => isOpen === true ? "已用完" : isOpen === false ? "未开启" : "已用完或未开启";
     const busy = (revBusy.get(item.id) || {}).action || null;   // 在途操作：generate | impact | select
     // 刚收到「结果未确认 / 仍在处理 / 版本已变化」的写响应：此刻只给「刷新回看」，
     // 不出任何会再次触发的按钮（刷新回看后按服务端真实状态重新呈现）
@@ -779,8 +786,7 @@
     if (busy === "generate") {
       card1.append(capEl("p", "owned-rev-line", "正在生成…"));
     } else if (!drafts.length && remR === 0) {
-      // 额度 0 = 已用尽或未开启（聚合状态不带总额度，两种情形前端无法区分，如实并列）
-      card1.append(capEl("p", "owned-rev-line", "本合同的生成次数已用完或未开启。"));
+      card1.append(capEl("p", "owned-rev-line", `本合同的生成次数${quotaWord(enabled.revision)}。`));
     } else if (!drafts.length && !pendingRevision && !held) {
       // （该类请求仍在处理时不给触发按钮：说明见卡片底部的请求账本行）
       card1.append(revButton("生成修改建议", "generate", reviewId, item, true),
@@ -821,7 +827,7 @@
         }
       }
     });
-    if (remR === 0 && drafts.length) card1.append(capEl("p", "owned-rev-caption", "本合同的生成次数已用完或未开启。"));
+    if (remR === 0 && drafts.length) card1.append(capEl("p", "owned-rev-caption", `本合同的生成次数${quotaWord(enabled.revision)}。`));
     if (sel) card1.append(capEl("p", "owned-rev-caption", "导出的报告会包含您选定的方案"));
     addMaybe(card1, requestNote(reviewId, item, "revision"));
     // 卡二：选定卡
@@ -903,7 +909,7 @@
             capEl("p", "owned-rev-caption", `可用次数 ${remI}`));
         }
       } else {
-        card3.append(capEl("p", "owned-rev-caption", "检查次数已用完或未开启"));
+        card3.append(capEl("p", "owned-rev-caption", `检查次数${quotaWord(enabled.impact)}`));
       }
     }
     addMaybe(card3, requestNote(reviewId, item, "impact"));

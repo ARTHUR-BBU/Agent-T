@@ -92,6 +92,14 @@ _ANSWER_VALUE_LIMIT = 2000   # answer 单值上限（超限拒绝，不截断）
 _OUTPUT_FIELD_SET = frozenset(llm_ask.OUTPUT_FIELDS)
 _FAILED_MESSAGE = "处理失败，请重试"   # 失败统一安全文案（唯一出口）
 _UNAVAILABLE_MESSAGE = "账户问答暂不可用"   # 受控不可用统一文案（不含敏感内容）
+_UNCONFIRMED_MESSAGE = "追问结果未确认（处理超时），请稍后在对话记录中查看"
+# 发送前被拦截的原因 → 固定受控文案（responder 经 "blocked" 传入原因码）。
+# 「处理失败，请重试」会诱导用户反复重试一件重试也没用的事，这两类
+# 请求根本没有发出去，必须如实说明（前端接线实测发现）。
+_BLOCKED_MESSAGES = {
+    "not_enabled": "追问暂未开启，这次提问没有发送；请联系管理员开启后再试",
+    "exhausted": "这份合同的追问额度已用尽，这次提问没有发送；请重新提交合同审查或联系管理员",
+}
 _TURN_STATES = ("processing", "success", "failed")   # 已知轮次状态白名单
 
 
@@ -293,13 +301,16 @@ class OwnedAskService:
                             "conflict",
                             "上一次追问仍在处理或结果未确定（可能来自其他会话或进程），"
                             "请稍后查看对话记录；当前不能重复提交同一编号")
-                    if existing.get("state") == "success":
+                    if existing.get("state") == "success" \
+                            or existing.get("outcome") == "unconfirmed":
                         # 重放：无在途操作、无需建立 claim——T1 提交后直接
-                        # 安全返回存档（不经过上下文/指纹构建分支）
+                        # 安全返回存档（不经过上下文/指纹构建分支）。
+                        # 未确认结局同样只回放（codex 轮9：重复提交只回看
+                        # 该次状态，不重发；确定失败才允许复活重试）
                         outcome.update(mode="replayed", turn=existing,
                                        item_id_eff=item_id_eff)
                         return
-                    # 明确 failed 的历史轮：用户主动重试 → 复活（不占新轮，
+                    # 明确 failed（确定失败）的历史轮：用户主动重试 → 复活（不占新轮，
                     # 上限只约束新建）；与新建共同走下方的上下文/claim 重建
                     reviving = True
                     revive_turn = existing
@@ -370,7 +381,10 @@ class OwnedAskService:
                         "answer": turn.get("answer"),
                         "raw_text": turn.get("raw_text"),
                         "error": turn.get("error"),
-                        "quote_verified": turn.get("quote_verified")}
+                        "quote_verified": turn.get("quote_verified"),
+                        "unconfirmed": turn.get("outcome") == "unconfirmed",
+                        "outcome": turn.get("outcome"),
+                        "blocked_reason": turn.get("blocked_reason")}
             # T1 真实提交成功（new/retried 必有构建产物）：把本次 op 的登记
             # 条目安全绑定到真实指纹（op 比对守卫；条目只可能属于本次尝试）
             with self._lock:
@@ -402,6 +416,9 @@ class OwnedAskService:
                         "error": "追问结果未落档（会话失效或记录已变化），"
                                  "请稍后查看对话记录"}
             status = "completed" if normalized["state"] == "success" else "failed"
+            # 结构化结局（仅未确认/未发送两类带；随轮次一起落档）
+            flagged = {key: normalized[key] for key in ("outcome", "blocked_reason")
+                       if key in normalized}
             return {"status": status, "deduped": False,
                     "turn_no": turn.get("turn_no"),
                     "item_id": item_id_eff,
@@ -409,7 +426,9 @@ class OwnedAskService:
                     "answer": normalized.get("answer"),
                     "raw_text": normalized.get("raw_text"),
                     "error": normalized.get("error"),
-                    "quote_verified": normalized.get("quote_verified")}
+                    "quote_verified": normalized.get("quote_verified"),
+                    "unconfirmed": flagged.get("outcome") == "unconfirmed",
+                    **flagged}
         finally:
             # 只释放本次 op 持有的登记（覆盖一切出口，含 BaseException）
             with self._lock:
@@ -623,10 +642,19 @@ class OwnedAskService:
         raw = raw[:_RAW_LIMIT] if isinstance(raw, str) else None
         if not ok and result.get("unconfirmed") is True:
             # 外发结果无法确认（超时/发送是否发生不明）：如实「未确认」受控文案，
-            # 不用「处理失败，请重试」诱导重发（unknown 编号禁止重复外发）
+            # 不用「处理失败，请重试」诱导重发（unknown 编号禁止重复外发）。
+            # outcome 结构化落档：回看/前端据此识别，不必匹配文案
             return {"state": "failed", "answer": None, "raw_text": None,
-                    "error": "追问结果未确认（处理超时），请稍后在对话记录中查看",
-                    "quote_verified": None, "finished_at": time.time()}
+                    "error": _UNCONFIRMED_MESSAGE, "quote_verified": None,
+                    "finished_at": time.time(), "outcome": "unconfirmed"}
+        blocked = result.get("blocked")
+        if not ok and blocked in _BLOCKED_MESSAGES:
+            # 发送前被拦截（额度未开启/已用尽）：请求没有发出，如实说明并
+            # 同样不诱导重试；轮次仍落档（问题留在对话记录里，可换新编号再试）
+            return {"state": "failed", "answer": None, "raw_text": None,
+                    "error": _BLOCKED_MESSAGES[blocked], "quote_verified": None,
+                    "finished_at": time.time(), "outcome": "not_sent",
+                    "blocked_reason": blocked}
         if not ok:
             # 失败统一安全文案：responder 的 error/raw_text 原文不落档
             return {"state": "failed", "answer": None, "raw_text": None,

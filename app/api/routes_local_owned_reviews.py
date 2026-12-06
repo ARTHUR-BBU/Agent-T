@@ -953,7 +953,9 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
         )
         budget = configured_ask_outbound_budget()
         if budget <= 0:
-            return {"ok": False}
+            # 未开启=请求没有发出：带原因码，由服务层给固定的如实文案
+            # （前端接线实测：通用「处理失败，请重试」会诱导无谓重试）
+            return {"ok": False, "blocked": "not_enabled"}
         gate_accounts = AccountStore(path)
         ledger = OwnedAskAttempts(gate_accounts, ttl_seconds=review_store.ttl_seconds)
         try:
@@ -976,7 +978,10 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                 # 同编号存在未确定/已成功历史（codex 复核轮9 组3）：重发被阻止，
                 # 用户如实看到「结果未确认」而非诱导重试的「处理失败」
                 return {"ok": False, "unconfirmed": True}
-            return {"ok": False}  # budget_exceeded/会话失效：零调用零登记
+            if exc.code == "budget_exceeded":
+                # 额度已用尽=请求没有发出：带原因码，由服务层给固定的如实文案
+                return {"ok": False, "blocked": "exhausted"}
+            return {"ok": False}  # 会话失效等：零调用零登记
         if reserved.get("status") != "reserved":
             return {"ok": False}
         unconfirmed = False
@@ -1066,7 +1071,10 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                              "item_id": out.get("item_id"),
                              "item_name": out.get("item_name"),
                              "error": out.get("error")}, headers=headers)
-    return JSONResponse({"ok": out["status"] in ("completed", "replayed"),
+    # ok 只代表「这次提问有了答案」：未确认的回放（同编号只回看）不算成功，
+    # 否则前端会当成功分支吞掉、用户看不到「结果未确认」
+    return JSONResponse({"ok": out["status"] in ("completed", "replayed")
+                         and not out.get("unconfirmed"),
                          "deduped": out.get("deduped", False),
                          "status": out["status"],
                          "turn_no": out.get("turn_no"),
@@ -1075,7 +1083,12 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                          "answer": out.get("answer"),
                          "raw_text": out.get("raw_text"),
                          "error": out.get("error"),
-                         "quote_verified": out.get("quote_verified")}, headers=headers)
+                         "quote_verified": out.get("quote_verified"),
+                         # 结构化结局（仅未确认/未发送带；前端据此判定，
+                         # 不靠文案匹配——588e0c2 复核后前端接线实测对齐）
+                         "unconfirmed": out.get("unconfirmed", False),
+                         "outcome": out.get("outcome"),
+                         "blocked_reason": out.get("blocked_reason")}, headers=headers)
 
 
 @router.get("/{review_id}/ask/thread")
