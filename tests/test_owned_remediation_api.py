@@ -164,7 +164,8 @@ def test_generate_draft_cached_detail_and_export(tmp_path, monkeypatch):
         assert detail["remediations"]["payment"]["mode"] == "draft"
         assert "blind-1" not in detail["remediations"]
         # 标记选用后导出：补充参考一节含草稿正文与选用状态
-        adopted = a.post(f"{base}/items/payment/remediate/adopt", headers={**ah, **_ORIGIN})
+        adopted = a.post(f"{base}/items/payment/remediate/adopt",
+                         json={"expected_draft": _DRAFT_TEXT}, headers={**ah, **_ORIGIN})
         assert adopted.status_code == 200 and adopted.json()["adopted"] is True
         exported = a.get(f"{base}/export", headers=ah)
         assert exported.status_code == 200
@@ -219,7 +220,8 @@ def test_edit_and_adopt_flow_with_optimistic_concurrency(tmp_path, monkeypatch):
         assert a.post(f"{base}/edit", json={"clause_draft": "   ", "expected_draft": _DRAFT_TEXT},
                       headers={**ah, **_ORIGIN}).status_code == 422
         # 选用 → 再次生成返回缓存且保留选用状态
-        assert a.post(f"{base}/adopt", headers={**ah, **_ORIGIN}).json()["adopted"] is True
+        assert a.post(f"{base}/adopt", json={"expected_draft": _DRAFT_TEXT},
+                      headers={**ah, **_ORIGIN}).json()["adopted"] is True
         assert a.post(base, headers={**ah, **_ORIGIN}).json()["adopted"] is True
         # 已选用后调整：旧文本进入历史选用，选用状态回落
         edited = a.post(f"{base}/edit", json={"clause_draft": "甲方应在收货后付款。",
@@ -239,6 +241,7 @@ def test_edit_and_adopt_flow_with_optimistic_concurrency(tmp_path, monkeypatch):
                       json={"clause_draft": "x", "expected_draft": ""},
                       headers={**ah, **_ORIGIN}).status_code == 409
         assert a.post(f"{base.replace('payment', 'term')}/adopt",
+                      json={"expected_draft": "x"},
                       headers={**ah, **_ORIGIN}).status_code == 409
 
 
@@ -443,14 +446,16 @@ def test_cross_account_isolated_and_expired_404(tmp_path, monkeypatch):
         assert b.post(base, headers={**bh, **_ORIGIN}).status_code == 404
         assert b.post(f"{base}/edit", json={"clause_draft": "x", "expected_draft": ""},
                       headers={**bh, **_ORIGIN}).status_code == 404
-        assert b.post(f"{base}/adopt", headers={**bh, **_ORIGIN}).status_code == 404
+        assert b.post(f"{base}/adopt", json={"expected_draft": ""},
+                      headers={**bh, **_ORIGIN}).status_code == 404
         # 过期：四端点与详情一致 404
         with accounts._connect() as conn, conn:
             conn.execute("UPDATE reviews SET created_at=? WHERE id=?",
                          (time.time() - 1000000, rid))
         assert a.post(base, headers={**ah, **_ORIGIN}).status_code == 404
         assert a.get(f"{base}/context/0", headers=ah).status_code == 404
-        assert a.post(f"{base}/adopt", headers={**ah, **_ORIGIN}).status_code == 404
+        assert a.post(f"{base}/adopt", json={"expected_draft": ""},
+                      headers={**ah, **_ORIGIN}).status_code == 404
         assert a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).status_code == 404
 
 
@@ -509,3 +514,165 @@ def test_detail_and_export_hide_legacy_draft_for_protected_item(tmp_path, monkey
         assert "不应展示的历史草稿" not in text and "行动指引" in text
     # 存储不变：只改呈现
     assert _row_data(accounts, rid)["remediations"]["subject"]["mode"] == "draft"
+# ---------- codex 复核 b869441：四条返修 ----------
+
+def test_timeout_marks_unconfirmed_and_repeat_only_replays(tmp_path, monkeypatch):
+    """模型响应超时 → 记「结果未确认」；同一条目重复提交只回看该状态
+    （即使模型已恢复也不重发、不新登记）；另起一次须用户显式发起。"""
+    import httpx
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=3)
+    mode = {"v": "timeout"}
+    calls = []
+
+    def net_stub(**kwargs):
+        calls.append(1)
+        if mode["v"] == "timeout":
+            raise httpx.ReadTimeout("模拟模型响应超时（测试注入，无网络）")
+        return _DRAFT_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", net_stub)
+    with client() as a:
+        ah = _login_headers(a)
+        url = f"/api/local-accounts/contracts/{rid}/items/payment/remediate"
+        first = a.post(url, headers={**ah, **_ORIGIN})
+        assert first.status_code == 200, first.text
+        body = first.json()
+        assert body["ok"] is False and body["mode"] == "error"
+        assert body["unconfirmed"] is True and "未确认" in body["error"]
+        assert len(calls) == 1
+        assert _calls_rows(accounts)["payment"] == (1, 1, "unconfirmed")
+        # 模型恢复后再点同一条目：仍只回看，调用次数与额度登记都不变
+        mode["v"] = "ok"
+        again = a.post(url, headers={**ah, **_ORIGIN}).json()
+        assert again["unconfirmed"] is True and again["mode"] == "error"
+        assert len(calls) == 1
+        assert _calls_rows(accounts)["payment"] == (1, 1, "unconfirmed")
+        # 刷新详情：任务状态如实可见，没有可用的补充参考
+        detail = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()
+        assert detail["remediation_states"]["payment"] == "unconfirmed"
+        assert detail["remediations"] is None
+        # 用户显式另起一次：新尝试；上一次未确认的调用仍占额度
+        retried = a.post(url, json={"retry_unconfirmed": True}, headers={**ah, **_ORIGIN})
+        assert retried.status_code == 200, retried.text
+        assert retried.json()["mode"] == "draft" and "unconfirmed" not in retried.json()
+        assert len(calls) == 2
+        assert _calls_rows(accounts)["payment"] == (2, 2, "success")
+
+
+def test_segmented_calls_stop_when_revoked_or_changed_between_calls(tmp_path, monkeypatch):
+    """长合同分段补写：每次发送前重新核验。第一段发出后账户被停用/条目
+    变化 → 后续调用不再发出，已发出的那次照常计额。"""
+    long_text = "合同条款内容。" * 1100  # 两段查证 + 一次生成 = 3 次调用
+    assert llm_remediate.calls_needed(long_text) == 3
+    scan_raw = json.dumps({"found": False, "summary": "", "quotes": []})
+
+    # 场景一：第一段发出后停用账户
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=3, text=long_text,
+                                     name="seg-revoke")
+    admin_token = accounts.login("admin", "testing-password-123")
+    with accounts._connect() as conn:
+        alice_id = conn.execute(
+            "SELECT id FROM account_users WHERE username='alice'").fetchone()[0]
+    calls = []
+
+    def revoke_after_first(**kwargs):
+        calls.append(1)
+        accounts.set_active(admin_token, alice_id, False)
+        return scan_raw
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", revoke_after_first)
+    with client() as a:
+        ah = _login_headers(a)
+        res = a.post(f"/api/local-accounts/contracts/{rid}/items/payment/remediate",
+                     headers={**ah, **_ORIGIN})
+        assert res.status_code == 401
+    assert len(calls) == 1  # 后面两次没有发出
+    assert _calls_rows(accounts)["payment"] == (1, 3, "failed")
+    with accounts._connect() as conn:
+        started = conn.execute(
+            "SELECT started_calls FROM remediation_calls WHERE item_id='payment'").fetchone()[0]
+    assert started == 1
+
+    # 场景二：第一段发出后条目状态变化
+    accounts2, _alice2, rid2 = _make_env(tmp_path, monkeypatch, budget=3, text=long_text,
+                                         name="seg-change")
+    calls2 = []
+
+    def change_after_first(**kwargs):
+        calls2.append(1)
+        _update_item(accounts2, rid2, "payment", status="需关注")
+        return scan_raw
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", change_after_first)
+    with client() as b:
+        bh = _login_headers(b)
+        res = b.post(f"/api/local-accounts/contracts/{rid2}/items/payment/remediate",
+                     headers={**bh, **_ORIGIN})
+        assert res.status_code == 409
+    assert len(calls2) == 1
+    assert "payment" not in _row_data(accounts2, rid2).get("remediations", {})
+    with accounts2._connect() as conn:
+        started = conn.execute(
+            "SELECT started_calls FROM remediation_calls WHERE item_id='payment'").fetchone()[0]
+    assert started == 1
+
+
+def test_adopt_binds_to_draft_version_seen_by_user(tmp_path, monkeypatch):
+    """旧页面选用刚改过的草稿 → 409；带上当前草稿正文才成功。"""
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=3)
+    _stub(monkeypatch, _DRAFT_RAW, [])
+    edited_text = "甲方应在收货后付款。"
+    with client() as a:
+        ah = _login_headers(a)
+        base = f"/api/local-accounts/contracts/{rid}/items/payment/remediate"
+        assert a.post(base, headers={**ah, **_ORIGIN}).json()["mode"] == "draft"
+        assert a.post(f"{base}/edit", json={"clause_draft": edited_text,
+                                            "expected_draft": _DRAFT_TEXT},
+                      headers={**ah, **_ORIGIN}).status_code == 200
+        # 旧状态（还显示着改前的草稿）提交选用：拒绝
+        stale = a.post(f"{base}/adopt", json={"expected_draft": _DRAFT_TEXT},
+                       headers={**ah, **_ORIGIN})
+        assert stale.status_code == 409 and "刷新" in stale.json()["detail"]
+        assert _row_data(accounts, rid)["remediations"]["payment"]["adopted"] is False
+        # 不带草稿版本的请求不合法
+        assert a.post(f"{base}/adopt", headers={**ah, **_ORIGIN}).status_code == 422
+        assert _row_data(accounts, rid)["remediations"]["payment"]["adopted"] is False
+        # 带上用户实际看到的版本：成功
+        ok = a.post(f"{base}/adopt", json={"expected_draft": edited_text},
+                    headers={**ah, **_ORIGIN})
+        assert ok.status_code == 200 and ok.json()["adopted"] is True
+        assert _row_data(accounts, rid)["remediations"]["payment"]["adopted"] is True
+
+
+def test_detail_and_export_never_expose_previous_record(tmp_path, monkeypatch):
+    """受保护条目转为行动指引后，详情与 Word 都不得带出旧草稿
+    （previous_record 只留库内）；详情只返回允许展示的字段。"""
+    from docx import Document
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=3)
+    _stub(monkeypatch, _DRAFT_RAW, [])
+    with client() as a:
+        ah = _login_headers(a)
+        base = f"/api/local-accounts/contracts/{rid}"
+        assert a.post(f"{base}/items/payment/remediate",
+                      headers={**ah, **_ORIGIN}).json()["mode"] == "draft"
+        # 合同正文随后命中保护领域：该条目不再可补写，再点只给行动指引，
+        # 旧草稿降为库内历史工件
+        _update_item(accounts, rid, "payment", note="涉及担保安排")
+        again = a.post(f"{base}/items/payment/remediate", headers={**ah, **_ORIGIN}).json()
+        assert again["mode"] == "guidance"
+        stored = _row_data(accounts, rid)["remediations"]["payment"]
+        assert stored["previous_record"]["draft"]["clause_draft"] == _DRAFT_TEXT  # 留在库内
+        # 详情：只有行动指引，没有旧草稿，也没有 previous_record 字段
+        detail = a.get(base, headers=ah)
+        assert detail.status_code == 200
+        entry = detail.json()["remediations"]["payment"]
+        assert entry["mode"] == "guidance" and "previous_record" not in entry
+        # 条目里只剩允许展示的字段
+        assert set(entry) <= {"mode", "guidance", "elsewhere", "draft", "quote_verified",
+                              "adopted", "created_at"}
+        assert "previous_record" not in detail.text and _DRAFT_TEXT not in detail.text
+        # Word 同样不写出旧草稿
+        exported = a.get(f"{base}/export", headers=ah)
+        assert exported.status_code == 200
+        text = "\n".join(p.text for p in Document(io.BytesIO(exported.content)).paragraphs)
+        assert _DRAFT_TEXT not in text and "行动指引" in text

@@ -21,6 +21,8 @@ import time
 from contextlib import closing
 from typing import Any, Optional
 
+import httpx
+
 from app.services import llm_ask, llm_call_log, llm_remediate, remediation_budget
 from app.services.account_store import (
     AccountStore,
@@ -57,6 +59,29 @@ class _Stale(Exception):
 
 class _Budget(Exception):
     """发送前核验：账户额度不足以覆盖本次最坏路径的调用数。"""
+
+
+class _Unconfirmed(Exception):
+    """同一条目上一次调用结果未确认（超时）：重复提交只回看，不重发。"""
+
+
+class _SendBlocked(Exception):
+    """逐次调用的发送前核验未通过（撤权/过期/条目或正文变化）：中止后续调用。
+    ``cause`` 是应当如实返回给客户端的受控错误。"""
+
+    def __init__(self, cause: OwnedRevisionError) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+
+
+# 超时=调用可能已发出并计费：不按确定失败处理（codex 复核 b869441）
+_UNCONFIRMED_ERROR = ("上次补写结果未确认（处理超时），已发出的模型请求可能已计费；"
+                      "如需重新检查，请明确发起重试")
+# 允许向客户端展示/写入报告的条目字段；其余（如 previous_record 历史工件）
+# 只留库内，不出接口（codex 复核 b869441：详情只返回允许展示的字段）
+_ENTRY_FIELDS = ("mode", "guidance", "elsewhere", "draft", "quote_verified",
+                 "adopted", "adopted_at", "user_edited", "user_edited_at",
+                 "created_at", "initial_draft", "past_adoptions")
 
 
 # ---- 事务内公共件 ----
@@ -109,8 +134,19 @@ def _error_response(item_id: str, item_name: str, error: str) -> dict:
             "mode": "error", "error": error}
 
 
+def _project_entry(entry: dict) -> dict:
+    """条目只保留允许展示的字段（存储不变）。"""
+    return {key: entry[key] for key in _ENTRY_FIELDS if key in entry}
+
+
 def _entry_response(item_id: str, item_name: str, entry: dict) -> dict:
-    return {"ok": True, "item_id": item_id, "item_name": item_name, **entry}
+    return {"ok": True, "item_id": item_id, "item_name": item_name,
+            **_project_entry(entry)}
+
+
+def _unconfirmed_response(item_id: str, item_name: str) -> dict:
+    return {"ok": False, "item_id": item_id, "item_name": item_name,
+            "mode": "error", "unconfirmed": True, "error": _UNCONFIRMED_ERROR}
 
 
 def _result_response(item_id: str, item_name: str, result: dict) -> dict:
@@ -130,9 +166,11 @@ def _result_response(item_id: str, item_name: str, result: dict) -> dict:
 # ---- 生成 ----
 
 def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
-             *, ttl: float) -> dict:
+             *, ttl: float, retry_unconfirmed: bool = False) -> dict:
     """生成补充参考：负清单/保护领域只给行动指引（零模型）；其余先查
-    「写在别处」，确缺失出中性示范草稿。按检查项缓存，重复请求不重调。"""
+    「写在别处」，确缺失出中性示范草稿。按检查项缓存，重复请求不重调。
+    上一次调用结果未确认（超时）时，重复提交只回看该状态；只有用户
+    显式带 ``retry_unconfirmed`` 才另起一次。"""
     budget = remediation_call_budget_from_env()
     # 读事务：会话+本人+有效期+资格+缓存
     try:
@@ -195,6 +233,14 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
         """预留事务内（与额度登记同一事务）的发送前核验。"""
         live_actor = _session(conn, token)  # 撤权/登出复核
         fresh = _load_live_review(conn, live_actor["id"], review_id, ttl)
+        # 回放优先（codex 复核 b869441）：同一条目上一次结果未确认 →
+        # 只回看，不新登记不调用；显式 retry_unconfirmed 才另起一次
+        state_row = conn.execute(
+            "SELECT state FROM remediation_calls WHERE review_id=? AND item_id=?",
+            (review_id, item_id)).fetchone()
+        if (state_row is not None and state_row["state"] == "unconfirmed"
+                and not retry_unconfirmed):
+            raise _Unconfirmed
         live_item = _eligible_item(fresh, item_id)
         now_no_llm = (llm_remediate.is_negative_item(live_item)
                       or llm_remediate.needs_specialist(live_item, fresh.get("text") or ""))
@@ -220,6 +266,8 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
             raise OwnedRevisionError(
                 "budget_exceeded",
                 "本次审查剩余的补写调用额度不足以完成查证，请重新提交合同审查或联系管理员") from exc
+        except _Unconfirmed:
+            return _unconfirmed_response(item_id, item_name)
         if reservation == "expired":
             raise OwnedRevisionError("not_found", "审查记录已过期")
         if reservation == "interrupted":
@@ -246,7 +294,28 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
                        else "本次审查的补写调用额度已用完或结果不可用，请重新提交合同审查")
             raise OwnedRevisionError("conflict", message)
 
-        # 事务外：模型调用（记账落账户库；每次调用发出前持久计数）
+        def before_call() -> None:
+            """逐次调用的发送前核验（codex 复核 b869441：分段补写在撤权后
+            不得继续发出）：每次发送前重新核验会话、有效期、正文与条目
+            资格，通过后才登记该次调用；不通过则中止，后续调用不再发出。"""
+            try:
+                with closing(connect()) as conn:
+                    conn.execute("BEGIN")
+                    live_actor = _session(conn, token)
+                    fresh = _load_live_review(conn, live_actor["id"], review_id, ttl)
+                    _eligible_item(fresh, item_id)
+                    if not _same_source(fresh, document_version, text):
+                        raise OwnedRevisionError(
+                            "conflict", "合同正文已变化，已停止后续调用，请刷新页面后重试")
+            except OwnedRevisionError as exc:
+                raise _SendBlocked(exc) from exc
+            except sqlite3.Error as exc:
+                raise _SendBlocked(OwnedRevisionError(
+                    "unavailable", "补充参考暂不可用")) from exc
+            remediation_budget.note_call_started(guard, connect=connect)
+
+        # 事务外：模型调用（记账落账户库）
+        seen = {}
         try:
             with llm_call_log.record_account_db(accounts.path), \
                     llm_call_log.record_node(
@@ -255,12 +324,27 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
                         trace_id=llm_call_log.new_call_id()):
                 result = llm_remediate.remediate_item(
                     item=item, contract_text=text, clause_context=clause_context,
-                    category=category,
-                    before_call=lambda: remediation_budget.note_call_started(
-                        guard, connect=connect))
+                    category=category, before_call=before_call,
+                    error_sink=lambda exc: seen.__setitem__("exc", exc))
         except Exception:
             remediation_budget.finish(review_id, item_id, success=False, connect=connect)
             raise
+        failure = seen.get("exc")
+        if isinstance(failure, _SendBlocked):
+            # 发送前核验未通过：中止后的收口（已发出的调用照常计额）
+            remediation_budget.finish(review_id, item_id, success=False, connect=connect)
+            raise failure.cause
+        if isinstance(failure, httpx.TimeoutException):
+            # 超时=请求可能已发出并计费：记「结果未确认」，不按确定失败收口
+            try:
+                with closing(connect()) as conn, conn:
+                    conn.execute(
+                        "UPDATE remediation_calls SET state='unconfirmed'"
+                        " WHERE review_id=? AND item_id=? AND state='processing'",
+                        (review_id, item_id))
+            except sqlite3.Error as exc:
+                raise OwnedRevisionError("unavailable", "补充参考暂不可用") from exc
+            return _unconfirmed_response(item_id, item_name)
         landed = None
         try:
             landed = _land(accounts, token, review_id, item_id, item_name, result,
@@ -449,13 +533,15 @@ def edit(accounts: AccountStore, token: str, review_id: str, item_id: str,
     except sqlite3.Error as exc:
         raise OwnedRevisionError("unavailable", "补充参考暂不可用") from exc
     return {"ok": True, "item_id": item_id,
-            "item_name": str(item.get("name") or ""), **rem}
+            "item_name": str(item.get("name") or ""), **_project_entry(rem)}
 
 
 # ---- 标记选用（只表态不核查；不改档位是铁律） ----
 
 def adopt(accounts: AccountStore, token: str, review_id: str, item_id: str,
-          *, ttl: float) -> dict:
+          expected_draft: str, *, ttl: float) -> dict:
+    """选用绑定用户看到的那一版草稿：``expected_draft`` 与当前草稿正文
+    不符（旧页面）→ 409，不把没看过的版本标成已选用（codex 复核 b869441）。"""
     try:
         with closing(accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -466,6 +552,9 @@ def adopt(accounts: AccountStore, token: str, review_id: str, item_id: str,
             rem = rems.get(item_id)
             if not isinstance(rem, dict) or rem.get("mode") != "draft":
                 raise OwnedRevisionError("conflict", "该条目暂无补写草稿，不能标记选用")
+            draft = rem.get("draft")
+            if not isinstance(draft, dict) or draft.get("clause_draft") != expected_draft:
+                raise OwnedRevisionError("conflict", "草稿已在其他地方更改，请刷新后再标记选用")
             rem = {**rem, "adopted": True, "adopted_at": time.time()}
             rems[item_id] = rem
             fresh["remediations"] = rems
@@ -484,9 +573,10 @@ def adopt(accounts: AccountStore, token: str, review_id: str, item_id: str,
 # ---- 详情读侧视图（刷新恢复；与共享版读侧同规则） ----
 
 def read_view(data: dict) -> Optional[dict]:
-    """详情里的补充参考视图；无记录返回 None。
+    """详情/Word 导出共用的补充参考视图；无记录返回 None。
     历史草稿可能早于当前禁止清单——条目现在是负清单/保护领域时按行动
-    指引呈现，不展示旧草稿（存储不变，只改呈现）。"""
+    指引呈现，不展示旧草稿；条目只保留允许展示的字段（含行动指引条目
+    携带的历史工件 previous_record 一律不出接口）。存储不变，只改呈现。"""
     saved = _saved(data)
     if not saved:
         return None
@@ -509,4 +599,4 @@ def read_view(data: dict) -> Optional[dict]:
             elsewhere = dict(raw) if isinstance(raw, dict) else {}
             elsewhere["context_available"] = True
             safe[iid] = {**old, "elsewhere": elsewhere}
-    return safe
+    return {iid: _project_entry(entry) for iid, entry in safe.items()}

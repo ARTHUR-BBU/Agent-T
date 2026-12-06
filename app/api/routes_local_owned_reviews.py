@@ -277,6 +277,7 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
             from app.services.owned_remediation import read_view as _remediation_view
             return {"id": row["id"], **{key: data.get(key) for key in _DETAIL_FIELDS},
                     "remediations": _remediation_view(data),
+                    "remediation_states": _load_owned_remediation_states(conn, review_id),
                     "precheck": _precheck_view(data),
                     "stance_label": data.get("stance_label"),
                     "stance_declaration": data.get("stance_declaration"),
@@ -357,6 +358,20 @@ def _load_owned_finding_statuses(conn: sqlite3.Connection,
         (review_id,)).fetchall()
     return {r[0]: r[1] for r in rows
             if isinstance(r[0], str) and isinstance(r[1], str)}
+
+
+def _load_owned_remediation_states(conn: sqlite3.Connection,
+                                   review_id: str) -> dict[str, str]:
+    """各检查项的补写任务状态（processing/success/failed/interrupted/
+    unconfirmed）：详情刷新后据此显示「处理中」「结果未确认」。表不存在
+    （从未发起过）返回 {}——只读连接不建表。"""
+    if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' "
+            "AND name='remediation_calls'").fetchone() is None:
+        return {}
+    return {r[0]: r[1] for r in conn.execute(
+        "SELECT item_id, state FROM remediation_calls WHERE review_id=?",
+        (review_id,)).fetchall() if isinstance(r[0], str) and isinstance(r[1], str)}
 
 
 def _load_owned_row_text(request: Request,
@@ -1210,6 +1225,16 @@ class OwnedRemediateEditBody(BaseModel):
     expected_draft: str = Field(max_length=6000)
 
 
+class OwnedRemediateBody(BaseModel):
+    # 用户显式另起一次（上一次结果未确认时）；缺省只回看该次状态、不重发
+    retry_unconfirmed: bool = False
+
+
+class OwnedRemediateAdoptBody(BaseModel):
+    # 用户看到的那一版草稿正文：与当前草稿不符（旧页面）→ 409
+    expected_draft: str = Field(max_length=6000)
+
+
 def _remediate_guard(request: Request) -> tuple[str, AccountStore]:
     """补写写端点公共防护链（写级 Origin + CSRF）；读端点由服务层核会话。"""
     _path, token, accounts = _revision_gate(request)
@@ -1217,17 +1242,25 @@ def _remediate_guard(request: Request) -> tuple[str, AccountStore]:
 
 
 @router.post("/{review_id}/items/{item_id}/remediate")
-def owned_remediate_generate(review_id: str, item_id: str, request: Request):
+def owned_remediate_generate(review_id: str, item_id: str, request: Request,
+                             body: OwnedRemediateBody | None = None):
     """生成补充参考（负清单类目只给行动指引；其余先查「写在别处」再出草稿）。
-    按检查项缓存，重复请求不重调模型；全程不改检查项档位。"""
+    按检查项缓存，重复请求不重调模型；全程不改检查项档位。
+    上一次调用结果未确认（超时）时重复提交只回看；另起一次须显式带
+    retry_unconfirmed。"""
     from app.services.owned_remediation import generate
     from app.services.owned_revision import OwnedRevisionError
     token, accounts = _remediate_guard(request)
     try:
         result = generate(accounts, token, review_id, item_id,
-                          ttl=review_store.ttl_seconds)
-        # 输出走共享版同一 Schema 校验（与共享版响应契约一致）
+                          ttl=review_store.ttl_seconds,
+                          retry_unconfirmed=bool(body and body.retry_unconfirmed))
+        # 输出走共享版同一 Schema 校验（与共享版响应契约一致）；
+        # unconfirmed 是账户端专有标记（共享 Schema 之外），校验后补回
+        unconfirmed = result.pop("unconfirmed", False) is True
         result = RemediateResponse(**result).model_dump()
+        if unconfirmed:
+            result["unconfirmed"] = True
     except OwnedRevisionError as exc:
         raise _revision_error(exc) from exc
     except ValueError as exc:  # Schema 校验不通过：不把未校验的结果发给客户端
@@ -1277,13 +1310,15 @@ def owned_remediate_edit(review_id: str, item_id: str,
 
 
 @router.post("/{review_id}/items/{item_id}/remediate/adopt")
-def owned_remediate_adopt(review_id: str, item_id: str, request: Request):
-    """标记选用：只表态不核查；不改档位是铁律。"""
+def owned_remediate_adopt(review_id: str, item_id: str,
+                          body: OwnedRemediateAdoptBody, request: Request):
+    """标记选用：只表态不核查；不改档位是铁律。
+    绑定用户看到的那一版草稿（expected_draft），旧页面提交 → 409。"""
     from app.services.owned_remediation import adopt
     from app.services.owned_revision import OwnedRevisionError
     token, accounts = _remediate_guard(request)
     try:
-        result = adopt(accounts, token, review_id, item_id,
+        result = adopt(accounts, token, review_id, item_id, body.expected_draft,
                        ttl=review_store.ttl_seconds)
     except OwnedRevisionError as exc:
         raise _revision_error(exc) from exc

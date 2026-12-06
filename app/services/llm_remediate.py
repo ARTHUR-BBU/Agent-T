@@ -139,6 +139,7 @@ def remediate_item(
     clause_context: str = "",
     category: str = "procurement",
     before_call: Callable[[], None] | None = None,
+    error_sink: Callable[[BaseException], None] | None = None,
 ) -> dict[str, Any]:
     """未找到条目补写建议（纯读合同 + 单次模型调用；不改任何状态）。
 
@@ -147,7 +148,10 @@ def remediate_item(
      elsewhere: {found, summary, quotes:[..]},
      draft: {needed, clause_draft, placement, related:[], blanks:[..]},
      quote_verified}
-    """
+
+    ``error_sink``（可选）：调用失败、转成固定失败文案之前，把真实异常
+    交给调用方一次（账户模式据此区分「超时=结果未确认」与其他失败）。
+    缺省不回调，返回值与此前完全一致。"""
     # 负清单：入口级拦截（老钱 2.4）——零模型调用、零费用
     if is_negative_item(item):
         return {
@@ -207,13 +211,17 @@ def remediate_item(
         raw = chat(system, user)
     except OwnedTransportError:
         raise
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         logger.exception("Remediate LLM API error")
-        return {"ok": False, "error": "智能补写服务暂时不可用，请稍后重试",
-                "mode": "error",
-                "elsewhere": {"found": False, "summary": "", "quotes": []},
-                "draft": {"needed": False, "clause_draft": "", "placement": "",
-                          "related": [], "blanks": []}}
+        failed = {"ok": False, "error": "智能补写服务暂时不可用，请稍后重试",
+                  "mode": "error",
+                  "elsewhere": {"found": False, "summary": "", "quotes": []},
+                  "draft": {"needed": False, "clause_draft": "", "placement": "",
+                            "related": [], "blanks": []}}
+        if error_sink is not None:
+            # 调用方要看真实异常：回调一次后仍返回同一份固定失败文案
+            error_sink(exc)
+        return failed
 
     parsed = _parse_result(raw)
     if not parsed.get("ok"):
