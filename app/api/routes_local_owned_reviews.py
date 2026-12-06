@@ -996,6 +996,22 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
             except OwnedAskLedgerError:
                 pass  # 撤权/过期拒绝收口 → pending 留待 reconcile
             result = {"ok": False, "unconfirmed": True}
+        if not unconfirmed and isinstance(result, dict) \
+                and result.get("ok") is True:
+            answer_obj = result.get("answer")
+            if isinstance(answer_obj, dict) and "quote_verified" in answer_obj:
+                # 接线处字段对齐（codex 复核 800416b）：共享 ask_about_item 的
+                # 原文核验会把布尔 quote_verified 写进回答对象；账户校验规定
+                # 回答只能含七个契约字段，内层重复字段会让有效回答被判失败。
+                # 只摘除这一个核验标记、原样保留在结果外层；其余契约外字段
+                # 不做投影，仍由账户校验整体拒绝。
+                inner_verified = answer_obj["quote_verified"]
+                result = {**result,
+                          "answer": {k: v for k, v in answer_obj.items()
+                                     if k != "quote_verified"}}
+                if result.get("quote_verified") is None \
+                        and type(inner_verified) is bool:
+                    result["quote_verified"] = inner_verified
         if not unconfirmed:
             # 已确认结局才结算；unknown 保持 unknown（不落 failed）
             try:

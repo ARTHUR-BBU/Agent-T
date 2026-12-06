@@ -509,6 +509,28 @@ def select_draft(accounts: AccountStore, token: str, review_id: str,
 
 # ---- 连带影响分析（impact，D4：选定后显式触发） ----
 
+_STALE_RESULT = {"status": "stale", "reason": "selection_or_version_changed",
+                 "message": "合同正文或选定版别已变化，请刷新页面后重新发起分析"}
+
+
+def _selection_current(conn: sqlite3.Connection, review_id: str, item_id: str,
+                       draft_id: str, stance: str, document_version: str) -> bool:
+    """发送前核对（codex 复核 800416b）：当前正文版本 == 草案对应的正文
+    版本 == 选定行登记时的正文版本，且选定仍是 (draft_id, stance)。
+    任一不符 = 调用对象已过期，调用方必须零调用、零扣额并提示刷新。"""
+    drow = conn.execute(
+        "SELECT document_version FROM revision_drafts WHERE id=?",
+        (draft_id,)).fetchone()
+    if drow is None or (drow["document_version"] or "") != document_version:
+        return False
+    srow = conn.execute(
+        "SELECT draft_id, stance, document_version FROM selected_drafts"
+        " WHERE review_id=? AND item_id=?", (review_id, item_id)).fetchone()
+    return (srow is not None and srow["draft_id"] == draft_id
+            and srow["stance"] == stance
+            and (srow["document_version"] or "") == document_version)
+
+
 def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                    item_id: str, draft_id: str, request_id: str, *,
                    ttl: float) -> dict:
@@ -562,6 +584,11 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
             clause_index = data.get("clause_index") \
                 if isinstance(data.get("clause_index"), dict) else None
             document_version = str(data.get("document_version") or "")
+            # 发送前核对①：正文已换版仍拿旧选定草案发起 → 提示刷新，
+            # 零调用零扣额（也不写 uncovered 行——否则会盖上新版本的标记）
+            if not _selection_current(conn, review_id, item_id, draft_id,
+                                      sel_stance, document_version):
+                return dict(_STALE_RESULT)
             excl_ranges, excl_ids = _exclude_ranges_for_item(item, clause_index)
             reliable = bool(clause_index) and bool(excl_ids) and any(
                 _clause_span_ok(clause_index, cid) for cid in excl_ids)
@@ -603,12 +630,19 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                      report, "uncovered", "", sel_stance, document_version, ttl)
         return {"status": "uncovered", "report": report}
 
-    # 短事务②：会话+有效期复核 + 原子预留（额度检查与登记同一事务）
+    # 短事务②：会话+有效期复核 + 发送前核对 + 原子预留（同一事务）
     try:
         with closing(accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = _session(conn, token)
-            _load_live_review(conn, actor["id"], review_id, ttl)
+            data2 = _load_live_review(conn, actor["id"], review_id, ttl)
+            # 发送前核对②（codex 复核 800416b）：与额度登记同一事务——
+            # 定位期间换了选定版别/正文换版 → 提示刷新，零调用零扣额。
+            # 模型已发出后才变化的，由事务③按历史标记处理（已验证）。
+            if not _selection_current(conn, review_id, item_id, draft_id,
+                                      sel_stance,
+                                      str(data2.get("document_version") or "")):
+                return dict(_STALE_RESULT)
             if budget <= 0:
                 # D2：默认 0=未开启（发送前拦截，零扣额）；额度门先于通道门
                 return {"status": "budget_exceeded",

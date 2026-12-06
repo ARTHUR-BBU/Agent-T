@@ -630,3 +630,117 @@ def test_state_requests_filtered_per_item(tmp_path, monkeypatch):
         assert st_b["drafts"] == []
         # 额度仍按合同汇总：ai-1 视角剩余 = 3-1
         assert st_b["remaining"]["revision"] == 2
+# ---------- codex 复核 800416b：影响分析发送前核对（两条） ----------
+
+def _bump_document_version(accounts, rid, new_version):
+    """直接改审查单正文版本（模拟换版）。"""
+    with accounts._connect() as conn:
+        data_raw = conn.execute("SELECT data FROM reviews WHERE id=?",
+                                (rid,)).fetchone()[0]
+    with accounts._connect() as conn, conn:
+        updated = json.dumps({**json.loads(data_raw),
+                              "document_version": new_version}, ensure_ascii=False)
+        conn.execute("UPDATE reviews SET data=? WHERE id=?", (updated, rid))
+
+
+def test_impact_stale_when_body_reversioned_before_send(tmp_path, monkeypatch):
+    """正文已换版，仍拿旧选定草案发起分析 → 提示刷新，零调用零扣额零落档。"""
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=3,
+                                                    impact_budget=2)
+    calls = []
+
+    def stub(**kwargs):
+        calls.append(1)
+        return _REV_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        r1 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert r1["status"] == "ok"
+        sel = a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                                     "draft_id": r1["draft_id"],
+                                                     "stance": "平衡"},
+                     headers={**ah, **_ORIGIN})
+        assert sel.status_code == 200
+        # 换版发生在发起分析**之前**
+        _bump_document_version(accounts, rid, "dv-r2")
+        im = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                           "draft_id": r1["draft_id"],
+                                           "request_id": "im1"},
+                    headers={**ah, **_ORIGIN})
+        assert im.status_code == 200, im.text
+        body = im.json()
+        assert body["status"] == "stale" and "刷新" in body["message"]
+        assert len(calls) == 1  # 只有那次生成；分析零模型调用
+        assert _ledger_rows(accounts) == {"rq1": "success"}  # 分析零扣额
+        with accounts._connect() as conn:
+            # 旧草案的分析零落档——否则会盖上新版本的标记冒充现行
+            assert conn.execute("SELECT count(*) FROM impact_reports").fetchone()[0] == 0
+        # 回看：旧选定如实标为历史，没有冒充当前的分析
+        st = a.get(f"{url}/revision", params={"item_id": "ai-1"}, headers=ah).json()
+        assert st["document_version"] == "dv-r2"
+        assert st["selected"]["version_changed"] is True
+        assert st["impact"] is None
+
+
+def test_impact_stale_when_selection_switched_during_locating(tmp_path, monkeypatch):
+    """定位关联条款期间（模型调用之前）换了选定版别 → 提示刷新，零调用零扣额。"""
+    import app.services.owned_revision as ormod
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=3,
+                                                    impact_budget=2)
+    mode = {"v": "revision"}
+    calls = []
+
+    def stub(**kwargs):
+        calls.append(mode["v"])
+        return _REV_STUB_RAW if mode["v"] == "revision" else _IMPACT_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    holder = {"done": False}
+    real_locate = ormod.find_related_clauses
+
+    def switching_locate(*args, **kwargs):
+        if not holder["done"]:
+            holder["done"] = True
+            resp = holder["client"].post(
+                f"/api/local-accounts/contracts/{rid}/revision/select",
+                json={"item_id": "ai-1", "draft_id": holder["draft2"],
+                      "stance": "进取"},
+                headers=holder["headers"])
+            assert resp.status_code == 200
+        return real_locate(*args, **kwargs)
+
+    monkeypatch.setattr(ormod, "find_related_clauses", switching_locate)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        r1 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        r2 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq2"},
+                    headers={**ah, **_ORIGIN}).json()
+        sel = a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                                     "draft_id": r1["draft_id"],
+                                                     "stance": "平衡"},
+                     headers={**ah, **_ORIGIN})
+        assert sel.status_code == 200
+        holder.update(client=a, draft2=r2["draft_id"], headers={**ah, **_ORIGIN})
+        mode["v"] = "impact"
+        im = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                           "draft_id": r1["draft_id"],
+                                           "request_id": "im1"},
+                    headers={**ah, **_ORIGIN})
+        assert im.status_code == 200, im.text
+        body = im.json()
+        assert body["status"] == "stale" and "刷新" in body["message"]
+        assert "impact" not in calls  # 模型零调用
+        assert _ledger_rows(accounts) == {"rq1": "success", "rq2": "success"}
+        with accounts._connect() as conn:
+            assert conn.execute("SELECT count(*) FROM impact_reports").fetchone()[0] == 0
+        st = a.get(f"{url}/revision", params={"item_id": "ai-1"}, headers=ah).json()
+        assert st["selected"]["draft_id"] == r2["draft_id"]
+        assert st["impact"] is None

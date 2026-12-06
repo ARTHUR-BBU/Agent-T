@@ -1,4 +1,5 @@
 """Isolated read experiment; existing shared contract APIs remain unprotected."""
+import json
 import time
 
 from fastapi.testclient import TestClient
@@ -1222,3 +1223,66 @@ def test_ask_real_path_timeout_marks_unknown_once(tmp_path, monkeypatch):
         thread = a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
                        headers=ah).json()["turns"]
         assert len(thread) == 1 and "未确认" in (thread[0].get("error") or "")
+def test_ask_real_path_success_with_network_only_stub(tmp_path, monkeypatch):
+    """codex 复核 800416b：只替换网络响应、保留真实处理代码（原文核验会把
+    布尔 quote_verified 写进回答对象）→ 追问必须成功，不得被判失败。"""
+    from app.api import routes_local_owned_reviews as routes_mod
+    path = tmp_path / "ask-real.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    rid = _seed_observation_review(owned, alice)
+    monkeypatch.setenv("OWNED_ASK_OUTBOUND_BUDGET", "3")
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-test-fake")  # 过 Key 门，真实走到 chat 层
+    monkeypatch.setattr(routes_mod, "_ASK_SERVICE", None)
+    net_raw = json.dumps({
+        "风险等级": "中",
+        "这条在查啥": "付款期限有没有写清楚",
+        "原文在哪": "甲方应按约定支付货款",
+        "问题是啥": "只写了按约定支付，没有写明具体的付款期限",
+        "建议怎么改": "补充约定付款日期或付款节点",
+        "改写稿": "",
+        "还想问": "是否以验收合格作为付款前提",
+    }, ensure_ascii=False)
+    calls = []
+
+    def net_stub(**kwargs):
+        calls.append(kwargs.get("user"))
+        return net_raw
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", net_stub)
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        key = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()["ai"]["findings"][0]["finding_key"]
+        raw = a.post(f"/api/local-accounts/contracts/{rid}/ai-finding/status",
+                     json={"finding_key": key, "status": "confirmed"}, headers={**ah, **origin})
+        assert raw.status_code == 200, raw.text
+        item_id = raw.json()["item_id"]
+        resp = a.post(f"/api/local-accounts/contracts/{rid}/ask",
+                      json={"item_id": item_id, "question": "付款期限是怎么约定的",
+                            "request_id": "real-1"},
+                      headers={**ah, **origin})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["ok"] is True and body["status"] == "completed", body
+        assert len(calls) == 1
+        thread = a.get(f"/api/local-accounts/contracts/{rid}/ask/thread",
+                       headers=ah).json()["turns"]
+        assert len(thread) == 1 and thread[0]["state"] == "success"
+        answer = thread[0]["answer"]
+        assert answer["问题是啥"] == "只写了按约定支付，没有写明具体的付款期限"
+        assert answer["建议怎么改"] == "补充约定付款日期或付款节点"
+        # 核验标记只在结果外层（回看不泄露内层重复字段）；原文真实命中 → 已核验
+        assert "quote_verified" not in answer
+        assert thread[0]["quote_verified"] is True
+        with accounts._connect() as conn:
+            outcomes = dict(conn.execute(
+                "SELECT request_id, outcome FROM owned_ask_attempts").fetchall())
+        assert outcomes == {"real-1": "success"}
