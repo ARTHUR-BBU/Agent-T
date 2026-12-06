@@ -3,6 +3,10 @@
   const $ = (id) => document.getElementById(id);
   let session = null, generation = 0, selection = 0, categories = [], pending = null, busy = false, timer = null;
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
+  // 第二批能力写口（AI 发现人工决定/追问/修改建议）的页内状态：只存内存，
+  // 随 clearPrivate/resetInteraction 整体清空（对话、草案、输入框一律不落浏览器存储）
+  let thread = null, threadSeq = 0, revSeq = 0, detailItems = [];
+  const revisionStates = new Map(), expandedPanels = new Set(), collapsedPanels = new Set(), askDrafts = new Map(), revBusy = new Map(), revNotices = new Map(), askSeqs = new Map();
   const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   // R4/FB-07 详情页报告化：档位四态常量（checklist.py 单一权威）→ 徽标
   // 配色类名映射；排列风险优先（需关注→未找到→通过→本类不适用）
@@ -28,6 +32,7 @@
   function clearPrivate() {
     generation++; selection++; clearTimeout(timer); pending = null; busy = false;
     invalidateExport(); currentReview = null; releaseReportUrl();
+    resetInteraction();  // 对话/草案/影响分析/提问草稿/展开的面板一并清空（不跨会话残留）
     closeEvidenceDialog();
     if ($("confirm").open) $("confirm").close();
     $("upload-form").reset(); $("password").value = ""; $("history").replaceChildren(); $("items").replaceChildren();
@@ -196,7 +201,7 @@
     });
     return button;
   }
-  function renderCapabilities(reviewId, data) {
+  function renderCapabilities(reviewId, data, reload) {
     const box = $("capabilities"); box.replaceChildren();
     const ai = data && data.ai;
     if (!ai) return;
@@ -230,16 +235,40 @@
             `AI 未完成发现检查（${reasonText(pendingSource && (pendingSource.reason || pendingSource.skipped_reason))}）。`));
         }
       }
+      if (ai.findings.length) {
+        card.append(capEl("p", "owned-muted", "以下包含 AI 的分析观点，仅供参考；有原文锚点的发现经您确认后才列入清单。"));
+      }
       for (const finding of ai.findings) {
+        if (!finding || typeof finding !== "object") continue;
         const row = capEl("div", "owned-cap-row");
         const cls = finding.status === "confirmed" ? "pass" : finding.status === "disputed" ? "attention" : "notfound";
         row.append(capEl("span", `owned-badge owned-badge-${cls}`, FINDING_STATUS[finding.status] || finding.status || "待你确认"));
-        row.append(capEl("strong", null, `${DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察"}：${finding.title || "（无标题）"}`));
+        const dimension = finding.source_type === "standalone" ? "需核实" : DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察";
+        row.append(capEl("strong", null, `${dimension}：${finding.title || "（无标题）"}`));
         if (finding.comment) row.append(capEl("p", "owned-card-note", finding.comment));
-        if (finding.rule_link) row.append(capEl("p", "owned-muted", `关联规则：${finding.rule_link}`));
+        if (finding.rule_link) {
+          const link = capEl("p", "owned-muted", `关联规则：${finding.rule_link}`);
+          // 带规则条目 id 时可点 → 跳到清单里该条（共享版「清单相关条目 ↗」）
+          if (finding.rule_item_id && itemById[finding.rule_item_id]) {
+            link.append(jumpButton("清单相关条目 ↗", finding.rule_item_id));
+          }
+          row.append(link);
+        }
         if (finding.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${finding.quote}`));
         const button = evidenceButton(reviewId, finding.evidence && finding.evidence.evidence_id, finding.clause_id);
         if (button) row.append(button);
+        // 物化状态：确认后已列入逐条清单（本页清单在 AI 发现卡上方）
+        if (finding.materialized) {
+          const materialized = capEl("p", "owned-muted");
+          materialized.append(finding.status === "disputed"
+            ? "已从清单撤回（可恢复确认）" : "已列入上方清单，可生成修改建议、可追问");
+          if (finding.status !== "disputed" && finding.item_id && itemById[finding.item_id]) {
+            materialized.append(jumpButton("清单中的这条 ↗", finding.item_id));
+          }
+          row.append(materialized);
+        }
+        addMaybe(row, findingActions(reviewId, finding, reload));
+        row.append(panelsBox("opinion:" + finding.finding_key, finding.title || "AI 观点"));
         card.append(row);
       }
       box.append(card);
@@ -354,6 +383,597 @@
       box.append(card);
     }
   }
+  // ---------- 第二批能力写口（owned-full-capability）：AI 发现人工决定 / 追问 / 修改建议 ----------
+  // 交互与文案移植自共享版 app.js（renderAiFindings / sendAsk / renderAnswer /
+  // renderRevCards），呈现改为本页的 DOM API + textContent。铁律：
+  // ① 模型/用户/服务端文本一律 textContent，不拼 HTML；
+  // ② request_id 由前端为**每一次用户主动发起**生成（crypto.randomUUID，旧环境
+  //    兜底），失败不自动原编号重发；结果「未确认」时只给「刷新回看」，不给会
+  //    再次发送的按钮；
+  // ③ 每个异步流程捕获「清场代数+会话+选择序号+当前合同」，await 之后先核验：
+  //    等待期间切合同/退出登录/切账号 → 迟到结果一律丢弃、不碰页面；
+  // ④ 服务端返回的非成功态（budget_exceeded/degraded/unconfirmed/stale/
+  //    inflight…）的 message 原样呈现，不当成功；version_changed/selected_changed
+  //    明示「之前版本/此前选定」，不冒充当前版别的结论；
+  // ⑤ 补写（remediate）后端未提供账户端点，本页不设入口（见 renderItemActions）。
+  function resetInteraction() {
+    thread = null; threadSeq++; revSeq++; detailItems = [];
+    revisionStates.clear(); expandedPanels.clear(); collapsedPanels.clear(); askDrafts.clear(); revBusy.clear(); revNotices.clear(); askSeqs.clear();
+  }
+  const takeSnap = () => ({epoch: generation, session, selection, reviewId: currentReview});
+  const snapCurrent = (snap) => snap.epoch === generation && snap.session === session
+    && snap.selection === selection && currentReview === snap.reviewId;
+  const newRequestId = () => (window.crypto && typeof crypto.randomUUID === "function")
+    ? crypto.randomUUID()
+    : "req-" + Date.now().toString(36) + Math.random().toString(36).slice(2);
+  const ownedPath = (reviewId, suffix) => "/contracts/" + encodeURIComponent(reviewId) + suffix;
+  const addMaybe = (parent, node) => { if (node) parent.append(node); };
+  const str = (value) => (typeof value === "string" ? value : "");
+  function actionButton(label, cls, handler, attributes) {
+    const button = capEl("button", cls, label);
+    button.type = "button";
+    for (const [name, value] of Object.entries(attributes || {})) button.setAttribute(name, value);
+    button.addEventListener("click", handler);
+    return button;
+  }
+  const askable = (item) => item.status === "需关注";   // 「未找到」须先补写（后端未提供），不设追问入口
+  const revEligible = (item) => item.status === "需关注" && item.tag_source !== "ai_opinion" && !!item.quote;
+  function panelsBox(key, name) {
+    const box = capEl("div");
+    box.dataset.role = "panels"; box.dataset.itemId = key; box.dataset.name = name;
+    return box;
+  }
+  function toggleButton(label, role, key, reviewId) {
+    const button = actionButton(label, "owned-btn", () => {
+      const token = role + ":" + key;
+      // 用户手动折叠的面板记下来：之后重拉详情不再被自动展开顶开
+      if (expandedPanels.has(token)) { expandedPanels.delete(token); collapsedPanels.add(token); }
+      else { expandedPanels.add(token); collapsedPanels.delete(token); }
+      mountPanels(reviewId);
+      const panel = document.querySelector(`[data-role="${role}-panel"][data-item-id="${CSS.escape(key)}"]`);
+      if (panel) { const input = panel.querySelector("textarea"); if (input) input.focus(); }
+    }, {"aria-expanded": "false"});
+    button.dataset.role = "toggle"; button.dataset.panelRole = role; button.dataset.panelKey = key;
+    return button;
+  }
+  // 刷新恢复：已有对话记录/草案/选定/影响分析的检查项自动展开对应面板
+  // （恢复出来的内容必须看得见）；返回是否有新展开
+  function autoExpand(role, keys) {
+    let changed = false;
+    for (const key of keys) {
+      const token = role + ":" + key;
+      if (!expandedPanels.has(token) && !collapsedPanels.has(token)) { expandedPanels.add(token); changed = true; }
+    }
+    return changed;
+  }
+  function jumpButton(label, itemId) {
+    return actionButton(label, "owned-link-btn", () => {
+      const target = document.querySelector('.owned-item[data-item-id="' + CSS.escape(String(itemId)) + '"]');
+      if (!target) return;
+      target.scrollIntoView({block: "start"});   // 零动画纪律：不用 smooth
+      target.classList.add("owned-flash");
+      setTimeout(() => target.classList.remove("owned-flash"), 1600);
+    });
+  }
+  function renderItemActions(reviewId, item) {
+    const actions = capEl("div", "owned-item-actions");
+    // 补写（remediate）入口预留位：后端提供账户端点后，在此为「未找到」条目追加按钮与面板
+    if (askable(item)) actions.append(toggleButton("问清楚一点", "ask", item.id, reviewId));
+    if (revEligible(item)) actions.append(toggleButton("AI 修改建议", "rev", item.id, reviewId));
+    if (!actions.childElementCount) return null;
+    const fragment = document.createDocumentFragment();
+    fragment.append(actions, panelsBox(item.id, item.name || "检查项"));
+    return fragment;
+  }
+  // 面板挂载：按内存里的展开态为每张检查项卡/AI 发现行挂载面板，再按已加载的
+  // 对话/修改建议数据渲染内容（内容渲染只动面板内部，不碰输入框）
+  function mountPanels(reviewId) {
+    for (const box of document.querySelectorAll("[data-role='panels'][data-item-id]")) {
+      const key = box.dataset.itemId;
+      box.replaceChildren();
+      if (expandedPanels.has("ask:" + key)) box.append(buildAskPanel(reviewId, key, box.dataset.name || ""));
+      if (expandedPanels.has("rev:" + key)) box.append(buildRevPanel(key));
+    }
+    for (const toggle of document.querySelectorAll("[data-role='toggle']")) {
+      toggle.setAttribute("aria-expanded",
+        expandedPanels.has(toggle.dataset.panelRole + ":" + toggle.dataset.panelKey) ? "true" : "false");
+    }
+    renderAllThreads();
+    renderAllRevPanels(reviewId);
+  }
+  // —— AI 发现的人工决定（确认/异议/恢复；观点类可讨论）——
+  function findingActions(reviewId, finding, reload) {
+    const actions = capEl("div", "owned-finding-actions");
+    const submit = (status) => async (event) => {
+      const row = event.currentTarget.closest(".owned-cap-row");
+      const buttons = Array.from(row.querySelectorAll("button"));
+      const snap = takeSnap();
+      buttons.forEach((b) => { b.disabled = true; });
+      try {
+        const data = await request(ownedPath(reviewId, "/ai-finding/status"),
+          {method: "POST", body: {finding_key: finding.finding_key, status}});
+        if (!snapCurrent(snap)) return;             // 迟到响应：丢弃，不碰页面
+        if (!data.ok) {
+          notice(data.error || "操作失败，请重试");   // 服务端拒绝原因原样呈现
+          buttons.forEach((b) => { b.disabled = false; });
+          return;
+        }
+        await reload();                              // 重拉详情：卡片状态与物化条目以服务端为准
+      } catch (e) {
+        if (!snapCurrent(snap)) return;
+        error(e);
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    };
+    const fact = !!finding.fact_type, status = finding.status;
+    if (!fact && status !== "disputed") {
+      // 观点类（对您的影响）无原文可核：入口是讨论，不是确认
+      actions.append(toggleButton("讨论这个观点", "ask", "opinion:" + finding.finding_key, reviewId));
+      if (!finding.materialized && finding.anchor_verified) {
+        actions.append(actionButton("确认并列入清单", "owned-btn owned-btn-primary", submit("confirmed")));
+      }
+    }
+    if (fact && status !== "confirmed" && status !== "disputed") {
+      actions.append(actionButton("确认无误", "owned-btn owned-btn-primary", submit("confirmed")));
+      actions.append(actionButton("有异议", "owned-btn", submit("disputed")));
+    } else if (status === "confirmed") {
+      actions.append(actionButton("有异议（撤回）", "owned-btn", submit("disputed")));
+    } else if (status === "disputed") {
+      // 事实类恢复确认（复活检查项）；观点类恢复已阅（不物化）
+      const revive = fact || finding.materialized;
+      actions.append(actionButton(revive ? "恢复确认" : "恢复已阅", "owned-btn", submit(revive ? "confirmed" : "viewed")));
+    } else if (!fact) {
+      // 观点类：默认已阅，仅提供异议入口（观点不物化、不可改写）
+      actions.append(actionButton("有异议", "owned-btn", submit("disputed")));
+    }
+    return actions.childElementCount ? actions : null;
+  }
+  // —— 追问：每张「需关注」检查项卡内嵌提问输入 + 对话记录（本疑点范围）——
+  function buildAskPanel(reviewId, key, name) {
+    const panel = capEl("div", "owned-panel owned-ask-panel");
+    panel.dataset.role = "ask-panel"; panel.dataset.itemId = key;
+    const head = capEl("p", "owned-panel-head owned-muted"); head.dataset.role = "thread-head";
+    const list = capEl("div", "owned-thread"); list.dataset.role = "thread";
+    const followups = capEl("div", "owned-followups hidden"); followups.dataset.role = "followups";
+    const status = capEl("p", "owned-inline-error hidden"); status.dataset.role = "ask-status";
+    status.setAttribute("role", "status");
+    const input = capEl("textarea", "owned-ask-input");
+    input.rows = 3; input.placeholder = "例如：违约金风险大吗？";
+    input.setAttribute("aria-label", `追问：${name}`);
+    input.value = askDrafts.get(key) || "";   // 重渲染后回填未发送的草稿（仅内存）
+    input.addEventListener("input", () => askDrafts.set(key, input.value));
+    const send = actionButton("发送", "primary owned-send", () => sendAsk(reviewId, key, input));
+    send.dataset.role = "ask-send";
+    const actions = capEl("div", "owned-actions"); actions.append(send);
+    panel.append(head, list, followups, status, input, actions);
+    return panel;
+  }
+  const turnsFor = (key) => (thread && Array.isArray(thread.turns) ? thread.turns : [])
+    .filter((t) => t && t.item_id === key);
+  function renderAllThreads() {
+    for (const panel of document.querySelectorAll("[data-role='ask-panel'][data-item-id]")) {
+      const key = panel.dataset.itemId, turns = turnsFor(key);
+      panel.querySelector("[data-role='thread-head']").textContent = `历史对话（${turns.length}轮）`;
+      const list = panel.querySelector("[data-role='thread']"); list.replaceChildren();
+      for (const turn of turns) list.append(renderTurn(turn));
+      if (!turns.length) list.append(capEl("p", "owned-thread-empty", "这个疑点还没有对话记录。"));
+      // 「还想问」建议 chips：取该疑点最近一轮成功回答（换行切分，最多 3 条）
+      const latest = turns.slice().reverse().find((t) => t.state === "success" && t.answer && typeof t.answer === "object");
+      const ideas = str(latest && latest.answer["还想问"]).split(/\n/).map((q) => q.trim()).filter(Boolean).slice(0, 3);
+      const followups = panel.querySelector("[data-role='followups']");
+      followups.replaceChildren(); followups.classList.toggle("hidden", !ideas.length);
+      if (ideas.length) {
+        followups.append(capEl("span", null, "不知道问什么？可以试试："));
+        const field = panel.querySelector("textarea");
+        const ul = document.createElement("ul");
+        for (const idea of ideas) {
+          const li = document.createElement("li");
+          li.append(actionButton(idea, "owned-chip", () => {
+            field.value = idea; askDrafts.set(key, idea); field.focus();
+          }));
+          ul.append(li);
+        }
+        followups.append(ul);
+      }
+    }
+  }
+  function renderTurn(turn) {
+    const msg = capEl("div", "owned-msg");
+    msg.dataset.turnItem = turn.item_id || "";
+    let about = "关于：" + (turn.item_name || "");
+    if (turn.source === "remediate") about += " · 补写";
+    if (turn.source === "opinion") about += "（AI 观点）";
+    msg.append(capEl("p", "owned-msg-about", about), capEl("p", "owned-msg-q", turn.question || ""));
+    const answer = capEl("div", "owned-msg-ans");
+    if (turn.state === "success" && turn.answer && typeof turn.answer === "object") {
+      answer.append(renderAnswer(turn.answer, turn.raw_text || "", turn.quote_verified !== false));
+    } else if (turn.state === "processing") {
+      answer.append(capEl("p", "owned-msg-state", "正在回答…"));
+    } else if (turn.state === "failed") {
+      // 失败原因原样呈现（含「追问结果未确认」）；对话记录里的失败轮不提供重发
+      answer.append(capEl("p", "owned-msg-state", "这次没有答上来" + (turn.error ? `（${turn.error}）` : "")));
+    }
+    msg.append(answer);
+    return msg;
+  }
+  const ANSWER_UNLOCATED = "未定位到原文";
+  // 四段式呈现（共享版 renderAnswer 的 DOM 版；后端七键不动）：原文依据 /
+  // 实际影响 / 建议改法 / 建议改写稿；未核验摘录不得呈现为已核实来源
+  function renderAnswer(answer, raw, quoteVerifiedFlag) {
+    const box = capEl("div", "owned-answer");
+    const where = str(answer["原文在哪"]), impact = str(answer["问题是啥"]);
+    const rewrite = str(answer["建议怎么改"]), draft = str(answer["改写稿"]);
+    const verified = !!quoteVerifiedFlag && !!where && where !== ANSWER_UNLOCATED;
+    if (where) {
+      box.append(capEl("p", "owned-detail-label", "原文依据"));
+      if (verified) {
+        box.append(capEl("div", "owned-detail-note owned-muted", where));
+      } else {
+        box.append(capEl("div", "owned-detail-note owned-muted", ANSWER_UNLOCATED));
+        if (where !== ANSWER_UNLOCATED) box.append(capEl("div", "owned-detail-note owned-muted", "（模型摘句未通过原文核验，已隐藏）"));
+      }
+    }
+    box.append(capEl("p", "owned-detail-label", "实际影响"));
+    if (impact) box.append(capEl("div", "owned-detail-note", impact));
+    else if (raw) box.append(capEl("pre", "owned-raw", raw));   // raw_text 兜底保留（结构化失败不装正常）
+    else box.append(capEl("div", "owned-detail-note owned-muted", "暂无"));
+    box.append(capEl("p", "owned-detail-label", "建议改法"));
+    if (rewrite) box.append(capEl("div", "owned-detail-note", rewrite));
+    else if (!draft) box.append(capEl("div", "owned-detail-note owned-muted", "暂无"));
+    if (draft && verified) {
+      // 未核验原文时不展示可复制改写稿
+      const block = capEl("div", "owned-rewrite");
+      block.append(capEl("p", "owned-detail-label", "建议改写稿"), capEl("div", "owned-rewrite-text", draft));
+      const row = capEl("div", "owned-actions");
+      row.append(actionButton("复制改写稿", "owned-btn", (event) => copyRewrite(event.currentTarget, draft)),
+        capEl("span", "owned-muted", "改写自上方原文摘句"));
+      block.append(row, capEl("p", "owned-rewrite-hint", "复制前先对照原文核一遍（确认意思没跑偏）"));
+      box.append(block);
+    }
+    return box;
+  }
+  async function copyRewrite(button, text) {
+    let copied = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    } catch (e) {
+      // 非安全上下文（如局域网 http 访问）无 clipboard API：退回临时文本框
+      const area = document.createElement("textarea");
+      area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+      document.body.append(area); area.select();
+      try { copied = document.execCommand("copy"); } catch (e2) { copied = false; }
+      area.remove();
+    }
+    button.textContent = copied ? "已复制 · 请核对后使用" : "复制失败，请手动选择复制";
+    button.classList.add("copied");
+    setTimeout(() => { button.textContent = "复制改写稿"; button.classList.remove("copied"); }, 2000);
+  }
+  function setAskStatus(panel, text, onRefresh) {
+    const line = panel.querySelector("[data-role='ask-status']");
+    line.replaceChildren(); line.classList.toggle("hidden", !text);
+    if (!text) return;
+    line.append(text);
+    // 「结果未确认」只能刷新回看（重读对话记录，零发送）——不给会再次发送的按钮
+    addMaybe(line, onRefresh ? actionButton("刷新回看", "owned-btn", onRefresh) : null);
+  }
+  async function loadThread(reviewId) {
+    const snap = takeSnap(), seq = ++threadSeq;
+    try {
+      const data = await request(ownedPath(reviewId, "/ask/thread"));
+      if (!snapCurrent(snap) || seq !== threadSeq) return;   // 迟到/过期响应丢弃
+      thread = {turns: Array.isArray(data.turns) ? data.turns.filter((t) => t && typeof t === "object") : []};
+      const reopened = autoExpand("ask", thread.turns.map((t) => t.item_id).filter(Boolean));
+      if (reopened) mountPanels(reviewId); else renderAllThreads();
+    } catch (e) { if (snapCurrent(snap) && seq === threadSeq) error(e); }
+  }
+  const askUncertain = (data) => data.unconfirmed === true || /未确认|未落档/.test(str(data.error));
+  async function sendAsk(reviewId, key, input) {
+    const question = input.value.trim();
+    const panel = input.closest("[data-role='ask-panel']");
+    const button = panel.querySelector("[data-role='ask-send']");
+    if (!question) { setAskStatus(panel, "请输入问题。"); return; }
+    const snap = takeSnap(), op = (askSeqs.get(key) || 0) + 1;   // 同一检查项的后发请求作废先发的迟到结果
+    askSeqs.set(key, op);
+    button.disabled = true; input.disabled = true; setAskStatus(panel, "");
+    const lookBack = () => { setAskStatus(panel, ""); loadThread(reviewId); };
+    try {
+      const data = await request(ownedPath(reviewId, "/ask"),
+        {method: "POST", body: {item_id: key, question, request_id: newRequestId()}});
+      if (!snapCurrent(snap) || askSeqs.get(key) !== op) return;   // 迟到响应：丢弃，不碰页面
+      if (data.ok && (data.status === "completed" || data.status === "replayed")) {
+        setAskStatus(panel, "");
+      } else if (askUncertain(data)) {
+        // 结果未确认/未落档：清掉输入框（问题已留在对话记录里），只给「刷新回看」
+        input.value = ""; askDrafts.delete(key);
+        setAskStatus(panel, data.error || "追问结果未确认，请稍后在对话记录中查看", lookBack);
+      } else {
+        setAskStatus(panel, data.error || "这次没有答上来");  // 确定失败：原因原样呈现，输入保留
+      }
+      await loadThread(reviewId);                             // 对话记录以服务端为准
+    } catch (e) {
+      if (!snapCurrent(snap) || askSeqs.get(key) !== op) return;
+      if (e instanceof TypeError) {
+        // 无应答（断网/服务不可达）：发送结果无法确认——同「未确认」处理，不诱导重发
+        input.value = ""; askDrafts.delete(key);
+        setAskStatus(panel, "网络异常，本次提问的结果未确认，请先刷新回看对话记录。", lookBack);
+      } else error(e);
+    } finally {
+      if (askSeqs.get(key) === op) { button.disabled = false; input.disabled = false; }
+    }
+  }
+  // —— 修改建议：三卡（生成 / 选定 / 连带影响）——
+  const VERSION_NOTE = "历史记录（版别不一致）：基于较早版本的合同正文，仅供历史参考，不冒充当前版别的结论。";
+  const STALE_IMPACT_NOTE = "该结果对应您此前选定的版本，已过期。建议对新选定版本重新检查。";
+  // 请求账本终态的如实文案（与后端 inflight / unconfirmed 返回的 message 同句）
+  const REV_REQUEST_NOTE = {
+    unknown: {revision: "上次生成结果未确认（处理超时），请在历史记录中查看状态",
+      impact: "上次分析结果未确认（处理超时），请在历史记录中查看状态"},
+    pending: {revision: "上次请求仍在处理中，请稍后刷新回看", impact: "上次请求仍在处理中，请稍后刷新回看"},
+  };
+  const REV_REFRESH_STATUSES = new Set(["unconfirmed", "inflight", "stale"]);
+  function buildRevPanel(key) {
+    const panel = capEl("div", "owned-panel owned-rev-panel");
+    panel.dataset.role = "rev-panel"; panel.dataset.itemId = key;
+    panel.append(capEl("p", "owned-muted", "正在读取…"));
+    return panel;
+  }
+  const revFmtTime = (ts) => {
+    try {
+      const d = new Date(ts * 1000);
+      return `${d.getMonth() + 1}月${d.getDate()}日 ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+    } catch (e) { return ""; }
+  };
+  function revButton(label, action, reviewId, item, primary, extra) {
+    const button = actionButton(label, primary ? "owned-rev-btn owned-btn-primary" : "owned-rev-btn", () => {
+      revTrigger(action, reviewId, item, extra);
+    });
+    if (revBusy.get(item.id)) button.disabled = true;   // 该检查项有写操作在途：禁重复请求
+    return button;
+  }
+  function requestNote(reviewId, item, kind) {
+    const entry = ((revisionStates.get(item.id) || {}).requests || {})[kind];
+    if (!entry || !REV_REQUEST_NOTE[entry.outcome]) return null;
+    const line = capEl("p", "owned-rev-line", REV_REQUEST_NOTE[entry.outcome][kind]);
+    if (entry.outcome === "pending") {
+      line.append(actionButton("刷新回看", "owned-rev-btn", () => loadRevisionStates(reviewId)));
+    }
+    return line;
+  }
+  function renderRevCards(reviewId, item, panel) {
+    const data = revisionStates.get(item.id) || {};
+    panel.replaceChildren();
+    const notice = revNotices.get(item.id);
+    if (notice) {
+      const line = capEl("p", notice.error ? "owned-inline-error" : "owned-inline-note");
+      line.setAttribute("role", "status"); line.dataset.role = "rev-notice";
+      line.append(notice.text);
+      addMaybe(line, notice.refresh ? actionButton("刷新回看", "owned-btn", () => {
+        revNotices.delete(item.id); loadRevisionStates(reviewId);
+      }) : null);
+      panel.append(line);
+    }
+    if (data.readFail) {
+      // 读取失败层：只重发 GET state（纯读库零消耗），绝不触发任何模型调用
+      const line = capEl("p", "owned-rev-line", `暂时读不到您的方案记录：${data.readFail}`);
+      line.append(actionButton("重新读取", "owned-rev-btn", () => loadRevisionStates(reviewId)));
+      panel.append(line);
+      return;
+    }
+    const sel = data.selected || null;
+    const drafts = Array.isArray(data.drafts) ? data.drafts.filter((d) => d && typeof d === "object") : [];
+    const imp = data.impact || null, remaining = data.remaining || {};
+    const remR = Number(remaining.revision) || 0, remI = Number(remaining.impact) || 0;
+    const busy = (revBusy.get(item.id) || {}).action || null;   // 在途操作：generate | impact | select
+    // 刚收到「结果未确认 / 仍在处理 / 版本已变化」的写响应：此刻只给「刷新回看」，
+    // 不出任何会再次触发的按钮（刷新回看后按服务端真实状态重新呈现）
+    const held = !!(notice && notice.refresh);
+    // 请求账本显示该类请求仍在处理：不再给触发按钮（避免在途时重复调用），只留说明 + 刷新回看
+    const requests = data.requests || {};
+    const pendingRevision = !!(requests.revision && requests.revision.outcome === "pending");
+    const pendingImpact = !!(requests.impact && requests.impact.outcome === "pending");
+    const cards = capEl("div", "owned-rev-cards");
+    // 卡一：改写建议卡
+    const card1 = capEl("div", "owned-rev-card");
+    card1.append(capEl("p", "owned-rev-title", "✎ AI 修改建议"));
+    if (busy === "generate") {
+      card1.append(capEl("p", "owned-rev-line", "正在生成…"));
+    } else if (!drafts.length && remR === 0) {
+      // 额度 0 = 已用尽或未开启（聚合状态不带总额度，两种情形前端无法区分，如实并列）
+      card1.append(capEl("p", "owned-rev-line", "本合同的生成次数已用完或未开启。"));
+    } else if (!drafts.length && !pendingRevision && !held) {
+      // （该类请求仍在处理时不给触发按钮：说明见卡片底部的请求账本行）
+      card1.append(revButton("生成修改建议", "generate", reviewId, item, true),
+        capEl("p", "owned-rev-caption", `本合同还可生成 ${remR} 次`));
+    }
+    drafts.forEach((d, i) => {
+      const head = (i === 0 ? "最新生成 · " : "此前生成 · ") + revFmtTime(d.created_at)
+        + (d.is_selected ? " ● 您已从这批选定" : "");
+      card1.append(capEl("p", "owned-rev-caption", head));
+      if (d.version_changed) card1.append(capEl("p", "owned-rev-line", VERSION_NOTE));
+      if (d.status === "ok") {
+        (Array.isArray(d.versions) ? d.versions : []).forEach((v, vi) => {
+          if (!v || typeof v !== "object") return;
+          const selectedHere = !!(sel && sel.draft_id === d.draft_id && sel.stance === v.stance);
+          const block = capEl("div", "owned-rev-version" + (selectedHere ? " owned-rev-selected" : ""));
+          block.append(capEl("p", "owned-rev-version-title",
+            `方案${["一", "二", "三"][vi] || vi + 1} · ${str(v.stance)}${selectedHere ? "（已选定）" : ""}`));
+          block.append(capEl("p", "owned-rev-text", str(v.text)), capEl("p", "owned-rev-caption", `适用：${str(v.note)}`));
+          const choose = revButton(selectedHere ? "已选定" : "选定这一版", "select", reviewId, item, false,
+            {draft_id: d.draft_id, stance: str(v.stance)});
+          choose.setAttribute("aria-pressed", selectedHere ? "true" : "false");
+          block.append(choose);
+          card1.append(block);
+        });
+        card1.append(capEl("p", "owned-rev-caption", `三版共同理由：${str(d.rationale)}`));
+        const assumptions = Array.isArray(d.assumptions) ? d.assumptions : [];
+        if (assumptions.length) {
+          card1.append(capEl("p", "owned-rev-caption", "事实假设："));
+          for (const assumption of assumptions) card1.append(capEl("p", "owned-rev-caption", `· ${assumption}`));
+        }
+        card1.append(capEl("p", "owned-rev-caption", str(d.declaration)));
+      } else {
+        // 降级态如实显示，不展示残缺方案；重试要花次数，先讲清楚
+        card1.append(capEl("p", "owned-rev-line", "修改建议这次没有生成成功，已为您记录在案。"));
+        if (!held && remR > 0 && i === 0 && !pendingRevision) {
+          card1.append(revButton("再试一次", "generate", reviewId, item, false),
+            capEl("p", "owned-rev-caption", `再试一次将消耗一次可用次数（剩 ${remR} 次）`));
+        }
+      }
+    });
+    if (remR === 0 && drafts.length) card1.append(capEl("p", "owned-rev-caption", "本合同的生成次数已用完或未开启。"));
+    if (sel) card1.append(capEl("p", "owned-rev-caption", "导出的报告会包含您选定的方案"));
+    addMaybe(card1, requestNote(reviewId, item, "revision"));
+    // 卡二：选定卡
+    const card2 = capEl("div", "owned-rev-card");
+    card2.append(capEl("p", "owned-rev-title", "☑ 您选定的版本"));
+    if (!sel) {
+      card2.append(capEl("p", "owned-rev-line", "还没有选定。请从上方三版中选定一版。"));
+    } else {
+      const batch = drafts.find((d) => d.draft_id === sel.draft_id) || null;
+      card2.append(capEl("p", "owned-rev-line",
+        `已选定：${str(sel.stance)}版${batch ? `（${revFmtTime(batch.created_at)} 生成的那批）` : ""}`));
+      if (sel.version_changed) card2.append(capEl("p", "owned-rev-line", VERSION_NOTE));
+      card2.append(capEl("p", "owned-rev-caption", "选定只代表您的选择，不会自动修改合同，也不代表重新审查通过。"),
+        capEl("p", "owned-rev-caption", "导出的报告会包含您选定的方案"));
+    }
+    // 卡三：牵连检查卡（选定 ≠ 分析：两个独立动作，分析由用户另点）
+    const card3 = capEl("div", "owned-rev-card");
+    card3.append(capEl("p", "owned-rev-title", "⛓ 改动会影响其他条款吗"));
+    if (!sel) {
+      // 未选定前置闸：有选定才能跑连带分析（后端同样校验，双保险）
+      card3.append(capEl("p", "owned-rev-line", "请先在上方选定一版，再检查其他条款。"));
+      const blocked = actionButton("检查其他条款", "owned-rev-btn", () => {});
+      blocked.disabled = true;
+      card3.append(blocked);
+    } else if (busy === "impact") {
+      card3.append(capEl("p", "owned-rev-line", "正在检查…"));
+    } else if (!imp) {
+      if (!pendingImpact && !held) {
+        card3.append(revButton("检查其他条款", "impact", reviewId, item, true),
+          capEl("p", "owned-rev-caption", `可用次数 ${remI}`));
+      }
+    } else {
+      const bound = imp.bound || {};
+      const stale = bound.draft_id !== sel.draft_id || bound.stance !== sel.stance;
+      if (stale) card3.append(capEl("p", "owned-rev-line", STALE_IMPACT_NOTE));
+      if (imp.version_changed) card3.append(capEl("p", "owned-rev-line", VERSION_NOTE));
+      if (imp.state === "ok" && !stale) {
+        // 摘录与说明按下标对齐；缺任一侧不凑对（宁缺一条，不错配一条）
+        const excerpts = Array.isArray(imp.excerpts) ? imp.excerpts : [];
+        const findings = Array.isArray(imp.findings) ? imp.findings : [];
+        excerpts.forEach((excerpt, i) => {
+          const finding = findings.find((x) => x && x.index === i);
+          if (!finding || !excerpt || typeof excerpt !== "object") return;
+          const block = capEl("div", "owned-rev-finding");
+          block.append(capEl("p", "owned-rev-caption", `▸ 第 ${i + 1} 条`));
+          if (excerpt.excerpt_truncated) {
+            block.append(capEl("p", "owned-rev-caption", "（本条款过长已按段摘录，非完整条款原文）"));
+          }
+          block.append(capEl("p", "owned-rev-text", `摘录：${str(excerpt.excerpt)}`));
+          addMaybe(block, evidenceButton(reviewId, "", excerpt.clause_id));
+          block.append(capEl("p", "owned-rev-caption", `说明：${str(finding.note)}`));
+          card3.append(block);
+        });
+        if (excerpts.some((excerpt) => excerpt && excerpt.excerpt_truncated)) {
+          card3.append(capEl("p", "owned-rev-caption", "本条款过长：相关内容已按段送审并摘录，摘录非完整条款原文。"));
+        }
+        const hiddenCount = Number(imp.hidden_findings) || 0;
+        if (hiddenCount > 0) {
+          card3.append(capEl("p", "owned-rev-caption", `有 ${hiddenCount} 条说明未通过安全检查，已如实隐藏。`),
+            capEl("p", "owned-rev-caption", `牵连分析结果不完整（${hiddenCount} 条说明未通过安全检查）。`));
+        }
+        if (imp.notice) card3.append(capEl("p", "owned-rev-caption", str(imp.notice)));
+      } else if (imp.state === "uncovered" && !stale) {
+        // 两种「没查到」如实分开：材料缺失 ≠ 检索未命中
+        card3.append(capEl("p", "owned-rev-line", imp.uncovered_code === "missing_source"
+          ? "这份合同缺少可对照的完整内容，暂时无法检查其他条款。"
+          : "检查过了：合同其他部分没有检索到与这处改动相关的条款。这不代表没有冲突。"));
+        if (imp.uncovered_reason) card3.append(capEl("p", "owned-rev-caption", str(imp.uncovered_reason)));
+      } else if (imp.state === "degraded") {
+        card3.append(capEl("p", "owned-rev-line", "这次检查没有完成，已为您记录在案。"));
+        if (!held && remI > 0 && !pendingImpact) {
+          card3.append(revButton("再试一次", "impact", reviewId, item, false),
+            capEl("p", "owned-rev-caption", `再试一次将消耗一次可用次数（剩 ${remI} 次）`));
+        }
+      } else if (remI > 0) {
+        // 过期（对应此前选定的版本）等：出「重新检查」按钮；次数用完只留文案
+        if (!pendingImpact && !held) {
+          card3.append(revButton("检查其他条款", "impact", reviewId, item, true),
+            capEl("p", "owned-rev-caption", `可用次数 ${remI}`));
+        }
+      } else {
+        card3.append(capEl("p", "owned-rev-caption", "检查次数已用完或未开启"));
+      }
+    }
+    addMaybe(card3, requestNote(reviewId, item, "impact"));
+    cards.append(card1, card2, card3);
+    panel.append(cards);
+  }
+  function renderAllRevPanels(reviewId) {
+    for (const panel of document.querySelectorAll("[data-role='rev-panel'][data-item-id]")) {
+      const item = detailItems.find((it) => it.id === panel.dataset.itemId);
+      if (item) renderRevCards(reviewId, item, panel);
+    }
+  }
+  async function loadRevisionStates(reviewId) {
+    const ids = detailItems.filter(revEligible).map((it) => it.id);
+    const snap = takeSnap(), seq = ++revSeq;
+    const results = await Promise.all(ids.map((id) => request(ownedPath(reviewId, "/revision?item_id=" + encodeURIComponent(id)))
+      .then((data) => ({id, data}), (e) => ({id, error: e}))));
+    if (!snapCurrent(snap) || seq !== revSeq) return;       // 迟到/过期响应丢弃
+    for (const result of results) {
+      // 读取失败如实留在该检查项的面板里；会话失效已由 request() 收口（stale）
+      revisionStates.set(result.id, result.error ? {readFail: result.error.message || "读取失败"} : result.data);
+    }
+    const active = [];
+    for (const [id, state] of revisionStates) {
+      if (!state.readFail && ((state.drafts && state.drafts.length) || state.selected || state.impact)) active.push(id);
+    }
+    if (autoExpand("rev", active)) mountPanels(reviewId); else renderAllRevPanels(reviewId);
+  }
+  function noteFromResponse(data) {
+    const status = data && data.status;
+    if (status === "ok" || status === "selected" || status === "uncovered") {
+      // 成功态带版本/选定变化标记：明示这是之前版本/此前选定的结果
+      const flags = [];
+      if (data.version_changed) flags.push(VERSION_NOTE);
+      if (data.selected_changed) flags.push(STALE_IMPACT_NOTE);
+      return flags.length ? {text: flags.join(" ")} : null;
+    }
+    const message = str(data && data.message) || str(data && data.error) || "操作失败，请重试";
+    return {text: message, error: true, refresh: REV_REFRESH_STATUSES.has(status)};
+  }
+  // 触发类 POST（用户显式点按）。返回后一律重读 GET state 渲染真实态（业务结果
+  // 不在本地猜测）；非成功态的 message 原样放进该检查项的状态行；迟到响应丢弃。
+  async function revTrigger(action, reviewId, item, extra) {
+    if (revBusy.get(item.id)) return;                     // 在途禁重复请求
+    const sel = (revisionStates.get(item.id) || {}).selected;
+    if (action === "impact" && (!sel || !sel.draft_id)) return;
+    const suffix = {generate: "/revision", select: "/revision/select", impact: "/impact"}[action];
+    const body = {item_id: item.id};
+    if (action === "select") Object.assign(body, {draft_id: extra.draft_id, stance: extra.stance});
+    if (action === "impact") Object.assign(body, {draft_id: sel.draft_id});
+    if (action !== "select") body.request_id = newRequestId();   // 每次用户主动发起一个新编号
+    const snap = takeSnap(), token = {};
+    revBusy.set(item.id, {action, token});
+    renderAllRevPanels(reviewId);                         // busy 文案 + 按钮禁用
+    let notice = null;
+    try {
+      const data = await request(ownedPath(reviewId, suffix), {method: "POST", body});
+      if (!snapCurrent(snap)) return;
+      notice = noteFromResponse(data);
+    } catch (e) {
+      if (!snapCurrent(snap)) return;
+      notice = {text: e.message || "操作失败，请重试", error: true, refresh: false};
+    } finally {
+      const running = revBusy.get(item.id);               // 只清自己的在途标记
+      if (running && running.token === token) revBusy.delete(item.id);
+    }
+    if (notice) revNotices.set(item.id, notice); else revNotices.delete(item.id);
+    renderAllRevPanels(reviewId);
+    await loadRevisionStates(reviewId);                   // 额度按合同汇总：全部检查项的状态一起重读
+  }
   async function loadHistory() {
     try {
       const data = await request("/contracts");
@@ -379,6 +999,7 @@
     if (button) button.setAttribute("aria-current", "true");
     invalidateExport();  // 旧导出立即失效：释放锁、清旧提示，按钮交给新流程
     closeEvidenceDialog();  // 切合同关原文弹窗并清内容（codex 组1）
+    resetInteraction();  // 切合同：上一份的对话/草案/影响分析/提问草稿/展开态全部作废
     currentReview = id; show("export-actions", false); $("export-report").disabled = true;
     $("items").replaceChildren(); $("capabilities").replaceChildren(); $("detail-title").textContent = "正在加载";
     $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
@@ -453,10 +1074,19 @@
               const quote = document.createElement("blockquote"); quote.className = "owned-card-quote";
               quote.textContent = `原文：${item.quote}`; card.append(quote);
             }
+            // 入口与面板位（追问 / 修改建议）：data-item-id 供面板挂载与清单内跳转定位
+            if (item.id) card.dataset.itemId = item.id;
+            addMaybe(card, renderItemActions(id, item));
             $("items").append(card);
           }
         }
-        if (data.status === "done") renderCapabilities(id, data);
+        detailItems = data.status === "done" ? (Array.isArray(data.items) ? data.items.filter((it) => it && it.id) : []) : [];
+        mountPanels(id);  // 重渲染后按内存里的展开态恢复面板（提问草稿随 askDrafts 回填）
+        if (data.status === "done") {
+          renderCapabilities(id, data, poll);
+          // 刷新恢复：对话记录 + 修改建议聚合状态（纯读；以服务端为准）
+          await Promise.all([loadThread(id), loadRevisionStates(id)]);
+        }
         if (data.status === "processing") timer = setTimeout(poll, 2000);
       } catch (e) { if (current === selection) error(e); }
     }
@@ -587,7 +1217,12 @@
   }
   $("confirm-switch").addEventListener("click", () => confirm(true)); $("confirm-keep").addEventListener("click", () => confirm(false));
   $("confirm-cancel").addEventListener("click", () => $("confirm").close()); $("confirm").addEventListener("close", () => { pending = null; });
-  $("new-review").addEventListener("click", () => { invalidateExport(); selection++; clearTimeout(timer); show("detail", false); show("upload-form", true); notice(""); });
+  // 「新审查」= 离开当前合同：与切合同同口径清场（对话/草案/影响分析/提问草稿不留在页面里）
+  $("new-review").addEventListener("click", () => {
+    invalidateExport(); selection++; clearTimeout(timer); resetInteraction(); currentReview = null;
+    $("items").replaceChildren(); $("capabilities").replaceChildren();
+    show("detail", false); show("upload-form", true); notice("");
+  });
   // 其他标签页的账户变化广播 = 明确的会话事件：除 setSession 外还要清掉已输入的口令
   // （setSession 只豁免「未登录→未登录」的启动探测，这条清场路径保持原样）
   if (channel) channel.onmessage = () => { setSession(null); $("password").value = ""; notice("账户状态已在其他页面变化，请重新登录。"); };
