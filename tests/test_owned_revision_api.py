@@ -744,3 +744,126 @@ def test_impact_stale_when_selection_switched_during_locating(tmp_path, monkeypa
         st = a.get(f"{url}/revision", params={"item_id": "ai-1"}, headers=ah).json()
         assert st["selected"]["draft_id"] == r2["draft_id"]
         assert st["impact"] is None
+# ---------- codex 复核 588e0c2：定位后两个出口共用同一次发送前核验 ----------
+
+def _withdraw_ai_finding(accounts, rid, item_id):
+    """把指定检查项改成非「需关注」（模拟 AI 发现被撤回）。"""
+    with accounts._connect() as conn:
+        data_raw = conn.execute("SELECT data FROM reviews WHERE id=?",
+                                (rid,)).fetchone()[0]
+    data = json.loads(data_raw)
+    for it in data["items"]:
+        if it["id"] == item_id:
+            it["status"] = "已争议撤回"
+    with accounts._connect() as conn, conn:
+        conn.execute("UPDATE reviews SET data=? WHERE id=?",
+                     (json.dumps(data, ensure_ascii=False), rid))
+
+
+def test_uncovered_exit_rechecks_selection_before_writing(tmp_path, monkeypatch):
+    """定位期间换了选定版别且最终没找到关联条款 → 提示刷新，
+    零调用、零扣额、零报告写入（旧实现会为旧请求写入一条「未覆盖」）。"""
+    import app.services.owned_revision as ormod
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=2,
+                                                    impact_budget=2)
+    mode = {"v": "revision"}
+    calls = []
+
+    def stub(**kwargs):
+        calls.append(mode["v"])
+        return _REV_STUB_RAW if mode["v"] == "revision" else _IMPACT_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    holder = {"done": False}
+    real_locate = ormod.find_related_clauses
+
+    def switching_locate(*args, **kwargs):
+        if not holder["done"]:
+            holder["done"] = True
+            resp = holder["client"].post(
+                f"/api/local-accounts/contracts/{rid}/revision/select",
+                json={"item_id": "rule-1", "draft_id": holder["draft"],
+                      "stance": "稳妥"},
+                headers=holder["headers"])
+            assert resp.status_code == 200
+        return real_locate(*args, **kwargs)
+
+    monkeypatch.setattr(ormod, "find_related_clauses", switching_locate)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        r1 = a.post(f"{url}/revision", json={"item_id": "rule-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        sel = a.post(f"{url}/revision/select", json={"item_id": "rule-1",
+                                                     "draft_id": r1["draft_id"],
+                                                     "stance": "平衡"},
+                     headers={**ah, **_ORIGIN})
+        assert sel.status_code == 200
+        holder.update(client=a, draft=r1["draft_id"], headers={**ah, **_ORIGIN})
+        mode["v"] = "impact"
+        im = a.post(f"{url}/impact", json={"item_id": "rule-1",
+                                           "draft_id": r1["draft_id"],
+                                           "request_id": "im1"},
+                    headers={**ah, **_ORIGIN})
+        assert im.status_code == 200, im.text
+        body = im.json()
+        assert body["status"] == "stale" and "刷新" in body["message"]
+        assert body.get("report") is None
+        assert "impact" not in calls  # 模型零调用
+        assert _ledger_rows(accounts) == {"rq1": "success"}  # 分析零扣额
+        with accounts._connect() as conn:
+            assert conn.execute("SELECT count(*) FROM impact_reports").fetchone()[0] == 0
+        st = a.get(f"{url}/revision", params={"item_id": "rule-1"}, headers=ah).json()
+        assert st["selected"]["stance"] == "稳妥"
+        assert st["impact"] is None
+
+
+def test_quota_exit_rechecks_item_before_sending(tmp_path, monkeypatch):
+    """定位期间 AI 发现被撤回（发送前）→ 提示刷新，零调用零扣额
+    （旧实现仍调用模型并扣 1 次额度，直到落库才拦住）。"""
+    import app.services.owned_revision as ormod
+    accounts, owned, alice, rid, _admin = _make_env(tmp_path, monkeypatch,
+                                                    revision_budget=2,
+                                                    impact_budget=2)
+    mode = {"v": "revision"}
+    calls = []
+
+    def stub(**kwargs):
+        calls.append(mode["v"])
+        return _REV_STUB_RAW if mode["v"] == "revision" else _IMPACT_STUB_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", stub)
+    holder = {"done": False}
+    real_locate = ormod.find_related_clauses
+
+    def withdrawing_locate(*args, **kwargs):
+        if not holder["done"]:
+            holder["done"] = True
+            _withdraw_ai_finding(accounts, rid, "ai-1")
+        return real_locate(*args, **kwargs)
+
+    monkeypatch.setattr(ormod, "find_related_clauses", withdrawing_locate)
+    with client() as a:
+        ah = _login_headers(a, "alice", "alice-password-123")
+        url = f"/api/local-accounts/contracts/{rid}"
+        r1 = a.post(f"{url}/revision", json={"item_id": "ai-1", "request_id": "rq1"},
+                    headers={**ah, **_ORIGIN}).json()
+        sel = a.post(f"{url}/revision/select", json={"item_id": "ai-1",
+                                                     "draft_id": r1["draft_id"],
+                                                     "stance": "平衡"},
+                     headers={**ah, **_ORIGIN})
+        assert sel.status_code == 200
+        mode["v"] = "impact"
+        im = a.post(f"{url}/impact", json={"item_id": "ai-1",
+                                           "draft_id": r1["draft_id"],
+                                           "request_id": "im1"},
+                    headers={**ah, **_ORIGIN})
+        assert im.status_code == 200, im.text
+        body = im.json()
+        assert body["status"] == "stale" and body["reason"] == "item_changed"
+        assert "刷新" in body["message"]
+        assert "impact" not in calls  # 模型零调用（关联条款已定位到也不发）
+        assert _ledger_rows(accounts) == {"rq1": "success"}  # 零扣额
+        with accounts._connect() as conn:
+            assert conn.execute("SELECT count(*) FROM impact_reports").fetchone()[0] == 0

@@ -531,6 +531,31 @@ def _selection_current(conn: sqlite3.Connection, review_id: str, item_id: str,
             and (srow["document_version"] or "") == document_version)
 
 
+_STALE_ITEM_RESULT = {
+    "status": "stale", "reason": "item_changed",
+    "message": "该检查项的状态已变化（已撤回或不再需关注），请刷新页面后确认"}
+
+
+def _pre_send_check(conn: sqlite3.Connection, actor_id: str, review_id: str,
+                    item_id: str, draft_id: str, stance: str,
+                    ttl: float) -> dict | None:
+    """定位后两个出口共用的发送前核验（codex 复核 588e0c2；须在事务内
+    调用，与随后的写入/额度登记同一事务）：条目仍可分析（在册、仍
+    「需关注」、有原文引句）+ 正文/草案/选定版别仍一致。
+    返回 None = 可继续；否则返回应直接响应的 stale 结果——调用方必须
+    零调用、零扣额、零报告写入。"""
+    data = _load_live_review(conn, actor_id, review_id, ttl)
+    item = next((i for i in data.get("items") or []
+                 if isinstance(i, dict) and i.get("id") == item_id), None)
+    if (item is None or item.get("status") != "需关注"
+            or not (item.get("quote") or "").strip()):
+        return dict(_STALE_ITEM_RESULT)
+    if not _selection_current(conn, review_id, item_id, draft_id, stance,
+                              str(data.get("document_version") or "")):
+        return dict(_STALE_RESULT)
+    return None
+
+
 def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                    item_id: str, draft_id: str, request_id: str, *,
                    ttl: float) -> dict:
@@ -608,8 +633,11 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                   "uncovered_code": "missing_source",
                   "notice": impact_prompts.RE_REVIEW_NOTICE,
                   "findings": []}
-        _save_impact(accounts, token, review_id, item_id, draft_id, "",
-                     report, "uncovered", "", sel_stance, document_version, ttl)
+        stale = _save_impact(accounts, token, review_id, item_id, draft_id, "",
+                             report, "uncovered", "", sel_stance,
+                             document_version, ttl)
+        if stale is not None:
+            return stale  # 定位期间已变化：零报告写入
         return {"status": "uncovered", "report": report}
     derived_kw: list[str] = []
     if item.get("tag_source") == "ai_finding" \
@@ -626,8 +654,11 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                                        "（不代表没有冲突）"),
                   "notice": impact_prompts.RE_REVIEW_NOTICE,
                   "findings": []}
-        _save_impact(accounts, token, review_id, item_id, draft_id, "",
-                     report, "uncovered", "", sel_stance, document_version, ttl)
+        stale = _save_impact(accounts, token, review_id, item_id, draft_id, "",
+                             report, "uncovered", "", sel_stance,
+                             document_version, ttl)
+        if stale is not None:
+            return stale  # 定位期间已变化：零报告写入
         return {"status": "uncovered", "report": report}
 
     # 短事务②：会话+有效期复核 + 发送前核对 + 原子预留（同一事务）
@@ -635,14 +666,14 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
         with closing(accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = _session(conn, token)
-            data2 = _load_live_review(conn, actor["id"], review_id, ttl)
-            # 发送前核对②（codex 复核 800416b）：与额度登记同一事务——
-            # 定位期间换了选定版别/正文换版 → 提示刷新，零调用零扣额。
+            # 出口②（登记额度）：与 uncovered 写入共用同一次发送前核验
+            # （codex 复核 588e0c2），核验与额度登记同一事务——定位期间
+            # 条目被撤回/换选定/换版 → 提示刷新，零调用零扣额。
             # 模型已发出后才变化的，由事务③按历史标记处理（已验证）。
-            if not _selection_current(conn, review_id, item_id, draft_id,
-                                      sel_stance,
-                                      str(data2.get("document_version") or "")):
-                return dict(_STALE_RESULT)
+            stale = _pre_send_check(conn, actor["id"], review_id, item_id,
+                                    draft_id, sel_stance, ttl)
+            if stale is not None:
+                return stale
             if budget <= 0:
                 # D2：默认 0=未开启（发送前拦截，零扣额）；额度门先于通道门
                 return {"status": "budget_exceeded",
@@ -786,13 +817,18 @@ def _save_impact_in_conn(conn: sqlite3.Connection, review_id: str,
 def _save_impact(accounts: AccountStore, token: str, review_id: str,
                  item_id: str, draft_id: str, trace_id: str, payload: dict,
                  status: str, reason: str, stance: str,
-                 document_version: str, ttl: float) -> None:
-    """uncovered 行落库（独立短事务：发送前拦截路径，无额度登记可结算）。"""
+                 document_version: str, ttl: float) -> dict | None:
+    """出口①（未覆盖写入）：同一事务内先过发送前核验再落 uncovered 行。
+    条目/正文/草案/选定在定位期间变化 → 返回 stale 结果且零报告写入
+    （codex 复核 588e0c2）；核验通过返回 None。无额度登记可结算。"""
     try:
         with closing(accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = _session(conn, token)
-            _load_live_review(conn, actor["id"], review_id, ttl)
+            stale = _pre_send_check(conn, actor["id"], review_id, item_id,
+                                    draft_id, stance, ttl)
+            if stale is not None:
+                return stale
             _ensure_schema(conn)
             _save_impact_in_conn(conn, review_id, item_id, draft_id, trace_id,
                                  payload, status, reason, stance,
