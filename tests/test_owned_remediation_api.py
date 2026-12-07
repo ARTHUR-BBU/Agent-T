@@ -734,6 +734,56 @@ def test_explicit_retry_bound_to_op_id_and_duplicate_replays(tmp_path, monkeypat
         assert _calls_rows(accounts)["term"] == (3, 3, "unconfirmed")
 
 
+def test_used_op_replays_across_endings_and_legacy_string(tmp_path, monkeypatch):
+    """codex 复核 c8c3f7d：已提交编号的重发**与上一次结局无关**都只回看——
+    ①明确重试遇到确定失败（供应商拒绝/解析失败）后重发同编号：不再调用
+    不再登记；②旧版单字符串编号升级后重发该编号：兼容读取，只回看。"""
+    import httpx
+    accounts, alice, rid = _make_env(tmp_path, monkeypatch, budget=6)
+    mode = {"v": "timeout"}
+
+    def net_stub(**kwargs):
+        if mode["v"] == "timeout":
+            raise httpx.ReadTimeout("模拟超时")
+        if mode["v"] == "garbage":
+            return "这不是 JSON"  # 解析失败=确定失败（供应商拒绝类）
+        return _DRAFT_RAW
+
+    monkeypatch.setattr("app.services.llm_client.chat_completion", net_stub)
+    with client() as a:
+        ah = _login_headers(a)
+        url = f"/api/local-accounts/contracts/{rid}/items/term/remediate"
+        # 第一次：超时 → 未确认
+        t1 = a.post(url, headers={**ah, **_ORIGIN}).json()
+        assert t1["unconfirmed"] is True
+        # 显式重试 op-F：确定失败收口（state=failed，无 unconfirmed 标记）
+        mode["v"] = "garbage"
+        tf = a.post(url, json={"retry_unconfirmed": True, "request_id": "op-F"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert tf["ok"] is False and tf["mode"] == "error"
+        assert "unconfirmed" not in tf
+        assert _calls_rows(accounts)["term"] == (2, 2, "failed")
+        # 重发 op-F：确定失败结局也只回看——不再调用、不再新增登记
+        rf = a.post(url, json={"retry_unconfirmed": True, "request_id": "op-F"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert rf["ok"] is False and rf["mode"] == "error" and "已提交过" in rf["error"]
+        assert _calls_rows(accounts)["term"] == (2, 2, "failed")
+        # ② 旧版单字符串编号（升级路径）：seed 遗留单值后重发该编号
+        data = _row_data(accounts, rid)
+        data["remediate_retry_ops"] = {"payment": "op-L"}
+        with accounts._connect() as conn, conn:
+            conn.execute("UPDATE reviews SET data=? WHERE id=?",
+                         (json.dumps(data, ensure_ascii=False), rid))
+        purl = f"/api/local-accounts/contracts/{rid}/items/payment/remediate"
+        mode["v"] = "timeout"
+        p1 = a.post(purl, headers={**ah, **_ORIGIN}).json()
+        assert p1["unconfirmed"] is True
+        rp = a.post(purl, json={"retry_unconfirmed": True, "request_id": "op-L"},
+                    headers={**ah, **_ORIGIN}).json()
+        assert rp["unconfirmed"] is True  # 兼容读取命中：只回看
+        assert _calls_rows(accounts)["payment"] == (1, 1, "unconfirmed")
+
+
 def test_note_call_started_verifies_inside_write_txn(tmp_path, monkeypatch):
     """结构断言（codex 复核 97ebb95 阻塞2）：核验收到的连接必须已在写
     事务内（BEGIN IMMEDIATE 先于核验）——纯读核验不触发隐式事务，

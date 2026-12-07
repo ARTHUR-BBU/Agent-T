@@ -420,8 +420,12 @@ def test_owner_export_report_complete_not_stripped(owned_env: _Env) -> None:
     assert "参考评分：72/100" in text
     assert "仅供签约前自查参考" in text  # disclaimer 空 → 默认免责句兜底
     assert "《中华人民共和国民法典》第五百一十条" in text
-    assert "账户模式试验暂不含修订历史章节" in text  # 导出范围如实明示
+    # 现行导出范围说明（账户版口径；B7-5a 起取代旧「暂不含修订历史」文案）
+    assert "报告只含本账户该次审查已读取并展示的内容；未读部分不写入结论" in text
+    assert "修订历史章节只含已选定草案与连带影响分析" in text
     assert "AI 修改建议" not in text  # owned 行无修订数据 → 整节不渲染
+    # 有修订数据时核对选定版正文：由 test_owned_workspace_frontend.py 全链路
+    # E2E（⑥ 导出：报告带选定草案）覆盖；共享层形态在 test_b73b_report.py
     # 行内无决定 → 观察类发现记录整段不渲染（不伪造「已拍板」）
     assert "以下 AI 观察发现已人工拍板" not in text
 

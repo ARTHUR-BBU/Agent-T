@@ -65,6 +65,11 @@ class _Unconfirmed(Exception):
     """同一条目上一次调用结果未确认（超时）：重复提交只回看，不重发。"""
 
 
+class _Replayed(Exception):
+    """已提交过的操作编号重发：只回看，不再调用（与上一次结局无关——
+    codex 复核 c8c3f7d：确定失败后重发同编号不得再次扣额）。"""
+
+
 class _SendBlocked(Exception):
     """逐次调用的发送前核验未通过（撤权/过期/条目或正文变化）：中止后续调用。
     ``cause`` 是应当如实返回给客户端的受控错误。"""
@@ -245,21 +250,35 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
                          and state_row["state"] == "unconfirmed")
         if retry_pending and not retry_unconfirmed:
             raise _Unconfirmed
-        if retry_pending and retry_unconfirmed:
-            # 显式另起一次：绑定操作编号并记入审查单（同一写事务）——
-            # 同一编号的重复提交只回看，不再调用（codex 复核 614bae1）。
-            # 已登记的操作编号**逐个保留**（清单，非单值）：旧编号在刷新、
+        # 操作编号（codex 复核 614bae1/97ebb95 阻塞1/c8c3f7d）：已提交过
+        # 的编号**与上一次结局无关**——成功、确定失败、未确认三种结局下
+        # 重发同一编号都只回看，不再调用不再登记（成功结局的缓存回放在
+        # 读事务已完成，这里兜住失败/未确认两种落点）。同一写事务内判断，
+        # 与额度登记原子生效。
+        ops = fresh.get("remediate_retry_ops")
+        ops = dict(ops) if isinstance(ops, dict) else {}
+        prev = ops.get(item_id)
+        # 兼容旧版单值字符串编号（升级路径）：当作单元素清单读取——
+        # 直接迭代字符串会拆成单字，判重永远不中
+        used_ops = ([prev] if isinstance(prev, str)
+                    else [o for o in (prev or []) if isinstance(o, str)])
+        op = (retry_op or "").strip()
+        if len(op) > 128:
+            raise OwnedRevisionError(
+                "invalid", "重试须携带本次操作的编号（请刷新页面后重试）")
+        if op in used_ops:
+            if retry_pending:
+                raise _Unconfirmed  # 未确认结局：回看未确认状态
+            raise _Replayed  # 失败等终局：如实回看，不再调用不再扣额
+        if retry_pending and retry_unconfirmed and not op:
+            # 显式另起一次：须绑定操作编号（缺编号=无法与重复提交区分）
+            raise OwnedRevisionError(
+                "invalid", "重试须携带本次操作的编号（请刷新页面后重试）")
+        if op:
+            # 新编号：本次提交登记入册（同一写事务，与额度登记原子生效）
+            # ——已登记的编号**逐个保留**（清单，非单值）：旧编号在刷新、
             # 重启或另一次重试之后仍只回放，不被新编号覆盖（codex 复核
             # 97ebb95 阻塞1：单值存储被 B 覆盖 A 后，重发 A 会再次调用扣额）
-            op = (retry_op or "").strip()
-            if not op or len(op) > 128:
-                raise OwnedRevisionError(
-                    "invalid", "重试须携带本次操作的编号（请刷新页面后重试）")
-            ops = fresh.get("remediate_retry_ops")
-            ops = dict(ops) if isinstance(ops, dict) else {}
-            used_ops = [o for o in (ops.get(item_id) or []) if isinstance(o, str)]
-            if op in used_ops:
-                raise _Unconfirmed  # 该编号的重发：只回看
             used_ops.append(op)
             ops[item_id] = used_ops[-20:]  # 只留最近 20 个，防审查单无限膨胀
             fresh["remediate_retry_ops"] = ops
@@ -293,6 +312,10 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
                 "本次审查剩余的补写调用额度不足以完成查证，请重新提交合同审查或联系管理员") from exc
         except _Unconfirmed:
             return _unconfirmed_response(item_id, item_name)
+        except _Replayed:
+            return _error_response(
+                item_id, item_name,
+                "该编号的补写请求已提交过；如需重新检查，请刷新页面后重新发起")
         if reservation == "expired":
             raise OwnedRevisionError("not_found", "审查记录已过期")
         if reservation == "interrupted":
