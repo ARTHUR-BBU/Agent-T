@@ -120,7 +120,10 @@ async def _input(request: Request) -> tuple[bytes, str, str, str, str, str]:
             has_file = upload is not None and bool(upload.filename)
             if has_file == bool(text.strip()):
                 raise HTTPException(400, "请上传文件或粘贴合同文本，二者只能选择一项")
-            if upload is not None:
+            # 分支条件保持与 has_file 同口径（audit 复核 1a8efbb：`upload is not
+            # None` 会把「file 字段在但 filename 为空 + 有粘贴文本」从纯文本
+            # 路径错改到文件路径 400——filename 真值才是文件路径的判据）
+            if upload is not None and upload.filename:
                 filename = (upload.filename or "").replace("\\", "/").split("/")[-1]
                 if (not filename or len(filename) > 255 or any(ord(c) < 32 for c in filename)
                         or Path(filename).suffix.lower() not in _SUFFIXES):

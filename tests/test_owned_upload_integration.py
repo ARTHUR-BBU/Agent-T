@@ -122,3 +122,63 @@ print(json.dumps({"ok": True}))
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout.strip()) == {"ok": True}
     assert not shared.exists()
+
+
+def test_upload_edge_empty_filename_file_part(tmp_path):
+    """审计复核 1a8efbb 回归钉（子进程：路由门禁在 import 时读环境）：
+    file 字段在但 filename 为空的边缘输入——①有粘贴文本 → 纯文本路径接管
+    （不得错改到文件路径 400）；②无粘贴文本 → 互斥如实 400。"""
+    import json as _json
+    path = tmp_path / "accounts.sqlite"
+    shared = tmp_path / "shared.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    OwnedReviewStore(accounts, ReviewStore(str(path)))
+    versions = RuleVersionStore(accounts)
+    versions.initialize(admin, "procurement", capture_rule_snapshot("procurement").config_bytes)
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+                                            "APPDATA", "LOCALAPPDATA", "USERPROFILE") if key in os.environ}
+    env.update(OWNED_LLM_EXECUTION="1", ACCOUNT_LOCAL_ENABLED="1", ACCOUNT_DB_PATH=str(path), STORE_DB_PATH=str(shared),
+               RULE_EXECUTION_DB_TRIAL="1", CONTRACT_ACCOUNT_READ_TRIAL="1", CONTRACT_ACCOUNT_UPLOAD_TRIAL="1",
+               PRECHECK_ENABLED="false", CATEGORY_SUGGEST_ENABLED="false", QUALITY_ENABLED="false",
+               OBJECTIONS_ENABLED="false", RATE_LIMIT_UPLOAD_PER_MINUTE="0",
+               DEEPSEEK_API_KEY="sk-test-fake", PYTHONIOENCODING="utf-8")
+    script = r"""
+import json
+from fastapi.testclient import TestClient
+from app.main import app
+text = "甲方应按约定支付货款。乙方应按期交付设备。"
+
+def multipart(with_paste):
+    parts = ['--BND\r\nContent-Disposition: form-data; name="file"; filename=""\r\n'
+             'Content-Type: application/octet-stream\r\n\r\n' + text + '\r\n']
+    if with_paste:
+        parts.append('--BND\r\nContent-Disposition: form-data; name="pasted_text"\r\n\r\n' + text + '\r\n')
+    parts.append('--BND\r\nContent-Disposition: form-data; name="category"\r\n\r\nprocurement\r\n')
+    parts.append('--BND\r\nContent-Disposition: form-data; name="stance"\r\n\r\nneutral\r\n')
+    parts.append('--BND--\r\n')
+    return ''.join(parts).encode('utf-8'), 'multipart/form-data; boundary=BND'
+
+def client():
+    return TestClient(app, base_url='http://127.0.0.1:8000', client=('127.0.0.1', 12345))
+
+origin = {'Origin': 'http://127.0.0.1:8000'}
+with client() as a:
+    r = a.post('/api/local-accounts/login', json={'username': 'alice', 'password': 'alice-password-123'}, headers=origin)
+    ah = {'X-CSRF-Token': r.json()['csrf_token']}
+    url = '/api/local-accounts/contracts/upload'
+    body, ctype = multipart(with_paste=True)
+    r1 = a.post(url, content=body, headers={**ah, **origin, 'Content-Type': ctype})
+    assert r1.status_code == 200, r1.text[:300]
+    assert r1.json().get('status') in ('uploaded', 'category_confirm'), r1.text[:300]
+    body2, ctype2 = multipart(with_paste=False)
+    r2 = a.post(url, content=body2, headers={**ah, **origin, 'Content-Type': ctype2})
+    assert r2.status_code == 400 and '二者只能选择一项' in r2.text
+print(json.dumps({'ok': True}))
+"""
+    result = subprocess.run([sys.executable, "-X", "utf8", "-c", script], env=env, capture_output=True,
+                            text=True, encoding="utf-8", timeout=90)
+    assert result.returncode == 0, result.stderr[-1500:]
+    assert _json.loads(result.stdout.strip()) == {"ok": True}
