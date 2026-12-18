@@ -1,6 +1,7 @@
 """Account-bound candidate UI shows its local, non-publishing scope."""
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -145,6 +146,11 @@ def test_real_browser_uses_database_rule_snapshot(pw_browser, tmp_path):  # noqa
         page.locator("#results-body").wait_for(state="visible", timeout=30000)
         assert "数据库试验版本" in page.locator("#results-meta").inner_text()
         assert digest[:12] in page.locator("#results-meta").inner_text()
+        # href 仅在 status=done 的最终渲染时设置；部分渲染（规则已出/AI 未完）
+        # 时结果已可见但 href 还没挂——显式等最终渲染（慢 CI 竞态，本地快机
+        # 器看不到该间隙）
+        expect(page.locator("#btn-export-report")).to_have_attribute(
+            "href", re.compile(r"/api/review/.+/report$"), timeout=30000)
         href = page.locator("#btn-export-report").get_attribute("href")
         review_id = href.rstrip("/").split("/")[-2]
         review = page.evaluate("async id => (await (await fetch('/api/review/' + id)).json())", review_id)
