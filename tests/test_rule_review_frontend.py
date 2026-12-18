@@ -325,11 +325,19 @@ def test_status_refresh_failure_disables_already_visible_approval(desktop_page, 
     page.locator("#account-close").click()
     page.locator("#btn-rule-review").click()
     page.locator("#rule-review-list button").click()
+    # 确定性同步点：详情（含校验历史）渲染完成 → selected 就绪；否则点
+    # 「运行测试」会被 handler 的静默守卫（!selected 直接 return）吞掉
+    # （CI 偶发 flake 根因：慢机上先点后载，validate 请求从未发出）
+    page.get_by_text("最近一次已完成的品类金标").wait_for(timeout=15000)
     approve = page.locator('#rule-review-decision button[value="approve"]')
     # 慢 CI 竞态防护：状态刷新异步解锁按钮，显式等待替代即时断言
     expect(approve).to_be_enabled(timeout=10000)
     page.locator("#rule-review-validate").click()
-    page.get_by_text("规则测试已暂停", exact=False).wait_for()
+    # 断言**终态文案**而非中间瞬态：validate 失败先置「规则测试已暂停」，
+    # 随后的状态刷新（stub 故意坏 JSON）抛错 → setValidationBlocked(true)
+    # 缺省 reason 如实降级为「尚未确认」（前端行为正确；本地快机器恰落在
+    # 瞬态窗口内假绿，慢 CI 上瞬态早闭——等中间态必超时）
+    page.get_by_text("规则测试状态尚未确认").wait_for(timeout=15000)
     expect(approve).to_be_disabled(timeout=10000)
     expect(page.locator('#rule-review-decision button[value="reject"]')).to_be_enabled(timeout=10000)
 
