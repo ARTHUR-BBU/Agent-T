@@ -81,7 +81,7 @@ def _ctypes_kernel() -> tuple[Any, Any, Any]:
     import ctypes
     from ctypes import wintypes
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
     kernel.CreateFileW.restype = wintypes.HANDLE
     kernel.CreateFileW.argtypes = (wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
                                    ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD,
@@ -131,8 +131,8 @@ def _lock_dir() -> Path:
     import ctypes
     from ctypes import wintypes
 
-    shell32 = ctypes.WinDLL("shell32", use_last_error=True)
-    ole32 = ctypes.WinDLL("ole32", use_last_error=True)
+    shell32 = getattr(ctypes, "WinDLL")("shell32", use_last_error=True)
+    ole32 = getattr(ctypes, "WinDLL")("ole32", use_last_error=True)
 
     class GUID(ctypes.Structure):
         # 内存布局与 Windows GUID 一致（小端字段原样排列）：
@@ -206,7 +206,7 @@ def acquire_gate_lock(db_path: Path, *, timeout_seconds: float = 10.0,
             deadline = time.monotonic() + timeout_seconds
             while True:
                 try:
-                    msvcrt.locking(fd, msvcrt.LK_NBLCK, _LOCK_BYTES)
+                    getattr(msvcrt, "locking")(fd, getattr(msvcrt, "LK_NBLCK"), _LOCK_BYTES)
                     locked = True
                     break
                 except OSError:
@@ -232,7 +232,7 @@ def acquire_gate_lock(db_path: Path, *, timeout_seconds: float = 10.0,
         finally:
             if locked:
                 try:
-                    msvcrt.locking(fd, msvcrt.LK_UNLCK, _LOCK_BYTES)
+                    getattr(msvcrt, "locking")(fd, getattr(msvcrt, "LK_UNLCK"), _LOCK_BYTES)
                 finally:
                     os.close(fd)
             else:

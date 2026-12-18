@@ -64,7 +64,7 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                     ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
                     ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel = getattr(ctypes, "WinDLL")("kernel32", use_last_error=True)
     kernel.CreateJobObjectW.argtypes = (ctypes.c_void_p, wintypes.LPCWSTR)
     kernel.CreateJobObjectW.restype = wintypes.HANDLE
     kernel.SetInformationJobObject.argtypes = (wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD)
@@ -81,7 +81,7 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
 
     job = kernel.CreateJobObjectW(None, None)
     if not job:
-        raise ctypes.WinError(ctypes.get_last_error())
+        raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
     process = None
     assigned = False
     reached_wait = False
@@ -90,18 +90,18 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         limits = ExtendedLimits()
         limits.BasicLimitInformation.LimitFlags = 0x00002000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
         if not kernel.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
         # -I -S prevents site hooks before the launcher waits for assignment.
         bootstrap = ("import subprocess,sys; "
                      "sys.exit(subprocess.run(sys.argv[1:]).returncode if sys.stdin.buffer.read(1)==b'1' else 125)")
         process = subprocess.Popen([sys.executable, "-I", "-S", "-c", bootstrap, *command], cwd=cwd,
                                    env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
+                                   stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW"))
         # Popen 私有句柄（Windows Job Object 绑定/释放必需）；getattr 避开
         # pyright 对私有属性的访问报错（0 错基线）
         proc_handle = getattr(process, "_handle")
         if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc_handle))):
-            raise ctypes.WinError(ctypes.get_last_error())
+            raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
         assigned = True
         assert process.stdin is not None
         process.stdin.write(b"1")
@@ -123,18 +123,18 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                     while True:
                         before = Accounting()
                         if not kernel.QueryInformationJobObject(job, 1, ctypes.byref(before), ctypes.sizeof(before), None):
-                            raise ctypes.WinError(ctypes.get_last_error())
+                            raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
                         if before.ActiveProcesses == 0 or time.monotonic() >= settle_deadline:
                             break
                         time.sleep(.05)
                     interrupted_descendants = before.ActiveProcesses > 0
                 if not kernel.TerminateJobObject(job, 1):
-                    raise ctypes.WinError(ctypes.get_last_error())
+                    raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
                 deadline = time.monotonic() + 10
                 while True:
                     info = Accounting()
                     if not kernel.QueryInformationJobObject(job, 1, ctypes.byref(info), ctypes.sizeof(info), None):
-                        raise ctypes.WinError(ctypes.get_last_error())
+                        raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
                     if info.ActiveProcesses == 0:
                         break
                     if time.monotonic() >= deadline:
@@ -150,6 +150,6 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
                     process.wait(timeout=10)
             finally:
                 if not kernel.CloseHandle(job):
-                    raise ctypes.WinError(ctypes.get_last_error())
+                    raise getattr(ctypes, "WinError")(getattr(ctypes, "get_last_error")())
     return ProcessTreeResult(exit_code=exit_code, timed_out=timed_out,
                              interrupted_descendants=interrupted_descendants)

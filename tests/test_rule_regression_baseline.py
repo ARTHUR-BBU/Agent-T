@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import sqlite3
 import time
 from contextlib import closing
@@ -316,6 +317,7 @@ def test_bounded_display_prefix_pure():
         rule_regression_baseline.sequence_digest(())
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_long_parametrized_executor_reports(mini_root_env_fixture):
     """真实子进程 + **长参数化 nodeid**（~1400 字符 × 55 条 skip + 长
     xfail/xpass/failed）：执行器如实上报（skipped_test_ids 50 上限截
@@ -412,6 +414,7 @@ def test_long_display_ids_row_evidence_bounded(experiment_env_fixture,
 
 # —— 执行器新字段：真实链路 + 解析器 ——
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_executor_reports_full_nodeid_lists(mini_root_env_fixture):
     """真实子进程链路：完整收集集合/skipped_or_xfail/重复清单如实上报
     （mini 仓 1 过 1 跳——未批准 skip 使实验不通过，拒绝点在执行器）。"""

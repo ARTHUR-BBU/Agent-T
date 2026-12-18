@@ -326,11 +326,12 @@ def test_status_refresh_failure_disables_already_visible_approval(desktop_page, 
     page.locator("#btn-rule-review").click()
     page.locator("#rule-review-list button").click()
     approve = page.locator('#rule-review-decision button[value="approve"]')
-    assert approve.is_enabled()
+    # 慢 CI 竞态防护：状态刷新异步解锁按钮，显式等待替代即时断言
+    expect(approve).to_be_enabled(timeout=10000)
     page.locator("#rule-review-validate").click()
     page.get_by_text("规则测试已暂停", exact=False).wait_for()
-    assert approve.is_disabled()
-    assert page.locator('#rule-review-decision button[value="reject"]').is_enabled()
+    expect(approve).to_be_disabled(timeout=10000)
+    expect(page.locator('#rule-review-decision button[value="reject"]')).to_be_enabled(timeout=10000)
 
 
 def test_candidate_controls_wait_for_validation_state(desktop_page, base_url):  # noqa: F811

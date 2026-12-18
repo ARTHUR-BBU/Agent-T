@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
 import time
@@ -237,6 +238,7 @@ def real_chain_env(experiment_env, tmp_path, monkeypatch):
     return experiment_env
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_experiment_success_real_executor_chain(real_chain_env):
     from app.services import rule_release
 
@@ -873,6 +875,7 @@ def test_run_bindings_auditable_from_task_row(experiment_env, monkeypatch):
 
 # —— 独立审核阻断回归：范围快照（spec 与结果报告共用同一份） ——
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_regression_scope_snapshot_survives_global_drift(real_chain_env,
                                                          monkeypatch):
     """真实子进程 + 范围漂移负向：全局范围常量若在函数内被二次读取时

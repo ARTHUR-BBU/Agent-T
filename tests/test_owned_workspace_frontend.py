@@ -419,7 +419,8 @@ def test_detail_terminal_state_updates_same_sidebar_row(desktop_page, base_url):
         assert "处理中" in row.inner_text()
         row.click()
         page.locator("#detail:not(.hidden)").wait_for(timeout=15000)
-        assert expect_detail in page.locator("#detail-status").inner_text()
+        # 显式等待（慢 CI 上点击到详情请求完成有间隙，即时断言会竞态假红）
+        page.locator("#detail-status").get_by_text(expect_detail).wait_for(timeout=15000)
         assert expect_label in row.inner_text(), (
             f"详情终态（{status}）后侧栏同一行必须同步为「{expect_label}」：{row.inner_text()}")
         assert page.locator("#detail-status").inner_text() != ""  # 详情仍在本屏

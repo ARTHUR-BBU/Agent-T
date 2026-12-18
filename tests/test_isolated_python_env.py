@@ -18,6 +18,7 @@
 """
 from __future__ import annotations
 
+import os
 import site
 import subprocess
 import sys
@@ -34,6 +35,7 @@ from app.services.isolated_python_env import (
 )
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_user_site_path_survives_no_usersite(tmp_path: Path,
                                              monkeypatch: pytest.MonkeyPatch) -> None:
     expected_user_site = site.getusersitepackages()

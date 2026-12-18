@@ -13,6 +13,7 @@
 """
 from __future__ import annotations
 
+import os
 import shutil
 from pathlib import Path
 
@@ -72,6 +73,7 @@ def mini_root_env(tmp_path, monkeypatch):
     return {"root": root, "snapshot": snapshot}
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_unapproved_skip_fails_real_subprocess(mini_root_env):
     """未经批准 skip：部分跳过（1 过 1 跳）不得使实验通过——
     unapproved_skip 入原因、skipped_test_ids 留痕。"""
@@ -83,6 +85,7 @@ def test_unapproved_skip_fails_real_subprocess(mini_root_env):
     assert any("test_skip_me" in nodeid for nodeid in result.skipped_test_ids)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_skip_approval_allowlist_not_trusted(mini_root_env):
     """保守首版（独立审核裁定）：**一律拒绝所有 skipped/xfail**——即便
     曾有同 nodeid 的「批准」登记也不放行（逐项实际原因的记录与精确
@@ -102,6 +105,7 @@ def test_unapproved_skip_reasons_pure_function():
     assert _unapproved_skip_reasons({"a::t1": "passed"}) == ()
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_scope_path_identifier_stable_and_bound(mini_root_env):
     """范围**路径标识**（如实口径，非完整冻结）：标识摘要对同路径稳定、
     对不同路径不同；报告落档的 scope_version/scope_sha256 可由报告内
@@ -120,6 +124,7 @@ def test_scope_path_identifier_stable_and_bound(mini_root_env):
     assert result.scope_sha256 != ""
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_collected_scope_digest_covers_full_set_beyond_cap(mini_root_env):
     """明细仅前 50 项，但**已收集全集合摘要**覆盖截断之外：60 个未批
     准 skip + 1 个通过 → skipped_tests=60、skipped_test_ids 截为 50、

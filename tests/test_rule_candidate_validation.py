@@ -102,6 +102,7 @@ def test_skipped_gold_test_is_not_reported_as_passed(tmp_path, monkeypatch):
     assert result.passed is False
 
 
+@pytest.mark.skipif(os.name != "nt", reason="候选回归执行器/隔离环境为 Windows 专属（Linux 明确拒绝或路径语义不同）；非 Windows CI 跳过，由本地全量与 17 份回归门禁覆盖")
 def test_timeout_is_not_reported_as_passed(tmp_path, monkeypatch):
     from app.services import rule_candidate_validation as validator
     from app.services.regression_process import ProcessTreeResult
