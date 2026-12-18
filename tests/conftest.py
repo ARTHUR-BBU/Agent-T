@@ -71,6 +71,8 @@ def _rate_limit_reset():
     rate_limit.reset_for_tests()
 
 
+# 新增 LLM 供应商时须同步扩本清单（对照 app/services/llm_ask.py 的 Key
+# 读取面：_deepseek_key/_zhipu_key/_xai_key/EnvAskAuth，含双名回退链）
 _AMBIENT_LLM_KEY_VARS = (
     "DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY",
     "XAI_API_KEY", "GROK_API_KEY",
