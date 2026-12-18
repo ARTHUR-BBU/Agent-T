@@ -71,6 +71,28 @@ def _rate_limit_reset():
     rate_limit.reset_for_tests()
 
 
+_AMBIENT_LLM_KEY_VARS = (
+    "DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY",
+    "XAI_API_KEY", "GROK_API_KEY",
+)
+
+
+@pytest.fixture(autouse=True)
+def _ambient_llm_keys_off(monkeypatch):
+    """宿主机密闭性（2026-12-19 实锤根因）：宿主环境新配的真实 LLM Key（如
+    智谱 GLM 编码环境）会让全套测试的后台审查线程打**真实网络请求**——
+    worker 挂死→并发审查槽位 15s 排不空→setup 成片假红（上轮全量 21 failed
+    +119 errors 全部此根因；屏蔽 ZHIPU_API_KEY 后毒源文件 155s/10 错
+    变 9.8s/全绿）。每个测试前一律清掉 LLM Key 变量；需要真 Key 的
+    live 专项（PRECHECK_LIVE=1，见 CLAUDE.md eval 命令）显式豁免。"""
+    if os.getenv("PRECHECK_LIVE") == "1":
+        yield
+        return
+    for name in _AMBIENT_LLM_KEY_VARS:
+        monkeypatch.delenv(name, raising=False)
+    yield
+
+
 @pytest.fixture(autouse=True)
 def _review_slots_drained():
     """并发槽位隔离（CI 稳定性 P2）：每个测试开始前保证审查槽全部空闲。
