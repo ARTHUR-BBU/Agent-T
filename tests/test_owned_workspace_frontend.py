@@ -1744,11 +1744,15 @@ def test_remediate_refresh_restores_entry_and_modes(desktop_page, base_url):  # 
 
 
 def test_remediate_late_generate_response_after_switch_is_dropped(desktop_page, base_url):  # noqa: F811
-    """迟到响应（codex 审计 P3-1 补钉）：补写生成请求未返回时切到另一份合同——
-    放行后草稿与 busy 态都不得落到当前页面（remSeqs 操作序号 + snap 四要素守卫）。"""
+    """迟到响应（审计 P3-1 补钉，复核版）：补写生成请求未返回时切到另一份合同——
+    放行后**失败提示**不得写进新合同的补写面板或提示条（成功载荷迟到后是无副作用的
+    no-op，抓不到守卫移除；失败载荷才会经 remNotices 落面板——用它能判别）。
+    自查基线：移除 remGenerate 两处迟到守卫 → 本用例必红。"""
     page = desktop_page
     api = _InteractionApi({"r1": _detail("补写合同甲"), "r2": _detail("补写合同乙")})
-    late = {"ok": True, "item_id": "rule-3", "item_name": "保证金条款", **_rem_entry()}
+    late_error = "迟到的失败提示——不得出现在任何面板"
+    late = {"ok": False, "item_id": "rule-3", "item_name": "保证金条款",
+            "mode": "error", "error": late_error}
     api.replies["items/rule-3/remediate"] = late
     api.hold = lambda method, path: method == "POST" and path.endswith("/remediate")
     open_ = _interaction_workspace(page, base_url, api)
@@ -1764,10 +1768,15 @@ def test_remediate_late_generate_response_after_switch_is_dropped(desktop_page, 
     _release(page, api.held, late, "/remediate")
     assert "补写合同乙" in page.locator("#detail-title").inner_text()
     assert page.locator("#items").get_attribute("data-guard") == "on"
-    assert _REM_DRAFT_TEXT not in page.content()
-    assert "正在结合整份合同检查" not in page.locator("#items").inner_text()
-    assert page.locator("[data-role='rem-panel']").count() == 0
     assert page.locator("#message").inner_text() == ""
+    # 失败载荷的污染路径要展开面板才看得到：守卫在码时 remNotices 已被清场清空，
+    # 迟到续体不得把它写回来；在 r2 的 rule-3 面板与提示条双重断言
+    assert late_error not in page.content()
+    _item_card(page, "rule-3").get_by_role("button", name="补充参考").click()
+    other = _rem_panel(page, "rule-3")
+    expect(other).to_contain_text("系统未找到对应内容。AI 可分段检查并提供补充参考")
+    assert late_error not in other.inner_text()
+    assert "正在结合整份合同检查" not in other.inner_text()
 
 
 def test_interaction_content_cleared_on_switch_logout_and_new_review(desktop_page, base_url):  # noqa: F811
