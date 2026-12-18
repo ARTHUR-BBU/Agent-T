@@ -2105,3 +2105,115 @@ def test_probe_r9_seq_console(desktop_page, base_url):  # noqa: F811
         panels = page.locator('[data-role="rev-panel"]').count()
         caps = page.locator('[data-role="rev-panel"]').first.inner_text()[:150] if panels else "（无面板）"
         print(f"PROBE {rid}: panels={panels} first={caps}")
+
+
+def test_real_account_mobile_viewport_core_flows(pw_browser, tmp_path):  # noqa: F811
+    """移动端联验（上线验收清单项）：手机视口（390×844）真服务端跑核心流程——
+    补写生成/选用、追问、刷新恢复、Word 导出；零 JS 错误、零非 2xx、无横向溢出。"""
+    from app.services.account_store import AccountStore
+    from app.services.isolated_python_env import python_import_paths
+    from app.services.owned_review_store import OwnedReviewStore
+    from app.services.rule_snapshot import capture_rule_snapshot
+    from app.services.rule_versions import RuleVersionStore
+    from app.services.store import ReviewStore
+    from tests.helpers import create_active_account
+
+    text = "甲方应按约定支付货款。乙方应按期交付设备。"
+    path = tmp_path / "accounts.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice = accounts.login("alice", "alice-password-123")
+    owned.create(alice, filename="移动端合同", status="done", text=text, document_version="dv-m1",
+                 items=[{"id": "rule-1", "name": "付款条款", "status": "需关注", "quote": "甲方应按约定支付货款"},
+                        {"id": "deposit", "name": "保证金条款", "status": "未找到"}])
+    RuleVersionStore(accounts).initialize(admin, "procurement", capture_rule_snapshot("procurement").config_bytes)
+    script = tmp_path / "mobile_stub_server.py"
+    script.write_text(_STUB_SERVER_SCRIPT, encoding="utf-8")
+    port = _free_port()
+    env = {key: value for key, value in os.environ.items() if key not in _LLM_KEY_VARS}
+    env.update(OWNED_LLM_EXECUTION="1", ACCOUNT_LOCAL_ENABLED="1", ACCOUNT_DB_PATH=str(path),
+               STORE_DB_PATH=str(tmp_path / "shared.sqlite"), RULE_EXECUTION_DB_TRIAL="1",
+               CONTRACT_ACCOUNT_READ_TRIAL="1", CONTRACT_ACCOUNT_UPLOAD_TRIAL="1", PRECHECK_ENABLED="false",
+               QUALITY_ENABLED="false", OBJECTIONS_ENABLED="false", RATE_LIMIT_UPLOAD_PER_MINUTE="0",
+               RATE_LIMIT_ASK_PER_MINUTE="0", OWNED_ASK_OUTBOUND_BUDGET="3", OWNED_REMEDIATION_CALL_BUDGET="3",
+               DEEPSEEK_API_KEY="sk-test-fake", PYTHONIOENCODING="utf-8",
+               PYTHONPATH=os.pathsep.join(python_import_paths(_ROOT)))
+    log_path = tmp_path / "mobile_server.log"
+    with log_path.open("w", encoding="utf-8") as log_file:
+        proc = subprocess.Popen([sys.executable, "-X", "utf8", str(script), str(port)], cwd=str(_ROOT), env=env,
+                                stdout=subprocess.DEVNULL, stderr=log_file)
+    url = f"http://127.0.0.1:{port}"
+    context = pw_browser.new_context(viewport={"width": 390, "height": 844},
+                                     user_agent=("Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) "
+                                                 "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"),
+                                     accept_downloads=True)
+    try:
+        deadline = time.time() + 45
+        while True:
+            try:
+                with urllib.request.urlopen(url + "/health", timeout=1):
+                    break
+            except OSError:
+                if time.time() >= deadline:
+                    pytest.fail("移动端服务子进程未就绪，日志尾部：\n"
+                                + log_path.read_text(encoding="utf-8", errors="replace")[-1200:])
+                time.sleep(.2)
+        page = context.new_page()
+        js_errors, bad_responses = [], []
+        page.on("pageerror", lambda e: js_errors.append(str(e)))
+        page.on("console", lambda m: js_errors.append(m.text) if m.type == "error" else None)
+        page.on("response", lambda r: bad_responses.append((r.url, r.status)) if r.status >= 400 else None)
+        signed_in = context.request.post(url + "/api/local-accounts/login", headers={"Origin": url},
+                                         data={"username": "alice", "password": "alice-password-123"})
+        assert signed_in.status == 200, f"预登录失败 {signed_in.status}：{signed_in.text()}"
+        page.goto(url)
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=15000)
+        page.locator(".owned-history-item", has_text="移动端合同").first.click()
+        page.locator("#detail-status").get_by_text("审查已完成").wait_for(timeout=15000)
+        page.wait_for_load_state("networkidle")
+        # 移动端硬指标：无横向滚动（内容适配手机宽度）
+        overflow = page.evaluate(
+            "() => document.scrollingElement.scrollWidth - document.scrollingElement.clientWidth")
+        assert overflow <= 1, f"移动端出现横向溢出 {overflow}px"
+        # ① 追问（需关注条目）
+        card = page.locator('#items .owned-item[data-item-id="rule-1"]')
+        card.get_by_role("button", name="问清楚一点").click()
+        ask = card.locator("[data-role='ask-panel']")
+        ask.locator("textarea").fill("付款期限是怎么约定的")
+        ask.get_by_role("button", name="发送").click()
+        expect(ask).to_contain_text("历史对话（1轮）")
+        expect(ask).to_contain_text("补充约定付款日期或付款节点")
+        # ② 补写（未找到条目）→ 选用
+        nf = page.locator('#items .owned-item[data-item-id="deposit"]')
+        nf.get_by_role("button", name="补充参考").click()
+        rem = nf.locator("[data-role='rem-panel']")
+        rem.get_by_role("button", name="看看怎么补").click()
+        expect(rem).to_contain_text("保证金应于验收后", timeout=30000)
+        rem.get_by_role("button", name="标记选用").click()
+        expect(rem).to_contain_text("已标记选用；合同原文件不会被修改。")
+        # ③ 刷新恢复
+        page.reload()
+        page.wait_for_selector("#workspace:not(.hidden)", timeout=15000)
+        page.locator(".owned-history-item", has_text="移动端合同").first.click()
+        page.locator("#detail-status").get_by_text("审查已完成").wait_for(timeout=15000)
+        page.wait_for_load_state("networkidle")
+        expect(page.locator('#items .owned-item[data-item-id="deposit"] [data-role="rem-panel"]')).to_contain_text(
+            "保证金应于验收后")
+        expect(page.locator('#items .owned-item[data-item-id="rule-1"] [data-role="ask-panel"]')).to_contain_text(
+            "历史对话（1轮）")
+        # ④ 导出（选定补写草稿正文进报告）
+        with page.expect_download(timeout=30000) as download_info:
+            page.locator("#export-report").click()
+        report = _docx_text(Path(download_info.value.path()).read_bytes())
+        assert "保证金应于验收后" in report, "移动端导出报告缺少补写草稿正文"
+        assert js_errors == [] and bad_responses == [], f"移动端错误：{js_errors}；非 2xx：{bad_responses}"
+    finally:
+        context.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            proc.kill()
