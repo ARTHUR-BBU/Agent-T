@@ -5,8 +5,12 @@
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
   // 第二批能力写口（AI 发现人工决定/追问/修改建议）的页内状态：只存内存，
   // 随 clearPrivate/resetInteraction 整体清空（对话、草案、输入框一律不落浏览器存储）
-  let thread = null, threadSeq = 0, revSeq = 0, detailItems = [];
+  let thread = null, threadSeq = 0, revSeq = 0, remSeq = 0, detailItems = [];
   const revisionStates = new Map(), expandedPanels = new Set(), collapsedPanels = new Set(), askDrafts = new Map(), revBusy = new Map(), revNotices = new Map(), askSeqs = new Map();
+  // 补写（remediate）页内状态：条目结果与任务状态来自详情读口（服务端唯一权威）；
+  // notice/busy/序号只存内存，随 resetInteraction 整体清空
+  let remediations = {}, remediationStates = {};
+  const remBusy = new Map(), remNotices = new Map(), remSeqs = new Map();
   const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
   // R4/FB-07 详情页报告化：档位四态常量（checklist.py 单一权威）→ 徽标
   // 配色类名映射；排列风险优先（需关注→未找到→通过→本类不适用）
@@ -395,10 +399,13 @@
   // ④ 服务端返回的非成功态（budget_exceeded/degraded/unconfirmed/stale/
   //    inflight…）的 message 原样呈现，不当成功；version_changed/selected_changed
   //    明示「之前版本/此前选定」，不冒充当前版别的结论；
-  // ⑤ 补写（remediate）后端未提供账户端点，本页不设入口（见 renderItemActions）。
+  // ⑤ 补写（remediate）已接线：「未找到」条目给「补充参考」面板（生成/调整/
+  //    选用/看上下文）；出草稿后开放「继续讨论」（与后端 ask 资格门同口径）。
   function resetInteraction() {
-    thread = null; threadSeq++; revSeq++; detailItems = [];
+    thread = null; threadSeq++; revSeq++; remSeq++; detailItems = [];
+    remediations = {}; remediationStates = {};
     revisionStates.clear(); expandedPanels.clear(); collapsedPanels.clear(); askDrafts.clear(); revBusy.clear(); revNotices.clear(); askSeqs.clear();
+    remBusy.clear(); remNotices.clear(); remSeqs.clear();
   }
   const takeSnap = () => ({epoch: generation, session, selection, reviewId: currentReview});
   const snapCurrent = (snap) => snap.epoch === generation && snap.session === session
@@ -416,7 +423,15 @@
     button.addEventListener("click", handler);
     return button;
   }
-  const askable = (item) => item.status === "需关注";   // 「未找到」须先补写（后端未提供），不设追问入口
+  // 追问资格（与后端 _resolve_item 同口径）：需关注可问；未找到须先补写出
+  // 草稿（mode=draft）才能继续讨论（负类目/专家类目后端拦截，前端不预判）
+  const hasRemDraft = (itemId) => {
+    const entry = remediations[itemId];
+    return !!(entry && typeof entry === "object" && entry.mode === "draft");
+  };
+  const askable = (item) => item.status === "需关注"
+    || (item.status === "未找到" && hasRemDraft(item.id));
+  const remEligible = (item) => item.status === "未找到" && item.tag_source !== "blind";
   const revEligible = (item) => item.status === "需关注" && item.tag_source !== "ai_opinion" && !!item.quote;
   function panelsBox(key, name) {
     const box = capEl("div");
@@ -457,8 +472,10 @@
   }
   function renderItemActions(reviewId, item) {
     const actions = capEl("div", "owned-item-actions");
-    // 补写（remediate）入口预留位：后端提供账户端点后，在此为「未找到」条目追加按钮与面板
-    if (askable(item)) actions.append(toggleButton("问清楚一点", "ask", item.id, reviewId));
+    if (remEligible(item)) actions.append(toggleButton("补充参考", "rem", item.id, reviewId));
+    if (askable(item)) {
+      actions.append(toggleButton(item.status === "未找到" ? "继续讨论" : "问清楚一点", "ask", item.id, reviewId));
+    }
     if (revEligible(item)) actions.append(toggleButton("AI 修改建议", "rev", item.id, reviewId));
     if (!actions.childElementCount) return null;
     const fragment = document.createDocumentFragment();
@@ -472,6 +489,7 @@
       const key = box.dataset.itemId;
       box.replaceChildren();
       if (expandedPanels.has("ask:" + key)) box.append(buildAskPanel(reviewId, key, box.dataset.name || ""));
+      if (expandedPanels.has("rem:" + key)) box.append(buildRemPanel(key));
       if (expandedPanels.has("rev:" + key)) box.append(buildRevPanel(key));
     }
     for (const toggle of document.querySelectorAll("[data-role='toggle']")) {
@@ -479,6 +497,7 @@
         expandedPanels.has(toggle.dataset.panelRole + ":" + toggle.dataset.panelKey) ? "true" : "false");
     }
     renderAllThreads();
+    renderAllRemPanels(reviewId);
     renderAllRevPanels(reviewId);
   }
   // —— AI 发现的人工决定（确认/异议/恢复；观点类可讨论）——
@@ -704,6 +723,273 @@
     } finally {
       if (askSeqs.get(key) === op) { button.disabled = false; input.disabled = false; }
     }
+  }
+  // —— 补写（remediate）：「未找到」条目查「写在别处」/ 出中性示范草稿 ——
+  // 交互与文案移植自共享版 renderDraftEntry/renderRemediationResult；账户端点：
+  // POST /remediate（retry_unconfirmed + request_id）、/remediate/edit 与
+  // /remediate/adopt（必带 expected_draft）、GET /remediate/context/{index}。
+  // 铁律：文本一律 textContent；每次用户主动发起带新操作编号（同一编号的重发
+  // 由服务端判重只回看）；结果未确认只给「刷新回看」+ 显式「另起一次」，绝不
+  // 自动原编号重发；重读详情走 detailReload（poll 登记的当前读口）。
+  const REM_UNCONFIRMED = "上次补写结果未确认（处理超时），已发出的模型请求可能已计费；如需重新检查，请另起一次。";
+  const REM_LEGAL = "AI 生成的示范文本。仅供参考，不构成法律意见。采用前请专业人士复核，并与您的实际交易情况核对。";
+  const REM_EDITED_LEGAL = "基于 AI 示范文本，经您自行调整。仅供参考，不构成法律意见。采用前请专业人士复核，并与您的实际交易情况核对。";
+  let detailReload = null;   // poll 每次渲染时登记自身；供「刷新回看」重读当前合同
+  const remEntryFor = (itemId) => {
+    const entry = remediations[itemId];
+    return entry && typeof entry === "object" && entry.mode && entry.mode !== "error" ? entry : null;
+  };
+  const refreshDetail = async (reviewId) => {
+    // 切合同后旧引用失效：只重读当前打开的这份（poll 内部还有 selection 守卫）
+    if (currentReview === reviewId && typeof detailReload === "function") await detailReload();
+  };
+  const refreshRem = (reviewId, itemId) => {
+    // 刷新回看：清掉本条目的旧提示（其余条目不动），重读详情以服务端为准
+    if (itemId) remNotices.delete(itemId);
+    return refreshDetail(reviewId);
+  };
+  function buildRemPanel(itemId) {
+    const panel = capEl("div", "owned-panel owned-rem-panel");
+    panel.dataset.role = "rem-panel"; panel.dataset.itemId = itemId;
+    panel.append(capEl("p", "owned-muted", "正在读取…"));
+    return panel;
+  }
+  function renderAllRemPanels(reviewId) {
+    for (const panel of document.querySelectorAll("[data-role='rem-panel'][data-item-id]")) {
+      const item = detailItems.find((it) => it.id === panel.dataset.itemId);
+      if (item) renderRemPanel(reviewId, item, panel);
+    }
+  }
+  function renderRemPanel(reviewId, item, panel) {
+    panel.replaceChildren();
+    const saved = remNotices.get(item.id);
+    if (saved) {
+      const line = capEl("p", saved.error ? "owned-inline-error" : "owned-inline-note");
+      line.setAttribute("role", "status"); line.dataset.role = "rem-notice";
+      line.append(saved.text);
+      if (saved.refresh) line.append(actionButton("刷新回看", "owned-btn",
+        () => refreshRem(reviewId, item.id)));
+      panel.append(line);
+    }
+    if (remBusy.get(item.id)) {
+      panel.append(capEl("p", "owned-muted",
+        "正在结合整份合同检查：相关内容是否写在别处、是否已有替代安排……"));
+      return;
+    }
+    const entry = remEntryFor(item.id);
+    if (entry) { renderRemResult(reviewId, item, entry, panel); return; }
+    const state = str(remediationStates[item.id]);
+    if (state === "unconfirmed") {
+      // 结果未确认：只给「刷新回看」与显式「另起一次」（带新操作编号；
+      // 同一编号的重发由服务端判重只回看，不会二次扣额）
+      const line = capEl("p", "owned-inline-note", REM_UNCONFIRMED);
+      const row = capEl("div", "owned-actions");
+      row.append(actionButton("刷新回看", "owned-btn", () => refreshRem(reviewId, item.id)),
+        actionButton("另起一次重试", "owned-btn", () => remGenerate(reviewId, item, true)));
+      panel.append(line, row,
+        capEl("p", "owned-muted", "「另起一次」会再次调用模型；已发出的请求照常计额。"));
+      return;
+    }
+    if (state === "processing") {
+      const line = capEl("p", "owned-inline-note", "上一次补写请求仍在处理中，请稍后刷新回看。");
+      line.append(actionButton("刷新回看", "owned-btn", () => refreshRem(reviewId, item.id)));
+      panel.append(line);
+      return;
+    }
+    if (state === "interrupted") {
+      panel.append(capEl("p", "owned-inline-note",
+        "上次补写已中断，已发出的模型请求可能已计费；可重新发起一次。"));
+    } else if (state === "failed") {
+      panel.append(capEl("p", "owned-inline-note", "上次补写没有成功。"));
+    }
+    // 空态/失败终态共用触发入口（每次点击都是新操作编号：服务端按新尝试处理）
+    panel.append(capEl("p", "owned-muted",
+      "系统未找到对应内容。AI 可分段检查并提供补充参考，请您对照整份合同核实。单份合同最多预留 36 次模型调用额度；长合同可能等待较久。"));
+    panel.append(actionButton("看看怎么补", "owned-btn", () => remGenerate(reviewId, item, false)));
+  }
+  function renderRemResult(reviewId, item, entry, panel) {
+    if (entry.mode === "guidance") {
+      panel.append(capEl("p", "owned-detail-label", "行动指引（该类内容不宜由 AI 出示范文本）"));
+      panel.append(capEl("div", "owned-detail-note", str(entry.guidance)));
+      return;
+    }
+    if (entry.mode === "elsewhere") {
+      const ew = entry.elsewhere && typeof entry.elsewhere === "object" ? entry.elsewhere : {};
+      panel.append(capEl("p", "owned-muted", "以下原文可能与此项有关，请结合全文核对："));
+      if (str(ew.summary)) panel.append(capEl("p", "owned-detail-note", str(ew.summary)));
+      const quotes = Array.isArray(ew.quotes) ? ew.quotes.slice(0, 3) : [];
+      quotes.forEach((quote, index) => {
+        if (!str(quote)) return;
+        panel.append(capEl("p", "owned-card-quote", `原文摘句：${quote}`));
+        if (ew.context_available) panel.append(contextButton(reviewId, item, index));
+      });
+      panel.append(capEl("p", "owned-muted",
+        "如果您仍觉得缺——可回到清单对该条目的说明再核对，或咨询专业人士。"));
+      return;
+    }
+    if (entry.mode !== "draft") return;
+    const dr = entry.draft && typeof entry.draft === "object" ? entry.draft : {};
+    const draftText = str(dr.clause_draft);
+    panel.append(capEl("p", "owned-detail-label", `补充草稿 · 关于：${item.name || ""}`));
+    panel.append(capEl("p", "owned-muted", entry.user_edited ? REM_EDITED_LEGAL : REM_LEGAL));
+    if (entry.adopted) {
+      panel.append(capEl("p", "owned-inline-note",
+        "已标记选用；合同原文件不会被修改。补入后建议重新提交审查确认。导出的报告会包含这版示范文本。"));
+    }
+    panel.append(capEl("div", "owned-rewrite-text", draftText));
+    const blanks = Array.isArray(dr.blanks) ? dr.blanks.filter(Boolean) : [];
+    if (blanks.length) panel.append(capEl("p", "owned-muted", `留空待填：${blanks.join("、")}`));
+    if (str(dr.placement)) panel.append(capEl("p", "owned-muted", `常见位置参考：${dr.placement}`));
+    const related = Array.isArray(dr.related) ? dr.related.filter(Boolean) : [];
+    if (related.length) panel.append(capEl("p", "owned-muted", `关联条款：${related.join("；")}`));
+    const row = capEl("div", "owned-actions");
+    row.append(actionButton("复制示范文本", "owned-btn",
+      (event) => copyRewrite(event.currentTarget, draftText)));
+    row.append(actionButton("调整文本", "owned-btn",
+      () => renderRemEditor(reviewId, item, draftText)));
+    row.append(actionButton("继续讨论", "owned-btn", () => {
+      expandedPanels.add("ask:" + item.id); collapsedPanels.delete("ask:" + item.id);
+      mountPanels(reviewId);
+      const input = document.querySelector(
+        `[data-role='ask-panel'][data-item-id='${CSS.escape(String(item.id))}'] textarea`);
+      if (input) input.focus();
+    }));
+    row.append(adoptButton(reviewId, item, entry, draftText));
+    panel.append(row, capEl("p", "owned-muted", "复制前先对照原文核一遍（确认意思没跑偏）"));
+  }
+  function adoptButton(reviewId, item, entry, draftText) {
+    // 标记选用必带 expected_draft（用户看到的那一版）：旧页面提交 → 409 如实呈现
+    const button = actionButton(entry.adopted ? "已标记选用" : "标记选用", "owned-btn",
+      async (event) => {
+        if (entry.adopted) return;
+        const self = event.currentTarget;
+        self.disabled = true; self.textContent = "标记中…";
+        const snap = takeSnap();
+        try {
+          await request(ownedPath(reviewId, `/items/${encodeURIComponent(item.id)}/remediate/adopt`),
+            {method: "POST", body: {expected_draft: draftText}});
+          if (!snapCurrent(snap)) return;
+          await refreshDetail(reviewId);   // 已选定状态以服务端为准
+        } catch (e) {
+          if (!snapCurrent(snap)) return;
+          notice(e.message || "标记失败，请重试");
+          await refreshDetail(reviewId);   // 冲突时重读：面板呈现服务端当前草稿
+        }
+      });
+    if (entry.adopted) { button.disabled = true; button.setAttribute("aria-pressed", "true"); }
+    return button;
+  }
+  function contextButton(reviewId, item, index) {
+    // 已保存摘句周围的有限原文（多处命中不猜位置）；纯读
+    return actionButton("查看合同上下文", "owned-link-btn", async (event) => {
+      const button = event.currentTarget, parent = button.parentNode;
+      button.disabled = true;
+      const snap = takeSnap();
+      const put = (box) => {
+        box.dataset.role = "rem-context";
+        const old = parent.querySelector("[data-role='rem-context']");
+        if (old) old.replaceWith(box); else parent.insertBefore(box, button.nextSibling);
+      };
+      try {
+        const data = await request(ownedPath(reviewId,
+          `/items/${encodeURIComponent(item.id)}/remediate/context/${encodeURIComponent(String(index))}`));
+        if (!snapCurrent(snap)) return;
+        const box = capEl("div", "owned-muted");
+        if (data.status !== "verified") {
+          box.append(capEl("p", null, data.status === "ambiguous"
+            ? "摘句在合同多处出现，无法确定具体位置，请对照合同全文核对。"
+            : "当前无法在合同中定位摘句，请对照合同全文核对。"));
+        } else {
+          box.append(capEl("p", null, (data.heading ? `所在条款：${data.heading}。` : "合同原文上下文。")
+            + (data.truncated ? "仅显示局部，请结合全文核对。" : "请结合全文核对。")));
+          const pre = document.createElement("pre");
+          pre.className = "owned-evidence-snippet";
+          const mark = document.createElement("mark");
+          mark.textContent = data.match || "";
+          pre.append(str(data.before), mark, str(data.after));
+          box.append(pre);
+        }
+        put(box);
+      } catch (e) {
+        if (!snapCurrent(snap)) return;
+        put(capEl("p", "owned-muted", e.message || "暂时无法读取合同上下文"));
+      } finally {
+        if (snapCurrent(snap)) button.disabled = false;
+      }
+    });
+  }
+  function renderRemEditor(reviewId, item, original) {
+    const panel = document.querySelector(
+      `[data-role='rem-panel'][data-item-id='${CSS.escape(String(item.id))}']`);
+    if (!panel) return;
+    panel.replaceChildren();
+    const input = capEl("textarea", "owned-ask-input");
+    input.rows = 5; input.maxLength = 6000; input.value = original;
+    input.setAttribute("aria-label", `调整补充草稿：${item.name || ""}`);
+    const errLine = capEl("p", "owned-inline-error hidden");
+    errLine.setAttribute("role", "status");
+    const actions = capEl("div", "owned-actions");
+    const save = actionButton("保存调整", "owned-btn", async () => {
+      const text = input.value.trim();
+      if (!text) {
+        errLine.textContent = "请输入参考文本"; errLine.classList.remove("hidden");
+        return;
+      }
+      save.disabled = true; input.disabled = true;
+      errLine.classList.add("hidden");
+      const snap = takeSnap();
+      try {
+        await request(ownedPath(reviewId, `/items/${encodeURIComponent(item.id)}/remediate/edit`),
+          {method: "POST", body: {clause_draft: text, expected_draft: original}});
+        if (!snapCurrent(snap)) return;
+        await refreshDetail(reviewId);   // 调整后的草稿以服务端为准
+      } catch (e) {
+        if (!snapCurrent(snap)) return;
+        await refreshDetail(reviewId);   // 冲突时先重读服务端当前草稿
+        notice(e.message || "保存失败，请重试");
+        renderAllRemPanels(reviewId);    // 重读后按服务端状态重挂面板
+      }
+    });
+    const cancel = actionButton("取消", "owned-btn", () => renderAllRemPanels(reviewId));
+    actions.append(save, cancel);
+    panel.append(capEl("p", "owned-detail-label", "自行调整参考文本（保存不会修改合同原文件）"),
+      input, errLine, actions);
+    input.focus();
+  }
+  async function remGenerate(reviewId, item, retry) {
+    if (remBusy.get(item.id)) return;                     // 在途禁重复请求
+    const snap = takeSnap(), op = (remSeqs.get(item.id) || 0) + 1;
+    remSeqs.set(item.id, op);
+    const token = {};
+    remBusy.set(item.id, token);
+    remNotices.delete(item.id);
+    renderAllRemPanels(reviewId);                         // busy 文案
+    try {
+      const data = await request(ownedPath(reviewId, `/items/${encodeURIComponent(item.id)}/remediate`),
+        {method: "POST", body: retry ? {retry_unconfirmed: true, request_id: newRequestId()}
+                                     : {request_id: newRequestId()}});
+      if (!snapCurrent(snap) || remSeqs.get(item.id) !== op) return;   // 迟到响应丢弃
+      if (data && data.unconfirmed === true) {
+        remNotices.set(item.id, {text: str(data.error) || REM_UNCONFIRMED, refresh: true});
+      } else if (!data || data.ok === false) {
+        // 确定失败（含「已提交过」回放/额度未开启）：原因原样呈现，不冒充成功
+        remNotices.set(item.id, {text: str(data && data.error) || "这次没有生成成功", error: true});
+      }
+    } catch (e) {
+      if (!snapCurrent(snap) || remSeqs.get(item.id) !== op) return;
+      if (e instanceof TypeError) {
+        // 无应答（断网/服务不可达）：发送结果无法确认——不自动原编号重发，
+        // 只给「刷新回看」（服务端按任务状态呈现真实进度）
+        remNotices.set(item.id, {text: "网络异常，本次补写的结果未确认，请刷新回看。", refresh: true});
+      } else {
+        remNotices.set(item.id, {text: e.message || "操作失败，请重试", error: true});
+      }
+    } finally {
+      const running = remBusy.get(item.id);               // 只清自己的在途标记
+      if (running === token) remBusy.delete(item.id);
+    }
+    renderAllRemPanels(reviewId);
+    await refreshDetail(reviewId);                        // 结果/状态以服务端为准
   }
   // —— 修改建议：三卡（生成 / 选定 / 连带影响）——
   const VERSION_NOTE = "历史记录（版别不一致）：基于较早版本的合同正文，仅供历史参考，不冒充当前版别的结论。";
@@ -1019,6 +1305,7 @@
     $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
     $("detail-stage").textContent = ""; $("detail-stance").textContent = "";
     async function poll() {
+      detailReload = poll;   // 登记当前读口：供补写等「刷新回看」类动作重读当前合同
       try {
         const data = await request("/contracts/" + encodeURIComponent(id));
         if (current !== selection) return;
@@ -1042,6 +1329,12 @@
         // 导出入口仅对已完成条目开放（未完成不可点 = 不可导出）
         const exportable = data.status === "done";
         show("export-actions", exportable); $("export-report").disabled = !exportable;
+        // 补写状态先行接收（条目卡渲染的入口按钮要据此决定是否出现：
+        // 「未找到 + 已有草稿」才显示「继续讨论」），再渲染清单
+        remediations = (data.remediations && typeof data.remediations === "object"
+          && !Array.isArray(data.remediations)) ? data.remediations : {};
+        remediationStates = (data.remediation_states && typeof data.remediation_states === "object"
+          && !Array.isArray(data.remediation_states)) ? data.remediation_states : {};
         $("items").replaceChildren();
         if (data.status === "done") {
           // R4/FB-07 详情页报告化：数据同源（items API/DOCX 生成器零改动），
@@ -1095,6 +1388,15 @@
           }
         }
         detailItems = data.status === "done" ? (Array.isArray(data.items) ? data.items.filter((it) => it && it.id) : []) : [];
+        // 刷新恢复：已有补充参考或补写任务在途/未确认的条目自动展开面板
+        //（恢复出来的内容必须看得见）
+        const remActive = Object.keys(remediationStates)
+          .filter((k) => remediationStates[k] === "unconfirmed" || remediationStates[k] === "processing")
+          .concat(Object.keys(remediations).filter((k) => {
+            const entry = remediations[k];
+            return entry && typeof entry === "object" && entry.mode && entry.mode !== "error";
+          }));
+        autoExpand("rem", remActive);
         mountPanels(id);  // 重渲染后按内存里的展开态恢复面板（提问草稿随 askDrafts 回填）
         if (data.status === "done") {
           renderCapabilities(id, data, poll);

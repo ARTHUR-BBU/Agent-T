@@ -1563,6 +1563,182 @@ def test_revision_late_impact_response_after_switch_is_dropped(desktop_page, bas
     assert page.locator("#message").inner_text() == ""
 
 
+# ---------- 补写（remediate）：生成/调整/选用/继续讨论 + 任务状态纪律 ----------
+
+_REM_DRAFT_TEXT = "保证金应在验收后____（待填写：期限）内无息退还。"
+_REM_EDITED_TEXT = "保证金应在验收后十日内无息退还。"
+
+
+def _rem_entry(**overrides):
+    entry = {"mode": "draft",
+             "draft": {"clause_draft": _REM_DRAFT_TEXT, "placement": "建议放在交付条款之后。",
+                       "related": [], "blanks": ["期限"]},
+             "elsewhere": {"found": False, "summary": "", "quotes": []},
+             "guidance": None, "quote_verified": False,
+             "adopted": False, "user_edited": False, "created_at": _STAMP}
+    entry.update(overrides)
+    return entry
+
+
+def _rem_panel(page, item_id="rule-3"):
+    return _item_card(page, item_id).locator("[data-role='rem-panel']")
+
+
+def test_remediate_generate_edit_adopt_and_discuss(desktop_page, base_url):  # noqa: F811
+    """补写主链路：空态入口 → 生成（每次点击新操作编号）→ 草稿呈现 → 调整文本与
+    标记选用都必带 expected_draft（用户看到的那版）→ 出草稿后「继续讨论」入口出现
+    （与后端 ask 资格门同口径）；重读详情后面板与按钮状态以服务端为准。"""
+    page = desktop_page
+    api = _InteractionApi({"r1": _detail("补写合同")})
+    edited_entry = _rem_entry(draft={"clause_draft": _REM_EDITED_TEXT, "placement": "",
+                                     "related": [], "blanks": []}, user_edited=True)
+    adopted_entry = dict(edited_entry, adopted=True)
+
+    def generate_reply(body):
+        assert body.get("request_id") and not body.get("retry_unconfirmed")
+        api.details["r1"]["remediations"] = {"rule-3": _rem_entry()}
+        api.details["r1"]["remediation_states"] = {"rule-3": "success"}
+        return {"ok": True, "item_id": "rule-3", "item_name": "保证金条款", **_rem_entry()}
+
+    def edit_reply(body):
+        assert body.get("expected_draft") == _REM_DRAFT_TEXT
+        api.details["r1"]["remediations"] = {"rule-3": edited_entry}
+        return {"ok": True, "item_id": "rule-3", "item_name": "保证金条款", **edited_entry}
+
+    def adopt_reply(body):
+        assert body.get("expected_draft") == _REM_EDITED_TEXT
+        api.details["r1"]["remediations"] = {"rule-3": adopted_entry}
+        return {"ok": True, "item_id": "rule-3", "item_name": "保证金条款", **adopted_entry}
+
+    api.replies["items/rule-3/remediate/edit"] = edit_reply
+    api.replies["items/rule-3/remediate/adopt"] = adopt_reply
+    api.replies["items/rule-3/remediate"] = generate_reply
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    card = _item_card(page, "rule-3")
+    # 未出草稿前没有「继续讨论」（后端资格门：未找到须先补写出草稿）
+    assert card.get_by_role("button", name="继续讨论").count() == 0
+    card.get_by_role("button", name="补充参考").click()
+    panel = _rem_panel(page)
+    expect(panel).to_contain_text("系统未找到对应内容。AI 可分段检查并提供补充参考")
+    panel.get_by_role("button", name="看看怎么补").click()
+    expect(panel).to_contain_text("补充草稿 · 关于：保证金条款")
+    expect(panel).to_contain_text(_REM_DRAFT_TEXT)
+    expect(panel).to_contain_text("留空待填：期限")
+    expect(panel).to_contain_text("常见位置参考：建议放在交付条款之后。")
+    # 出草稿后「继续讨论」入口出现（卡片段板行上的切换按钮）；「未找到」条目不出「问清楚一点」
+    expect(card.get_by_role("button", name="继续讨论").first).to_be_visible()
+    assert card.get_by_role("button", name="问清楚一点").count() == 0
+    gen = [b for _m, p, _c, b in api.calls if p.endswith("/items/rule-3/remediate")]
+    assert len(gen) == 1 and _UUID.match(gen[0]["request_id"]) and not gen[0].get("retry_unconfirmed")
+    # 调整文本：textarea 预填当前草稿；保存后按服务端回读呈现 user_edited 声明
+    panel.get_by_role("button", name="调整文本").click()
+    field = panel.locator("textarea")
+    expect(field).to_have_value(_REM_DRAFT_TEXT)
+    field.fill(_REM_EDITED_TEXT)
+    panel.get_by_role("button", name="保存调整").click()
+    expect(panel).to_contain_text("基于 AI 示范文本，经您自行调整。")
+    expect(panel).to_contain_text(_REM_EDITED_TEXT)
+    assert panel.get_by_role("button", name="标记选用").count() == 1
+    # 标记选用：必带 expected_draft；成功后按钮禁用 + 报告提示
+    panel.get_by_role("button", name="标记选用").click()
+    expect(panel.get_by_role("button", name="已标记选用")).to_be_disabled()
+    expect(panel).to_contain_text("已标记选用；合同原文件不会被修改。")
+    expect(panel).to_contain_text("导出的报告会包含这版示范文本。")
+    adopt = [b for _m, p, _c, b in api.calls if p.endswith("/remediate/adopt")]
+    assert len(adopt) == 1 and adopt[0]["expected_draft"] == _REM_EDITED_TEXT
+    edit = [b for _m, p, _c, b in api.calls if p.endswith("/remediate/edit")]
+    assert len(edit) == 1 and edit[0]["expected_draft"] == _REM_DRAFT_TEXT
+    # 继续讨论：点击切换按钮打开追问面板（空对话）
+    card.get_by_role("button", name="继续讨论").first.click()
+    ask_panel = card.locator("[data-role='ask-panel']")
+    expect(ask_panel).to_be_visible()
+    expect(ask_panel).to_contain_text("这个疑点还没有对话记录。")
+
+
+def test_remediate_states_unconfirmed_processing_failed(desktop_page, base_url):  # noqa: F811
+    """任务状态如实呈现：unconfirmed 只给「刷新回看」+ 显式「另起一次」（新编号，
+    不自动重发）；processing 只说明 + 刷新；failed 留说明并给重新发起入口。
+    三种状态的面板都随详情打开自动展开。"""
+    page = desktop_page
+    api = _InteractionApi({"r1": _detail("未确认合同"), "r2": _detail("处理中合同"),
+                           "r3": _detail("失败合同")})
+    api.details["r1"]["remediation_states"] = {"rule-3": "unconfirmed"}
+    api.details["r2"]["remediation_states"] = {"rule-3": "processing"}
+    api.details["r3"]["remediation_states"] = {"rule-3": "failed"}
+
+    def retry_reply(body):
+        assert body.get("retry_unconfirmed") is True and body.get("request_id")
+        return {"ok": False, "item_id": "rule-3", "item_name": "保证金条款", "mode": "error",
+                "unconfirmed": True,
+                "error": "上次补写结果未确认（处理超时），已发出的模型请求可能已计费；如需重新检查，请另起一次。"}
+
+    api.replies["items/rule-3/remediate"] = retry_reply
+    open_ = _interaction_workspace(page, base_url, api)
+    open_("r1")
+    panel = _rem_panel(page)
+    expect(panel).to_be_visible()
+    expect(panel).to_contain_text("上次补写结果未确认（处理超时）")
+    assert panel.get_by_role("button", name="看看怎么补").count() == 0
+    # 显式「另起一次」是唯一会再发的按钮；「刷新回看」是纯读
+    panel.get_by_role("button", name="另起一次重试").click()
+    expect(panel.locator("[data-role='rem-notice']")).to_contain_text("上次补写结果未确认")
+    retry = [b for _m, p, _c, b in api.calls if p.endswith("/items/rule-3/remediate")]
+    assert len(retry) == 1 and retry[0]["retry_unconfirmed"] is True
+    # 重读详情后服务端仍是 unconfirmed：面板继续只给「刷新回看」+「另起一次」，
+    # 不会出现第二次调用（同一编号的重发由服务端判重只回看）
+    expect(panel).to_contain_text("上次补写结果未确认（处理超时）")
+    assert len([b for _m, p, _c, b in api.calls if p.endswith("/items/rule-3/remediate")]) == 1
+
+    open_("r2")
+    panel = _rem_panel(page)
+    expect(panel).to_contain_text("上一次补写请求仍在处理中，请稍后刷新回看。")
+    assert panel.get_by_role("button", name="看看怎么补").count() == 0
+    assert panel.get_by_role("button", name="另起一次重试").count() == 0
+
+    open_("r3")
+    # failed 终态不自动展开（留给用户决定）：手动展开后如实呈现 + 重新发起入口
+    _item_card(page, "rule-3").get_by_role("button", name="补充参考").click()
+    panel = _rem_panel(page)
+    expect(panel).to_contain_text("上次补写没有成功。")
+    expect(panel.get_by_role("button", name="看看怎么补")).to_be_visible()
+    assert api.posts("remediate/edit") == [] and api.posts("remediate/adopt") == []
+
+
+def test_remediate_refresh_restores_entry_and_modes(desktop_page, base_url):  # noqa: F811
+    """刷新恢复：详情带 remediations 的条目打开时自动展开并完整呈现（draft/elsewhere/
+    guidance 三种形态）；blind 条目无补写入口。"""
+    page = desktop_page
+    items = [dict(item) for item in _ITEMS] + [
+        {"id": "nf-2", "name": "违约金条款", "status": "未找到"},
+        {"id": "nf-3", "name": "管辖条款", "status": "未找到"},
+        {"id": "blind-x", "name": "清单外疑点", "status": "未找到", "tag_source": "blind"}]
+    api = _InteractionApi({"r1": _detail("恢复合同", items=items)})
+    api.details["r1"]["remediations"] = {
+        "rule-3": _rem_entry(adopted=True),
+        "nf-2": {"mode": "elsewhere", "draft": {}, "guidance": None, "quote_verified": True,
+                 "elsewhere": {"found": True, "summary": "合同第六条已约定违约金上限",
+                               "quotes": ["违约金不超过合同总额的百分之二十"], "context_available": True},
+                 "adopted": False, "created_at": _STAMP},
+        "nf-3": {"mode": "guidance", "draft": {}, "elsewhere": {},
+                 "guidance": "建议由专业人士评估管辖条款。", "quote_verified": None,
+                 "adopted": False, "created_at": _STAMP}}
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    # 自动展开：draft 与 elsewhere 都在打开时恢复（恢复出来的内容必须看得见）
+    panel = _rem_panel(page, "rule-3")
+    expect(panel).to_be_visible()
+    expect(panel).to_contain_text("已标记选用；合同原文件不会被修改。")
+    expect(_rem_panel(page, "nf-2")).to_contain_text("合同第六条已约定违约金上限")
+    expect(_rem_panel(page, "nf-2")).to_contain_text("原文摘句：违约金不超过合同总额的百分之二十")
+    assert _rem_panel(page, "nf-2").get_by_role("button", name="查看合同上下文").count() == 1
+    expect(_rem_panel(page, "nf-3")).to_contain_text("行动指引（该类内容不宜由 AI 出示范文本）")
+    expect(_rem_panel(page, "nf-3")).to_contain_text("建议由专业人士评估管辖条款。")
+    # blind 条目无补写入口；rule-3 已出草稿 → 继续讨论入口在
+    assert _item_card(page, "blind-x").get_by_role("button", name="补充参考").count() == 0
+    expect(_item_card(page, "rule-3").get_by_role("button", name="继续讨论").first).to_be_visible()
+
+
 def test_interaction_content_cleared_on_switch_logout_and_new_review(desktop_page, base_url):  # noqa: F811
     """隐私清理：切合同 / 跨标签退出 / 「新审查」都要把对话、草案、影响分析、输入框、
     展开的面板一并清空（照 closeEvidenceDialog 与 test_evidence_dialog_closes_on_cross_tab_logout）。"""
@@ -1629,6 +1805,14 @@ import app.services.llm_client as llm_client
 
 def stub(**kwargs):
     system = str(kwargs.get("system") or "")
+    if "检查项显示「未找到」" in system:
+        # 补写（remediate）：必须在「合同审查助手」分支之前判别（两支提示词同头）
+        return json.dumps({
+            "elsewhere": {"found": False, "summary": "", "quotes": []},
+            "draft": {"needed": True,
+                      "clause_draft": "保证金应于验收后____（待填写：期限）内无息一次性退还",
+                      "placement": "建议放在交付条款之后。", "related": [], "blanks": ["期限"]}},
+            ensure_ascii=False)
     if "合同文本起草辅助" in system:
         return json.dumps({"versions": [
             {"stance": "稳妥", "text": "甲方应于验收后七日内支付货款", "note": "保守口径"},
@@ -1686,7 +1870,8 @@ def test_real_account_decisions_ask_revision_survive_refresh_reopen_and_export(p
             {"id": "ai-1", "name": "违约条款", "status": "需关注", "quote": q2, "tag_source": "ai_finding",
              "evidence_start": text.index(q2, c1_end),
              "evidence_end": text.index(q2, c1_end) + len(q2) - 1,
-             "primary_clause_id": "c2", "clause_ids": ["c2"]}],
+             "primary_clause_id": "c2", "clause_ids": ["c2"]},
+            {"id": "deposit", "name": "保证金条款", "status": "未找到"}],
         quality={"available": True,
                  "observations": [{"dimension": "consistency", "title": "付款周期缺失",
                                    "comment": "未约定付款期限", "quote": q1, "clause_id": None,
@@ -1708,7 +1893,8 @@ def test_real_account_decisions_ask_revision_survive_refresh_reopen_and_export(p
                CONTRACT_ACCOUNT_READ_TRIAL="1", CONTRACT_ACCOUNT_UPLOAD_TRIAL="1", PRECHECK_ENABLED="false",
                QUALITY_ENABLED="false", OBJECTIONS_ENABLED="false", RATE_LIMIT_UPLOAD_PER_MINUTE="0",
                RATE_LIMIT_ASK_PER_MINUTE="0", OWNED_ASK_OUTBOUND_BUDGET="5", OWNED_REVISION_BUDGET="3",
-               OWNED_IMPACT_BUDGET="3", DEEPSEEK_API_KEY="sk-test-fake", PYTHONIOENCODING="utf-8",
+               OWNED_IMPACT_BUDGET="3", OWNED_REMEDIATION_CALL_BUDGET="3",
+               DEEPSEEK_API_KEY="sk-test-fake", PYTHONIOENCODING="utf-8",
                PYTHONPATH=os.pathsep.join(python_import_paths(_ROOT)))
     log_path = tmp_path / "owned_stub_server.log"
     with log_path.open("w", encoding="utf-8") as log_file:
@@ -1758,6 +1944,10 @@ def test_real_account_decisions_ask_revision_survive_refresh_reopen_and_export(p
             for expected in ("方案二 · 平衡（已选定）", "已选定：平衡版", "导出的报告会包含您选定的方案",
                              "摘录：", "说明：付款期提前与违约条款衔接"):
                 expect(rev).to_contain_text(expected)
+            rem = page.locator('#items .owned-item[data-item-id="deposit"] [data-role="rem-panel"]')
+            expect(rem).to_be_visible()
+            expect(rem).to_contain_text("保证金应于验收后____（待填写：期限）内无息一次性退还")
+            expect(rem).to_contain_text("已标记选用；合同原文件不会被修改。")
 
         open_review()
         # ① 确认 AI 发现 → 物化进清单
@@ -1784,6 +1974,17 @@ def test_real_account_decisions_ask_revision_survive_refresh_reopen_and_export(p
         expect(rev).to_contain_text("已选定：平衡版")
         rev.get_by_role("button", name="检查其他条款").click()
         expect(rev).to_contain_text("说明：付款期提前与违约条款衔接")
+        # ③b 补写：生成示范草稿 → 标记选用；出草稿后「继续讨论」入口出现
+        nf = page.locator('#items .owned-item[data-item-id="deposit"]')
+        nf.get_by_role("button", name="补充参考").click()
+        rem = nf.locator("[data-role='rem-panel']")
+        rem.get_by_role("button", name="看看怎么补").click()
+        expect(rem).to_contain_text("保证金应于验收后", timeout=30000)
+        expect(rem).to_contain_text("留空待填：期限")   # 决策数值一律留空（后端校验同口径）
+        nf.get_by_role("button", name="继续讨论").first.click()
+        expect(nf.locator("[data-role='ask-panel']")).to_be_visible()
+        rem.get_by_role("button", name="标记选用").click()
+        expect(rem).to_contain_text("已标记选用；合同原文件不会被修改。")
         # ④ 刷新页面 → 从历史重新打开：决定 / 对话 / 草案 / 选定 / 影响分析全部恢复
         page.reload()
         open_review()
@@ -1797,7 +1998,8 @@ def test_real_account_decisions_ask_revision_survive_refresh_reopen_and_export(p
         with page.expect_download(timeout=30000) as download_info:
             page.locator("#export-report").click()
         report = _docx_text(Path(download_info.value.path()).read_bytes())
-        for expected in ("违约条款", "甲方应于验收后五日内支付货款", "补充约定付款日期或付款节点"):
+        for expected in ("违约条款", "甲方应于验收后五日内支付货款", "补充约定付款日期或付款节点",
+                         "保证金应于验收后____（待填写：期限）内无息一次性退还"):
             assert expected in report, f"导出报告缺少：{expected}"
         expect(page.locator("#message")).to_have_text("报告已导出。")
         assert js_errors == [] and bad_responses == [], f"前端错误：{js_errors}；非 2xx：{bad_responses}"
