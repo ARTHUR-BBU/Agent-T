@@ -1085,9 +1085,13 @@ def test_ask_history_renders_and_each_send_uses_a_fresh_request_id(desktop_page,
         assert forbidden not in text
     assert panel.get_by_role("button", name="复制改写稿").count() == 1
     assert page.locator("#items img").count() == 0
-    # 「通过/未找到」条目不给追问入口；修改建议状态只对「需关注且有原文」的条目读取
-    for item_id in ("rule-2", "rule-3"):
-        assert _item_card(page, item_id).get_by_role("button").count() == 0
+    # 「通过」条目无任何入口；「未找到」条目有且只有「补充参考」入口（补写接线后
+    # 新增；追问入口仍不给——须先补写出草稿），「问清楚一点」不存在
+    assert _item_card(page, "rule-2").get_by_role("button").count() == 0
+    rule3_buttons = _item_card(page, "rule-3").get_by_role("button")
+    assert rule3_buttons.count() == 1
+    assert rule3_buttons.first.get_attribute("data-panel-role") == "rem"
+    assert _item_card(page, "rule-3").get_by_role("button", name="问清楚一点").count() == 0
     assert api.reads("ask/thread") == 1 and api.reads("revision") == 1
     # 建议问题点一下回填输入框；空问题不发请求
     panel.get_by_role("button", name="是否以验收合格作为付款前提").click()
@@ -1737,6 +1741,33 @@ def test_remediate_refresh_restores_entry_and_modes(desktop_page, base_url):  # 
     # blind 条目无补写入口；rule-3 已出草稿 → 继续讨论入口在
     assert _item_card(page, "blind-x").get_by_role("button", name="补充参考").count() == 0
     expect(_item_card(page, "rule-3").get_by_role("button", name="继续讨论").first).to_be_visible()
+
+
+def test_remediate_late_generate_response_after_switch_is_dropped(desktop_page, base_url):  # noqa: F811
+    """迟到响应（codex 审计 P3-1 补钉）：补写生成请求未返回时切到另一份合同——
+    放行后草稿与 busy 态都不得落到当前页面（remSeqs 操作序号 + snap 四要素守卫）。"""
+    page = desktop_page
+    api = _InteractionApi({"r1": _detail("补写合同甲"), "r2": _detail("补写合同乙")})
+    late = {"ok": True, "item_id": "rule-3", "item_name": "保证金条款", **_rem_entry()}
+    api.replies["items/rule-3/remediate"] = late
+    api.hold = lambda method, path: method == "POST" and path.endswith("/remediate")
+    open_ = _interaction_workspace(page, base_url, api)
+    open_("r1")
+    _item_card(page, "rule-3").get_by_role("button", name="补充参考").click()
+    panel = _rem_panel(page)
+    panel.get_by_role("button", name="看看怎么补").click()
+    _wait_held(page, api)
+    expect(panel).to_contain_text("正在结合整份合同检查")
+    open_("r2", settle=False)   # 生成请求仍被扣着：等确定性信号，不等 networkidle
+    expect(_item_card(page).get_by_role("button", name="问清楚一点")).to_be_visible()
+    page.evaluate("() => { document.querySelector('#items').dataset.guard = 'on'; }")
+    _release(page, api.held, late, "/remediate")
+    assert "补写合同乙" in page.locator("#detail-title").inner_text()
+    assert page.locator("#items").get_attribute("data-guard") == "on"
+    assert _REM_DRAFT_TEXT not in page.content()
+    assert "正在结合整份合同检查" not in page.locator("#items").inner_text()
+    assert page.locator("[data-role='rem-panel']").count() == 0
+    assert page.locator("#message").inner_text() == ""
 
 
 def test_interaction_content_cleared_on_switch_logout_and_new_review(desktop_page, base_url):  # noqa: F811

@@ -5,7 +5,7 @@
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
   // 第二批能力写口（AI 发现人工决定/追问/修改建议）的页内状态：只存内存，
   // 随 clearPrivate/resetInteraction 整体清空（对话、草案、输入框一律不落浏览器存储）
-  let thread = null, threadSeq = 0, revSeq = 0, remSeq = 0, detailItems = [];
+  let thread = null, threadSeq = 0, revSeq = 0, detailItems = [];
   const revisionStates = new Map(), expandedPanels = new Set(), collapsedPanels = new Set(), askDrafts = new Map(), revBusy = new Map(), revNotices = new Map(), askSeqs = new Map();
   // 补写（remediate）页内状态：条目结果与任务状态来自详情读口（服务端唯一权威）；
   // notice/busy/序号只存内存，随 resetInteraction 整体清空
@@ -402,7 +402,7 @@
   // ⑤ 补写（remediate）已接线：「未找到」条目给「补充参考」面板（生成/调整/
   //    选用/看上下文）；出草稿后开放「继续讨论」（与后端 ask 资格门同口径）。
   function resetInteraction() {
-    thread = null; threadSeq++; revSeq++; remSeq++; detailItems = [];
+    thread = null; threadSeq++; revSeq++; detailItems = [];
     remediations = {}; remediationStates = {};
     revisionStates.clear(); expandedPanels.clear(); collapsedPanels.clear(); askDrafts.clear(); revBusy.clear(); revNotices.clear(); askSeqs.clear();
     remBusy.clear(); remNotices.clear(); remSeqs.clear();
