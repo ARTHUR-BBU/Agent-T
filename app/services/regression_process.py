@@ -1,7 +1,6 @@
 """Windows process-tree control for internal tests; not a security sandbox."""
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import time
@@ -25,7 +24,8 @@ def run_process_tree(command: Sequence[str], *, cwd: Path, env: Mapping[str, str
     The timeout starts after assignment. A returned result is not a test verdict
     or proof that every process-owned resource has been released.
     """
-    if os.name != "nt":
+    # sys.platform 守卫：pyright 静态收窄（同 gate_lock._windows_or_raise）
+    if sys.platform != "win32":
         raise RuntimeError("当前平台尚不支持受控回归进程树")
     # 上限与执行器 run_full_regression 同步校准（3600→7200→16000：2026-11-24
     # 执行器忠实彩排实测全量 2314 项 10183s）——本函数是执行器 timeout 的
@@ -97,7 +97,10 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
         process = subprocess.Popen([sys.executable, "-I", "-S", "-c", bootstrap, *command], cwd=cwd,
                                    env=dict(env), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)
-        if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(process._handle))):
+        # Popen 私有句柄（Windows Job Object 绑定/释放必需）；getattr 避开
+        # pyright 对私有属性的访问报错（0 错基线）
+        proc_handle = getattr(process, "_handle")
+        if not kernel.AssignProcessToJobObject(job, wintypes.HANDLE(int(proc_handle))):
             raise ctypes.WinError(ctypes.get_last_error())
         assigned = True
         assert process.stdin is not None
@@ -108,7 +111,7 @@ def _run_windows(command: Sequence[str], *, cwd: Path, env: Mapping[str, str],
             timed_out = False
             # ActiveProcesses may still include the exited launcher while this
             # process holds its handle; release it before testing for survivors.
-            process._handle.Close()
+            proc_handle.Close()
         except subprocess.TimeoutExpired:
             exit_code, timed_out = None, True
         reached_wait = True

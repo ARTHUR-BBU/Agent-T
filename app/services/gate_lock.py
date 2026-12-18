@@ -24,6 +24,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -67,7 +68,10 @@ _BOUNDARIES = (
 
 
 def _windows_or_raise() -> None:
-    if os.name != "nt":
+    # sys.platform（而非 os.name）：pyright 对 sys.platform 有静态收窄，
+    # 之后的 WinDLL/msvcrt 用法在任何宿主上都能解析（CI 0 错基线）；
+    # CPython 上 os.name=="nt" ⟺ sys.platform=="win32"，运行时语义不变
+    if sys.platform != "win32":
         raise GateLockPlatformUnsupported(
             "当前平台尚不支持跨进程闸锁（Windows 专用；真实 Linux 未验收）")
 

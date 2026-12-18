@@ -260,6 +260,7 @@ def node_quality(state: ReviewState) -> ReviewState:
     # 只在真要跑时点亮 analyzing 段位——关闭态不让等待页闪过一段
     if quality_service.is_quality_enabled():
         _emit_stage(state, "analyzing")
+    snapshot = state.get("rule_snapshot")   # total=False 键用 .get（pyright 禁 [] 直取非必键）
     try:
         with record_node("quality", state.get("review_id"),
                              prompt_version=quality_prompts.PROMPT_VERSION):
@@ -271,7 +272,7 @@ def node_quality(state: ReviewState) -> ReviewState:
                 stance=state.get("stance") or "neutral",
                 stance_label=stance_service.stance_label(
                     state.get("category") or "procurement", state.get("stance") or "neutral",
-                    configuration=state["rule_snapshot"].configuration() if state.get("rule_snapshot") else None),
+                    configuration=snapshot.configuration() if snapshot else None),
                 clause_index=state.get("clause_index"),
                 budget=state.get("budget"),
             )

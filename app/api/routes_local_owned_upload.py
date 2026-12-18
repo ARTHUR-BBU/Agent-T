@@ -106,23 +106,28 @@ async def _input(request: Request) -> tuple[bytes, str, str, str, str, str]:
                 raise HTTPException(422, "上传字段无效")
             file, text = form.get("file"), form.get("pasted_text", "")
             category, selected_stance, ticket = form.get("category", ""), form.get("stance", ""), form.get("confirmation_token", "")
-            if not all(isinstance(value, str) for value in (text, category, selected_stance, ticket)):
+            if (not isinstance(text, str) or not isinstance(category, str)
+                    or not isinstance(selected_stance, str) or not isinstance(ticket, str)):
                 raise HTTPException(422, "上传字段无效")
             if not re.fullmatch(r"[a-z0-9_]{1,64}", category) or len(selected_stance) > 64 or len(ticket) > 128:
                 raise HTTPException(422, "合同类型或确认信息无效")
             if file is not None and not isinstance(file, UploadFile):
                 raise HTTPException(422, "上传文件无效")
-            has_file = isinstance(file, UploadFile) and bool(file.filename)
+            # 显式窄化：multipart 字段在 starlette 类型里是 UploadFile|str|None，
+            # 上面的 isinstance 门之后才能当 str/UploadFile 用（pyright 0 错基线）
+            upload = file if isinstance(file, UploadFile) else None
+            text = text if isinstance(text, str) else ""
+            has_file = upload is not None and bool(upload.filename)
             if has_file == bool(text.strip()):
                 raise HTTPException(400, "请上传文件或粘贴合同文本，二者只能选择一项")
-            if has_file:
-                filename = (file.filename or "").replace("\\", "/").split("/")[-1]
+            if upload is not None:
+                filename = (upload.filename or "").replace("\\", "/").split("/")[-1]
                 if (not filename or len(filename) > 255 or any(ord(c) < 32 for c in filename)
                         or Path(filename).suffix.lower() not in _SUFFIXES):
                     raise HTTPException(400, "不支持的文件类型或文件名")
                 chunks, total = [], 0
                 while True:
-                    chunk = await file.read(1024 * 1024)
+                    chunk = await upload.read(1024 * 1024)
                     if not chunk:
                         break
                     total += len(chunk)

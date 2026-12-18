@@ -132,8 +132,10 @@ def prepare_account_intake(jobs: OwnedReviewJobs, ledger: OwnedLLMLedger, token:
             performed = bool(suggestion.performed)
             precheck_performed = False
             precheck_skip_reason = "category_confirmation" if suggestion.performed else None
-            if suggestion.performed and suggestion.result and suggestion.result.category not in {None, category, "other"}:
-                candidate = suggestion.result.category
+            # 显式窄化：先取 candidate 再判非 None（pyright 0 错基线），语义与
+            # 原「performed + result 真值 + category 不在 {None, category, "other"}」一致
+            candidate = suggestion.result.category if (suggestion.performed and suggestion.result) else None
+            if candidate is not None and candidate not in {category, "other"}:
                 available = {item["id"] for item in categories}
                 action, suggested = "confirm", candidate if candidate in available else None
                 summary, suspect = category_suggest.category_zh(candidate), False
