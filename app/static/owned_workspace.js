@@ -1541,7 +1541,7 @@
     // 空态点击也要有回音（老板反馈 2026-12-19：无审查时点「新审查」页面零变化
     // 像失灵）——明确告知下一步动作，并把上传表单滚进视野
     notice("已准备好开始新审查：请在下方选择合同类型与立场，然后上传合同。");
-    $("upload-form").scrollIntoView({ behavior: "smooth", block: "start" });
+    $("upload-form").scrollIntoView({block: "start"});   // 零动画纪律：不用 smooth
   });
   // 其他标签页的账户变化广播 = 明确的会话事件：除 setSession 外还要清掉已输入的口令
   // （setSession 只豁免「未登录→未登录」的启动探测，这条清场路径保持原样）
