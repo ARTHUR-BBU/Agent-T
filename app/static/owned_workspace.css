@@ -1,0 +1,101 @@
+.owned-body { min-height:100vh; }
+.owned-header { display:flex; align-items:center; gap:20px; padding:14px 28px; background:var(--color-surface); border-bottom:1px solid var(--color-divider); }
+.owned-header strong { font-size:20px; margin-right:8px; }.owned-header span,.owned-muted { color:var(--color-text-secondary); font-size:14px; }
+.owned-header a { font-size:14px; color:var(--color-accent); }
+/* R1/FB-05 统一顶栏：页名左邻 Logo；右侧身份区（账号+角色徽标）+退出常驻 */
+.owned-header-spacer { margin-left:auto; }
+.owned-header-identity { font-weight:600; white-space:nowrap; }
+.owned-header-identity .owned-role-badge { display:inline-block; margin-left:6px; padding:2px 9px; border-radius:999px; background:#e2efe9; color:#1b6559; font-size:12px; font-weight:600; }
+.owned-layout { display:grid; grid-template-columns:260px minmax(0,1fr); min-height:calc(100vh - 70px); }
+.owned-sidebar { padding:24px 18px; background:var(--color-surface); border-right:1px solid var(--color-divider); }
+.owned-sidebar h2 { font-size:16px; }.owned-sidebar .primary { width:100%; }.owned-sidebar #identity { margin:20px 0 8px; }
+.owned-history-item { display:block; width:100%; text-align:left; padding:11px 10px; background:transparent; border:0; border-radius:8px; font:inherit; font-size:14px; cursor:pointer; overflow-wrap:anywhere; }
+.owned-history-item:hover,.owned-history-item[aria-current="true"] { background:#e8f1fb; color:#005bb5; }
+.owned-content { padding:32px clamp(20px,4vw,56px) 64px; min-width:0; }.owned-content h1 { font-size:25px; margin:0 0 18px; }
+.owned-notice { margin:0 0 26px; padding:12px 16px; color:#76510e; background:var(--color-attention-bg); border-radius:8px; font-size:14px; }
+.owned-form { max-width:950px; }.owned-form label { display:flex; flex-direction:column; gap:7px; margin:18px 0; font-size:14px; font-weight:600; }
+.owned-form input,.owned-form textarea,.owned-form select { width:100%; padding:11px 12px; border:1px solid var(--color-divider); border-radius:8px; background:white; font:inherit; font-weight:400; }
+.owned-form textarea { resize:vertical; line-height:1.6; }.owned-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:20px; }
+.owned-item { padding:16px 0; border-top:1px solid var(--color-divider); }.owned-item strong { font-size:16px; }.owned-item p { margin:6px 0; font-size:14px; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* R4/FB-07 详情页报告化：档位横幅+徽标+卡片化（数据同源，仅渲染层） */
+.owned-report-banner { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 16px; margin:0 0 18px; background:var(--color-surface); border:1px solid var(--color-divider); border-radius:8px; }
+.owned-report-banner .owned-report-summary { flex-basis:100%; margin:0; font-size:14px; color:var(--color-text-secondary); }
+.owned-badge { display:inline-block; padding:3px 10px; border-radius:999px; font-size:13px; font-weight:600; }
+.owned-badge-pass { color:#1d6b37; background:#e2f3e6; }
+.owned-badge-attention { color:#8a5a06; background:#fdf0d3; }
+.owned-badge-notfound { color:#5f6570; background:#eceef1; }
+.owned-badge-na { color:#98a0aa; background:#f5f6f8; font-weight:400; }
+.owned-card { margin:0 0 14px; padding:14px 16px; background:white; border:1px solid var(--color-divider); border-left-width:4px; border-radius:8px; }
+.owned-card-pass { border-left-color:#1d6b37; }
+.owned-card-attention { border-left-color:#d98f0e; }
+.owned-card-notfound { border-left-color:#8a919b; }
+.owned-card-na { border-left-color:#c9ced6; opacity:.72; }
+.owned-card-head { display:flex; align-items:center; gap:10px; }
+.owned-card-note { margin:8px 0 0; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+.owned-card-quote { margin:10px 0 0; padding:8px 12px; border-left:3px solid var(--color-divider); background:#f7f8fa; color:var(--color-text-secondary); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* FB-06：登录失败表单内联错误行（红字醒目；输入即清空） */
+.owned-login-error { margin:12px 0 0; padding:10px 12px; color:#9b2c25; background:#fbeeed; border-radius:8px; font-size:14px; font-weight:600; }
+.owned-actions { display:flex; flex-wrap:wrap; gap:10px; }.owned-content #message { color:#9b2c25; }
+@media (max-width:700px) { .owned-layout { grid-template-columns:1fr; }.owned-sidebar { border-right:0; border-bottom:1px solid var(--color-divider); }.owned-header { flex-wrap:wrap; gap:10px; }.owned-fields { grid-template-columns:1fr; gap:0; } }
+
+/* ---------- 第一批能力读口（owned-full-capability）：AI 发现/补盲/观察/异议/核验卡 ---------- */
+.owned-cap-card { margin-top: 12px; }
+.owned-cap-card h3 { margin: 4px 0 8px; font-size: 1rem; }
+.owned-cap-row { padding: 8px 0; border-top: 1px solid #eee; display: block; }
+.owned-cap-row:first-of-type { border-top: none; }
+.owned-cap-row .owned-badge { margin-right: 8px; }
+.owned-cap-row strong { display: inline; }
+.owned-state-line { color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 6px; padding: 6px 10px; margin-top: 12px; font-size: 0.92em; }
+.owned-clause-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.owned-evidence-btn { font-size: 0.85em; padding: 2px 10px; }
+.owned-evidence-context { max-height: 50vh; overflow: auto; margin: 8px 0; }
+.owned-evidence-snippet { white-space: pre-wrap; background: #f7f7f9; border: 1px solid #e5e5ea; border-radius: 6px; padding: 8px 10px; margin: 6px 0; font-size: 0.92em; }
+#evidence-dialog { min-width: min(560px, 92vw); }
+#evidence-dialog .owned-card-quote { margin: 6px 0; }
+
+/* ---------- 第二批能力写口（owned-full-capability）：AI 发现人工决定 / 追问 / 修改建议 ---------- */
+.owned-finding-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.owned-item-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.owned-rev-btn { display: inline-block; margin: 0 6px 6px 0; padding: 6px 14px; border: 1px solid var(--color-divider); border-radius: 8px; background: var(--color-surface); color: var(--color-text-primary); font: inherit; font-size: 14px; cursor: pointer; }
+.owned-rev-btn:hover:not(:disabled) { border-color: var(--color-text-secondary); }
+.owned-rev-btn:disabled { opacity: .5; cursor: not-allowed; }
+.owned-btn { font: inherit; font-size: 13px; font-weight: 600; line-height: 1.45; min-height: 32px; padding: 4px 12px; border-radius: 7px; cursor: pointer; border: 1px solid #a2bdae; background: #fff; color: #175c50; }
+.owned-btn:hover:not(:disabled) { background: #edf5ef; border-color: #558c74; }
+.owned-btn:disabled { opacity: .6; cursor: not-allowed; }
+.owned-btn-primary { color: #fff; background: #176b5d; border-color: #176b5d; font-weight: 600; }
+.owned-btn-primary:hover:not(:disabled) { background: #12594e; border-color: #12594e; }
+.owned-link-btn,.owned-chip { font: inherit; font-size: 13px; color: var(--color-accent); background: none; border: 0; padding: 2px 0; margin-left: 8px; cursor: pointer; text-decoration: underline; overflow-wrap: anywhere; text-align: left; }
+.owned-panel { margin-top: 12px; padding: 12px 14px; background: var(--color-aside-bg); border: 1px solid var(--color-divider); border-radius: 8px; }
+.owned-panel-head { margin: 0 0 8px; font-size: 14px; }
+.owned-thread { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+.owned-thread-empty,.owned-msg-state { margin: 0; font-size: 13px; color: var(--color-text-secondary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-msg { padding: 8px 12px; background: var(--color-surface); border: 1px solid var(--color-divider); border-radius: 8px; overflow-wrap: anywhere; }
+.owned-msg-about { margin: 0 0 4px; font-size: 13px; color: var(--color-text-secondary); }
+.owned-msg-q { margin: 0; white-space: pre-wrap; }
+.owned-msg-ans { margin-top: 8px; }
+.owned-detail-label { margin: 10px 0 4px; font-size: 13px; font-weight: 600; color: #566b60; }
+.owned-msg-ans .owned-detail-label:first-child,.owned-rewrite .owned-detail-label:first-child { margin-top: 0; }
+.owned-detail-note { font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-raw { margin: 0; padding: 8px 10px; background: #f7f7f9; border: 1px solid #e5e5ea; border-radius: 6px; font-size: 0.92em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-rewrite { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--color-divider); }
+.owned-rewrite-text { padding: 8px 12px; border-left: 3px solid var(--color-divider); background: #f7f8fa; font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-rewrite-hint { margin: 6px 0 0; font-size: 13px; color: var(--color-text-secondary); }
+.owned-followups { margin: 0 0 8px; font-size: 13px; color: var(--color-text-secondary); }
+.owned-followups ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.owned-followups .owned-chip { margin: 2px 0; }
+.owned-ask-input { width: 100%; padding: 10px 12px; border: 1px solid var(--color-divider); border-radius: 8px; background: #fff; font: inherit; line-height: 1.6; resize: vertical; }
+.owned-send { width: auto; min-height: 36px; height: 36px; margin-top: 0; font-size: 15px; padding: 0 18px; }
+.owned-inline-error,.owned-inline-note { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-inline-error { color: #9b2c25; }
+.owned-inline-note { color: #8a6d3b; }
+.owned-rev-cards { display: flex; flex-direction: column; gap: 10px; }
+.owned-rev-card { padding: 10px 12px; background: var(--color-surface); border: 1.5px dashed var(--color-divider); border-radius: 8px; overflow-wrap: anywhere; }
+.owned-rev-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--color-text-secondary); }
+.owned-rev-line { margin: 0 0 8px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-rev-caption { margin: 0 0 4px; font-size: 13px; line-height: 1.5; color: var(--color-text-tertiary); white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-rev-text { margin: 0 0 8px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.owned-rev-version,.owned-rev-finding { margin-bottom: 8px; padding: 10px 12px; background: var(--color-aside-bg); border: 1px solid var(--color-divider); border-radius: 8px; }
+.owned-rev-version.owned-rev-selected { border-color: #619d7d; background: #f0f8f1; box-shadow: inset 3px 0 #176b5d; }
+.owned-rev-version-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
+.owned-rev-finding .owned-evidence-btn { margin: 0 0 6px; }
+.owned-flash { outline: 3px solid var(--color-attention); outline-offset: 2px; }

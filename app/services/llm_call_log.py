@@ -47,6 +47,30 @@ _current_trace: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
 )
 
 
+_current_account_db: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar(
+    "owned_llm_account_db", default=None)
+
+
+@contextlib.contextmanager
+def record_account_db(path) -> Generator[None, None, None]:
+    """账户模式调用记账重定向（codex 复核 74dffd4：账户合同的模型调用
+    记录只落账户库，共享库零写入）。本上下文内 emit/settle/backfill 的
+    写目标改为该库（同 schema llm_calls 表，随审查单 TTL 清理）；嵌套
+    以内层为准。仅账户端点（owned_*）使用。"""
+    tok = _current_account_db.set(str(path))
+    try:
+        yield
+    finally:
+        _current_account_db.reset(tok)
+
+
+def _target_path() -> Path:
+    account_db = _current_account_db.get()
+    if account_db:
+        return Path(account_db)
+    return _db_path()
+
+
 @contextlib.contextmanager
 def record_node(
     node: str,
@@ -166,6 +190,9 @@ class LLMCallRecord:
 def _db_path() -> Path:
     # 与 store 同库同 TTL 域（审查数据清，账本跟着清）；
     # store 未导出模块级常量，此处按同一 env 约定取路径
+    from app.services import owned_llm_transport
+    if owned_llm_transport.enabled():
+        raise RuntimeError("账户模型执行模式禁止访问共享调用账本")
     from app.services import store as store_module
 
     env = (store_module.os.getenv("STORE_DB_PATH") or "").strip()
@@ -237,7 +264,7 @@ def _migrate(conn: sqlite3.Connection) -> None:
 def emit(record: LLMCallRecord) -> None:
     """落一条调用记录。账本故障绝不影响审查主链。"""
     try:
-        conn = sqlite3.connect(_db_path())
+        conn = sqlite3.connect(_target_path())
         try:
             _ensure_table(conn)
             row = record.to_row()
@@ -271,12 +298,15 @@ def settle(
     raw_output 超长在此截断（2048+标记；内容白名单由调用方保证）。
     返回是否发生了结算（False=无匹配行、未回执的成功结算、或已定格）。
     """
+    from app.services import owned_llm_transport
+    if owned_llm_transport.enabled():
+        return owned_llm_transport.settle_decision(call_id, outcome, raw_output)
     try:
         if outcome == "success" and raw_output is None:
             return False  # 成功结算必须带回执（回执落库即「已结算」标记）
         if raw_output is not None and len(raw_output) > 2048:
             raw_output = raw_output[:2048] + "...[truncated]"
-        conn = sqlite3.connect(_db_path())
+        conn = sqlite3.connect(_target_path())
         try:
             _ensure_table(conn)
             cur = conn.execute(
@@ -320,7 +350,7 @@ def backfill_review_id(review_id: str, trace_id: str) -> int:
     幂等（review_id IS NULL 才填）；失败只 warning 不伤主链。
     """
     try:
-        conn = sqlite3.connect(_db_path())
+        conn = sqlite3.connect(_target_path())
         try:
             _ensure_table(conn)
             cur = conn.execute(

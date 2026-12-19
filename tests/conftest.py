@@ -11,7 +11,21 @@ teardown 清桶防止污染后续测试文件（阶段 0.5）。
 """
 from __future__ import annotations
 
+import os
+import tempfile
+from pathlib import Path
+
 import pytest
+
+# Collection imports application modules before fixtures run. Never let an
+# ordinary test run open the application's default persistent review store.
+# Explicit caller configuration remains supported for isolated subprocesses.
+_test_store_dir = None
+_store_path = os.environ.get("STORE_DB_PATH")
+if not _store_path or _store_path == os.environ.get("_AGENT_T_PYTEST_GENERATED_STORE"):
+    _test_store_dir = tempfile.TemporaryDirectory(prefix="agent-t-pytest-")
+    os.environ["STORE_DB_PATH"] = str(Path(_test_store_dir.name) / "reviews.sqlite")
+    os.environ["_AGENT_T_PYTEST_GENERATED_STORE"] = os.environ["STORE_DB_PATH"]
 
 
 @pytest.fixture(autouse=True)
@@ -55,6 +69,30 @@ def _rate_limit_reset():
     from app.services import rate_limit
 
     rate_limit.reset_for_tests()
+
+
+# 新增 LLM 供应商时须同步扩本清单（对照 app/services/llm_ask.py 的 Key
+# 读取面：_deepseek_key/_zhipu_key/_xai_key/EnvAskAuth，含双名回退链）
+_AMBIENT_LLM_KEY_VARS = (
+    "DEEPSEEK_API_KEY", "ZHIPU_API_KEY", "GLM_API_KEY",
+    "XAI_API_KEY", "GROK_API_KEY",
+)
+
+
+@pytest.fixture(autouse=True)
+def _ambient_llm_keys_off(monkeypatch):
+    """宿主机密闭性（2026-12-19 实锤根因）：宿主环境新配的真实 LLM Key（如
+    智谱 GLM 编码环境）会让全套测试的后台审查线程打**真实网络请求**——
+    worker 挂死→并发审查槽位 15s 排不空→setup 成片假红（上轮全量 21 failed
+    +119 errors 全部此根因；屏蔽 ZHIPU_API_KEY 后毒源文件 155s/10 错
+    变 9.8s/全绿）。每个测试前一律清掉 LLM Key 变量；需要真 Key 的
+    live 专项（PRECHECK_LIVE=1，见 CLAUDE.md eval 命令）显式豁免。"""
+    if os.getenv("PRECHECK_LIVE") == "1":
+        yield
+        return
+    for name in _AMBIENT_LLM_KEY_VARS:
+        monkeypatch.delenv(name, raising=False)
+    yield
 
 
 @pytest.fixture(autouse=True)
