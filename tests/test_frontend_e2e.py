@@ -2594,7 +2594,10 @@ def test_desktop_columns_are_adjacent_and_resizable(desktop_home):
     assert desktop_home.locator(".col-main").bounding_box()["width"] >= 280
     desktop_home.set_viewport_size({"width": 900, "height": 900})
     assert desktop_home.locator("#nav-resizer").is_hidden()
-    assert desktop_home.locator("#item-detail").evaluate("el => el.closest('.col-main') !== null")
+    # <1024 搬迁由 matchMedia 监听器异步落地（CI 慢机器瞬态窗口）：
+    # 轮询等 detail 搬回 col-main 的确定性终态，不卡单点时刻
+    desktop_home.wait_for_function(
+        "document.querySelector('#item-detail')?.closest('.col-main') !== null")
 
 
 def test_proposals_dialog_shows_review_state_and_records_decision(desktop_home):
