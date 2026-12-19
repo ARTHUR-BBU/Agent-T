@@ -357,6 +357,21 @@ def test_empty_history_shows_friendly_hint(desktop_page, base_url):  # noqa: F81
     assert page.locator("#history .owned-history-item").count() == 0
 
 
+def test_new_review_click_always_gives_feedback(desktop_page, base_url):  # noqa: F811
+    """空态点「新审查」也有回音（老板反馈 2026-12-19）：提示语落 #message
+    且上传表单可见——不允许零可见变化的死点击。"""
+    page = desktop_page
+    _stub_accounts(page, _USER)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json",
+        body=json.dumps({"categories": []}, ensure_ascii=False)))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    expect(page.locator("#history")).to_contain_text("还没有审查记录", timeout=15000)
+    page.click("#new-review")
+    expect(page.locator("#message")).to_contain_text("已准备好开始新审查", timeout=5000)
+    expect(page.locator("#upload-form")).to_be_visible()
+
+
 def test_must_change_password_notice_points_to_my_account(desktop_page, base_url):  # noqa: F811
     """临时密码会话：顶部提示直接指到顶栏「我的账户」→「修改自己的密码」。"""
     page = desktop_page

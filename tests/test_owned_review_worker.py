@@ -245,3 +245,42 @@ print(json.dumps({"rid": rid, "status": owned.get(payload["token"], rid)["status
     with accounts._connect() as conn:
         assert conn.execute("SELECT COUNT(*) FROM owned_llm_attempts WHERE job_id=?", (job,)).fetchone()[0] > 0
     assert not shared.exists()
+
+
+def test_renew_lease_extends_running_and_rejects_expired(worker, monkeypatch):
+    """续租边界：running 可续、过期禁复活、参数门禁（renew_lease 回归钉）。"""
+    import time as _time
+    accounts, _, service, _, _, _, alice, _ = worker
+    rid, job, secret = service.create(alice, filename="fiction.txt", category="procurement",
+                                      raw=b"test", require_precheck=False, lease_seconds=300)
+    service.renew_lease(alice, job, secret, lease_seconds=900)
+    with accounts._connect() as conn:
+        row = conn.execute("SELECT lease_until FROM owned_review_jobs WHERE id=?", (job,)).fetchone()
+    assert row["lease_until"] > _time.time() + 800
+    with pytest.raises(ValueError):
+        service.renew_lease(alice, job, secret, lease_seconds=901)
+    _, job2, secret2 = service.create(alice, filename="fiction.txt", category="procurement",
+                                      raw=b"test", require_precheck=False, lease_seconds=1)
+    _time.sleep(1.2)
+    with pytest.raises(AuthorizationError):
+        service.renew_lease(alice, job2, secret2, lease_seconds=300)
+
+
+def test_heartbeat_keeps_slow_review_alive(worker, monkeypatch):
+    """慢审查存活钉：1s 租约 + 1.6s 假审查 + 0.2s 心跳 → 仍 done。
+    无心跳时 commit 的租约检查必拒——这正是 GLM-5.2 慢段审查被
+    回收器误杀的回归场景（2026-12-19 方案C 冒烟两连败实证）。"""
+    import time as _time
+    import app.services.owned_review_worker as worker_module
+    _, owned, service, runner, _, _, alice, _ = worker
+    monkeypatch.setattr(worker_module, "_LEASE_HEARTBEAT_SECONDS", 0.2)
+
+    def slow_review(*args, **kwargs):
+        _time.sleep(1.6)
+        return {"category": "procurement", "items": [], "error": ""}
+
+    monkeypatch.setattr(worker_module, "run_review", slow_review)
+    rid, job, secret = service.create(alice, filename="fiction.txt", category="procurement",
+                                      raw=b"test", require_precheck=False, lease_seconds=1)
+    assert runner.run(alice, job, secret, raw=b"test") == rid
+    assert owned.get(alice, rid)["status"] == "done"
