@@ -158,6 +158,21 @@ class OwnedReviewJobs:
             raise AuthorizationError("审查任务不可用")
         return row["review_id"]
 
+    def renew_lease(self, token: str, job_id: str, worker_secret: str, *, lease_seconds: int = 300) -> None:
+        """Worker 心跳续租：审查进行中周期性延长租约。
+
+        背景（2026-12-19 方案C 冒烟实证）：租约 300s 固定、从不续期，慢模型
+        （GLM-5.2 单段 ~2.5 分钟）的审查必超窗——回收器把**进行中**的审查
+        误杀（settle 被拒→账行 unknown→任务 failed）。仅 running 态可续；
+        已过期/已终结任务一律拒绝（回收器先到则任务已死，续租=复活，禁止）。"""
+        if type(lease_seconds) is not int or not 1 <= lease_seconds <= 900:
+            raise ValueError("租约参数无效")
+        with closing(self.accounts._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._authorize_outbound_in_transaction(conn, token, job_id, worker_secret)
+            conn.execute("UPDATE owned_review_jobs SET lease_until=? WHERE id=?",
+                         (time.time() + lease_seconds, job_id))
+
     def commit(self, token: str, job_id: str, worker_secret: str, *, result: dict[str, Any], failed: bool = False) -> str:
         if not isinstance(result, dict) or not result.keys() <= _RESULT_FIELDS or type(failed) is not bool:
             raise ValueError("审查结果无效")

@@ -6,6 +6,7 @@ import json
 import hmac
 import os
 import sqlite3
+import threading
 from contextlib import closing
 from pathlib import Path
 
@@ -27,6 +28,10 @@ _RESULT_KEYS = frozenset({"text", "items", "policies", "error", "clause_index", 
                           "blind_skipped_messages", "blind_skipped_reason", "blind_enabled", "quality", "objections",
                           "document_version", "completion", "facts", "verify", "rule_pack", "evidence_index"})
 _PARTIAL_ALLOWED_KEYS = _RESULT_KEYS | {"stage", "completion"}
+# 租约心跳间隔（秒）：审查运行中周期性续租，防 300s 固定租约被回收器
+# 误杀慢模型长审查（owned_review_jobs.renew_lease docstring 有实证）。
+# 测试可 monkeypatch 调小。
+_LEASE_HEARTBEAT_SECONDS = 60
 
 
 def _apply_partial_update(jobs: OwnedReviewJobs, rid: str, fields: dict, *,
@@ -169,6 +174,17 @@ class OwnedReviewWorker:
                     raise AuthorizationError("账户预审确认已被使用")
             conn.execute("UPDATE reviews SET data=? WHERE id=?", (json.dumps(data, ensure_ascii=False), rid))
             self.jobs._authorize_outbound_in_transaction(conn, token, job_id, secret)
+        lease_stop = threading.Event()
+
+        def _heartbeat() -> None:
+            # 审查心跳：任一次续租失败即停（任务已死/会话失效，后续调用自然失败）
+            while not lease_stop.wait(_LEASE_HEARTBEAT_SECONDS):
+                try:
+                    self.jobs.renew_lease(token, job_id, secret)
+                except Exception:
+                    lease_stop.set()
+
+        threading.Thread(target=_heartbeat, daemon=True).start()
         try:
             # 阶段/部分结果回调（codex 组3：账户审查此前无阶段落盘，工作台进度
             # 行全程空白）。与共享模式同语义：on_stage 只写 stage；on_partial
@@ -203,3 +219,5 @@ class OwnedReviewWorker:
             except Exception:
                 pass  # Revoked/expired tasks remain for the internal reaper.
             raise
+        finally:
+            lease_stop.set()

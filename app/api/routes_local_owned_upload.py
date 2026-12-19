@@ -166,7 +166,9 @@ def _start(runner: OwnedReviewWorker, jobs: OwnedReviewJobs, token: str, job: st
             runner.run(token, job, secret, raw=raw, declared_stance=selected_stance)
         except Exception as exc:
             _fail(jobs, token, job, secret)
-            logger.error("账户审查任务失败：%s", type(exc).__name__)
+            # 失败消息必须可见（2026-12-19 冒烟实证：只打类型名时
+            # OwnedTransportError 的具体原因全丢，排障只能靠猜）
+            logger.error("账户审查任务失败：%s: %s", type(exc).__name__, exc)
         finally:
             _SLOTS.release()
 
@@ -235,7 +237,7 @@ def _workflow(accounts: AccountStore, token: str, path: Path, payload: tuple[byt
     except Exception as exc:
         if jobs is not None and job and secret:
             _fail(jobs, token, job, secret)
-        logger.error("账户上传试验失败：%s", type(exc).__name__)
+        logger.error("账户上传试验失败：%s: %s", type(exc).__name__, exc)
         raise HTTPException(503, "账户上传暂不可用，请重新提交") from exc
     finally:
         if not transferred:
