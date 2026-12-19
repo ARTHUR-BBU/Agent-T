@@ -64,11 +64,20 @@ def job_context(ledger: OwnedLLMLedger, token: str, job_id: str, secret: str):
         _context.reset(marker)
 
 
+_FLOW_NAMES = frozenset({"ask", "revision", "impact", "remediate"})
+
+
 @contextmanager
 def flow_context(flow: str, review_id: str, token: str):
     """后审流程（追问/修改建议/补写）的模型调用上下文：仅在 OWNED_LLM_EXECUTION=1
     且流程**已完成各自账本的授权预留**后由服务层挂载（见 _FlowContext 说明）。
-    非账户执行模式下挂载是无害空操作（直连路径本就生效）。"""
+    非账户执行模式下挂载是无害空操作（直连路径本就生效）。
+    流程名收口+嵌套拒绝（审计 P3-1/P3-2 收口）：未知流程名与 job/flow 双上下文
+    同时在场一律拒绝——防未来新流程「先挂载后预留」或错名静默放行。"""
+    if flow not in _FLOW_NAMES:
+        raise OwnedTransportError(f"未知后审流程上下文：{flow!r}")
+    if _context.get() is not None:
+        raise OwnedTransportError("job 与 flow 上下文不可嵌套")
     marker = _flow_context.set(_FlowContext(flow=flow, review_id=review_id, token=token))
     try:
         yield

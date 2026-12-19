@@ -140,6 +140,28 @@ try:
 except OwnedTransportError:
     out["allowlist"] = "ok"
 
+# ⑥ 流程名收口（审计 P3-1）：未知 flow 名必须拒绝，防未来新流程
+# 「先挂载后预留」或错名静默放行
+try:
+    with flow_context("ghost-flow", rid, alice):
+        pass
+    raise AssertionError("未知流程名未被拒绝")
+except OwnedTransportError:
+    out["flowname"] = "ok"
+
+# ⑦ 双上下文嵌套拒绝（审计 P3-2）：job 在场时挂 flow 必须显式报错，
+# 不允许 flow 静默胜出跳过 job 账本 begin/settle
+from app.services.owned_review_jobs import OwnedReviewJobs
+from app.services.owned_llm_ledger import OwnedLLMLedger
+from app.services.owned_llm_transport import job_context
+try:
+    with job_context(OwnedLLMLedger(OwnedReviewJobs(owned)), alice, "job-x", "secret-x"), \
+         flow_context("ask", rid, alice):
+        pass
+    raise AssertionError("双上下文嵌套未被拒绝")
+except OwnedTransportError:
+    out["nesting"] = "ok"
+
 print(json.dumps({"ok": True, "checks": out}, ensure_ascii=False))
 '''
 
@@ -165,4 +187,4 @@ def test_post_review_flows_work_under_account_transport_mode(tmp_path):
     assert result.returncode == 0, result.stderr[-2000:]
     payload = json.loads(result.stdout.strip().splitlines()[-1])
     assert payload["ok"] is True and set(payload["checks"]) == {
-        "remediate", "revision", "ask", "gate", "allowlist"}
+        "remediate", "revision", "ask", "gate", "allowlist", "flowname", "nesting"}
