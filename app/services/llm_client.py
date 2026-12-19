@@ -53,7 +53,12 @@ def chat_completion(
     reasoning_content——content 为空时回退读取（智谱专用，行为保持）。
     输出上限按节点强制（NODE_MAX_OUTPUT_TOKENS，费用闸真水龙头）。
     """
-    if owned_llm_transport.enabled():
+    flow = owned_llm_transport.post_review_flow()
+    if owned_llm_transport.enabled() and flow is None:
+        # 上传审查管线的调用：必须挂任务授权上下文（job_context）。后审流程
+        # （追问/修改建议/补写，codex 旧 P1 收口）已在各自账本完成授权预留，
+        # 挂 flow_context 后跳过任务闸门走下方直连路径——供应商/模型白名单
+        # 仍强制校验，调用的费用与账本记录经 record_account_db 落账户库。
         node = llm_call_log.current_node()
         payload = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                    "temperature": temperature, "max_tokens": NODE_MAX_OUTPUT_TOKENS.get(node or "", DEFAULT_MAX_OUTPUT_TOKENS)}
@@ -61,6 +66,10 @@ def chat_completion(
                                                 node=node, review_id=llm_call_log.current_review_id(), decision=False,
                                                 fallback_reasoning=fallback_reasoning)
         return content
+    if flow is not None:
+        # 后审流程直连：白名单校验（与 upload 路径同一张表），随后走下方
+        # 既有直连实现（调用记录经 record_account_db 落账户库）
+        owned_llm_transport.validate_provider(url, model)
     # 宪法 P0-D1：transport 是全部 LLM 调用的单点，调用账本在此记录
     # （provider/model/latency/outcome/usage 天然可得；node/review_id 由
     # 调用点经 record_node 注入）。账本故障绝不影响调用本身。

@@ -9,6 +9,8 @@ import os
 import re
 import sqlite3
 import time
+
+from app.services import owned_llm_transport
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -992,7 +994,8 @@ def owned_ask(review_id: str, body: OwnedAskBody, request: Request):
                         "ask", review_id,
                         prompt_version=llm_ask_module.PROMPT_VERSION,
                         trace_id=llm_call_log.new_call_id(),
-                    ):
+                    ), \
+                    owned_llm_transport.flow_context("ask", review_id, token):
                 result = llm_ask_module.ask_about_item(
                     question=context.question,
                     item=context.item,

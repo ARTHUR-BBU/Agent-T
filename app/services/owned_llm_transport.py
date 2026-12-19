@@ -26,7 +26,22 @@ class _JobContext:
     secret: str = field(repr=False)
 
 
+@dataclass(frozen=True, repr=False)
+class _FlowContext:
+    """后审流程（追问/修改建议/补写）的 transport 上下文（codex 旧 P1 收口）。
+
+    这些流程的模型调用不走上传任务账本，而在调用前**已在各自账本完成
+    授权预留**（ask 外发预算原子预留+call-time 会话复核；补写额度登记+
+    逐次发送前核验；修订账本预留——均经独立审计）。transport 据此放行
+    其直连路径，仍强制供应商/模型白名单；授权语义不弱化。"""
+
+    flow: str
+    review_id: str
+    token: str = field(repr=False)
+
+
 _context: contextvars.ContextVar[_JobContext | None] = contextvars.ContextVar("owned_llm_job", default=None)
+_flow_context: contextvars.ContextVar[_FlowContext | None] = contextvars.ContextVar("owned_llm_flow", default=None)
 _PROCESS_MODE = os.getenv("OWNED_LLM_EXECUTION", "0")
 _TRUSTED_CF_ACCOUNT = os.getenv("CF_ACCOUNT_ID", "")
 
@@ -47,6 +62,28 @@ def job_context(ledger: OwnedLLMLedger, token: str, job_id: str, secret: str):
         yield
     finally:
         _context.reset(marker)
+
+
+@contextmanager
+def flow_context(flow: str, review_id: str, token: str):
+    """后审流程（追问/修改建议/补写）的模型调用上下文：仅在 OWNED_LLM_EXECUTION=1
+    且流程**已完成各自账本的授权预留**后由服务层挂载（见 _FlowContext 说明）。
+    非账户执行模式下挂载是无害空操作（直连路径本就生效）。"""
+    marker = _flow_context.set(_FlowContext(flow=flow, review_id=review_id, token=token))
+    try:
+        yield
+    finally:
+        _flow_context.reset(marker)
+
+
+def post_review_flow() -> _FlowContext | None:
+    """chat_completion 分发用：当前是否有后审流程上下文。"""
+    return _flow_context.get()
+
+
+def validate_provider(url: str, model: str) -> None:
+    """后审流程直连路径的供应商/模型白名单校验（与 upload 路径同一张表）。"""
+    _provider(url, model, decision=False)
 
 
 def _provider(url: str, model: str, *, decision: bool) -> str:

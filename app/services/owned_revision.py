@@ -29,7 +29,7 @@ from typing import Optional
 
 import httpx
 
-from app.services import llm_ask, llm_call_log
+from app.services import llm_ask, llm_call_log, owned_llm_transport
 from app.prompts import impact_prompts, revision_prompts
 from app.services.account_store import (
     AccountStore,
@@ -320,7 +320,8 @@ def generate_revision(accounts: AccountStore, token: str, review_id: str,
                     "revision", review_id=review_id,
                     prompt_version=revision_prompts.PROMPT_VERSION,
                     trace_id=trace_id,
-                ):
+                ), \
+                owned_llm_transport.flow_context("revision", review_id, token):
             raw = _revision_llm_call(api_key, system, user)
         parsed = _parse_versions(raw)
         joined = json.dumps(parsed, ensure_ascii=False)
@@ -712,7 +713,8 @@ def analyze_impact(accounts: AccountStore, token: str, review_id: str,
                     "impact", review_id=review_id,
                     prompt_version=impact_prompts.PROMPT_VERSION,
                     trace_id=trace_id,
-                ):
+                ), \
+                owned_llm_transport.flow_context("impact", review_id, token):
             raw = _impact_llm_call(api_key, system, user)
         findings = _parse_findings(raw, len(excerpts))
     except httpx.TimeoutException:

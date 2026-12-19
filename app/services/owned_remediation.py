@@ -23,7 +23,7 @@ from typing import Any, Optional
 
 import httpx
 
-from app.services import llm_ask, llm_call_log, llm_remediate, remediation_budget
+from app.services import llm_ask, llm_call_log, llm_remediate, owned_llm_transport, remediation_budget
 from app.services.account_store import (
     AccountStore,
     AuthenticationError,
@@ -371,7 +371,8 @@ def generate(accounts: AccountStore, token: str, review_id: str, item_id: str,
                     llm_call_log.record_node(
                         "remediate", review_id,
                         prompt_version=llm_remediate.PROMPT_VERSION,
-                        trace_id=llm_call_log.new_call_id()):
+                        trace_id=llm_call_log.new_call_id()), \
+                    owned_llm_transport.flow_context("remediate", review_id, token):
                 result = llm_remediate.remediate_item(
                     item=item, contract_text=text, clause_context=clause_context,
                     category=category, before_call=before_call,
