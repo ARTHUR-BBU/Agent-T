@@ -162,6 +162,16 @@ try:
 except OwnedTransportError:
     out["nesting"] = "ok"
 
+# ⑧ 嵌套对称收口：flow 在场时挂 job 同样必须拒绝（审计复核对称性观察）
+_ledger = OwnedLLMLedger(OwnedReviewJobs(owned))
+try:
+    with flow_context("ask", rid, alice), \
+         job_context(_ledger, alice, "job-y", "secret-y"):
+        pass
+    raise AssertionError("flow 内挂 job 未被拒绝")
+except OwnedTransportError:
+    out["nesting_sym"] = "ok"
+
 print(json.dumps({"ok": True, "checks": out}, ensure_ascii=False))
 '''
 
@@ -187,4 +197,5 @@ def test_post_review_flows_work_under_account_transport_mode(tmp_path):
     assert result.returncode == 0, result.stderr[-2000:]
     payload = json.loads(result.stdout.strip().splitlines()[-1])
     assert payload["ok"] is True and set(payload["checks"]) == {
-        "remediate", "revision", "ask", "gate", "allowlist", "flowname", "nesting"}
+        "remediate", "revision", "ask", "gate", "allowlist", "flowname", "nesting",
+        "nesting_sym"}

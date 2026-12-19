@@ -57,6 +57,10 @@ def enabled() -> bool:
 def job_context(ledger: OwnedLLMLedger, token: str, job_id: str, secret: str):
     if not enabled() or not isinstance(ledger, OwnedLLMLedger):
         raise OwnedTransportError("账户模型执行上下文无效")
+    if _flow_context.get() is not None:
+        # 对称收口（审计 P3-2 反向入口）：flow 在场时挂 job 同样拒绝——
+        # 分发上 flow 优先，嵌套会跳过 job 账本 begin/settle
+        raise OwnedTransportError("flow 与 job 上下文不可嵌套")
     marker = _context.set(_JobContext(ledger, token, job_id, secret))
     try:
         yield
