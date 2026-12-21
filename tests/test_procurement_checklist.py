@@ -141,3 +141,23 @@ def test_quote_context_leading_whitespace_offset_shift():
     ctx = fields["quote_context"]
     off = fields["quote_hit_offset"]
     assert ctx[off:off + len(hit)] == hit, "offset 必须精确落在 strip 后的命中段上"
+
+
+def test_quote_context_offset_is_utf16_units():
+    """codex 机器人评审 P2 回归钉：offset 按 UTF-16 码元计数——命中前含
+    非 BMP 字符（emoji）时 JS slice 恒精确（模拟 JS 语义切片断言）。"""
+    from app.services.checklist import _quote_context_fields
+
+    def js_slice(s, a, b):
+        raw = s.encode("utf-16-le")
+        return raw[2 * a:2 * b].decode("utf-16-le")
+
+    def js_len(s):
+        return len(s.encode("utf-16-le")) // 2
+
+    hit = "甲方不得追究乙方违约责任"
+    text = "备注😀" + "甲" * 160 + hit + "。" + "乙" * 200
+    fields = _quote_context_fields(text, {"start": 165, "end": 165 + len(hit)})
+    ctx = fields["quote_context"]
+    off = fields["quote_hit_offset"]
+    assert js_slice(ctx, off, off + js_len(fields["quote_hit"])) == fields["quote_hit"]
