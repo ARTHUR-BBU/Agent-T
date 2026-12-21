@@ -847,3 +847,86 @@ def test_ce_suggest_empty_rule_quote_falls_back_to_objection_quote():
     ok = _ce_row_with(_ce_obj("term"))
     assert len([f for f in afs.review_findings(ok)["findings"]
                 if f["source_type"] == "ce_suggest"]) == 1
+
+
+# ---------------- P1-1 补盲候选升格桥（盲测整改 PRD） ----------------
+
+def _blind_row(*candidates):
+    row = dict(_CE_ROW)
+    row["blind_candidates"] = list(candidates)
+    return row
+
+
+def _blind_cand(cid, *, named=False, evidence_id="ev-bl-x"):
+    return {"id": cid, "name": "交付条款", "status": "需关注",
+            "note": "规则未标需关注，模型提出候选风险", "quote": "货物验收后七日内付款。",
+            "tag_source": "blind", "needs_confirm": True,
+            "named_by_scorecard": named,
+            "evidence": {"evidence_id": evidence_id, "quote": "货物验收后七日内付款。",
+                         "start": 33, "end": 44, "verification": "verified",
+                         "parse_source": "blind"}}
+
+
+def test_blind_candidate_becomes_confirmable_finding():
+    """P1-1 主路径：补盲候选 → blind_candidate 发现（pending 候选态，采纳/
+    不采纳进状态机；证据票据随行）。"""
+    out = afs.review_findings(_blind_row(_blind_cand("term")))
+    bl = [f for f in out["findings"] if f["source_type"] == "blind_candidate"]
+    assert len(bl) == 1
+    f = bl[0]
+    assert f["fact_type"] is True and f["status"] == "pending"
+    assert "补盲候选" in f["title"]
+    assert f["quote"] == "货物验收后七日内付款。"
+    assert f["evidence"]["evidence_id"] == "ev-bl-x"
+    assert f["rule_item_id"] == "term"
+
+
+def test_blind_named_by_scorecard_pinned_first():
+    """PRD「高置信候选默认置顶提示」：评分卡点名候选排最前+标题带标记。"""
+    row = _blind_row(_blind_cand("term", named=False, evidence_id="ev-a"),
+                     _blind_cand("breach", named=True, evidence_id="ev-b"))
+    bl = [f for f in afs.review_findings(row)["findings"] if f["source_type"] == "blind_candidate"]
+    assert len(bl) == 2
+    assert "【评分卡点名】" in bl[0]["title"]
+    assert "【评分卡点名】" not in bl[1]["title"]
+
+
+def test_blind_candidate_disputed_remembered_and_hidden():
+    """不采纳（disputed）落状态表 → 不再弹出（拒绝记忆，审计留存）。"""
+    row = _blind_row(_blind_cand("term"))
+    first = [f for f in afs.review_findings(row)["findings"] if f["source_type"] == "blind_candidate"]
+    key = first[0]["finding_key"]
+    assert [f for f in afs.review_findings(row, statuses={key: "disputed"})["findings"]
+            if f["source_type"] == "blind_candidate"] == []
+    shown = afs.review_findings(row, statuses={key: "confirmed"})["findings"]
+    bl = [f for f in shown if f["source_type"] == "blind_candidate"]
+    assert bl and bl[0]["status"] == "confirmed"
+
+
+def test_blind_candidate_malformed_skipped():
+    """无 id/无引句的畸形候选跳过（生成侧已闸，此处防御性兜底不产空卡）。"""
+    row = _blind_row({"id": "", "name": "无 id", "quote": "x"},
+                     {"id": "term", "name": "无引句", "quote": ""})
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "blind_candidate"] == []
+
+
+def test_blind_candidate_with_verify_question_not_duplicated():
+    """codex P2 去重：候选已派生核验问题（source=blind, source_ref=候选 id）
+    → 该风险由核验问题发现承载，不再重复产出 blind_candidate 卡。"""
+    row = _blind_row(_blind_cand("term"))
+    row["verify"] = {"questions": [{"id": "q9", "title": "交付条款复核", "question": "请确认该表述",
+                                    "source": "blind", "source_ref": "term",
+                                    "quote": "货物验收后七日内付款。", "clause_id": "", "status": "pending"}]}
+    out = afs.review_findings(row)
+    assert [f for f in out["findings"] if f["source_type"] == "blind_candidate"] == []
+    # 核验问题侧照常产出（standalone 发现）
+    assert any(f["source_type"] == "standalone" and f.get("question_id") == "q9"
+               for f in out["findings"])
+    # 未派生问题的其他候选照常升格
+    row2 = _blind_row(_blind_cand("term"), _blind_cand("breach", evidence_id="ev-other"))
+    row2["verify"] = {"questions": [{"id": "q9", "title": "交付条款复核", "question": "请确认该表述",
+                                     "source": "blind", "source_ref": "term",
+                                     "quote": "货物验收后七日内付款。", "clause_id": "", "status": "pending"}]}
+    bl2 = [f for f in afs.review_findings(row2)["findings"] if f["source_type"] == "blind_candidate"]
+    assert len(bl2) == 1 and "breach" in bl2[0]["rule_item_id"]

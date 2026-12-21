@@ -256,11 +256,13 @@
     const renderFindingRow = (card, finding) => {
       const row = capEl("div", "owned-cap-row");
       row.dataset.findingAnchor = finding.finding_key || "";
-      const isCe = finding.source_type === "ce_suggest";
+      const isCe = finding.source_type === "ce_suggest" || finding.source_type === "blind_candidate";
       if (isCe) row.classList.add("owned-cap-row-ce");
+      const badgeText = finding.source_type === "ce_suggest" ? "改档建议"
+        : finding.source_type === "blind_candidate" ? "补盲候选"
+        : (FINDING_STATUS[finding.status] || finding.status || "待你确认");
       const cls = finding.status === "confirmed" ? "pass" : finding.status === "disputed" ? "attention" : "notfound";
-      row.append(capEl("span", `owned-badge owned-badge-${cls}`,
-        isCe ? "改档建议" : (FINDING_STATUS[finding.status] || finding.status || "待你确认")));
+      row.append(capEl("span", `owned-badge owned-badge-${cls}`, badgeText));
       const dimension = isCe ? "" : (finding.source_type === "standalone" ? "需核实" : DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察");
       row.append(capEl("strong", null, dimension ? `${dimension}：${finding.title || "（无标题）"}` : (finding.title || "（无标题）")));
       if (finding.comment) row.append(capEl("p", "owned-card-note", finding.comment));
@@ -369,15 +371,29 @@
       if (line) { card.append(capEl("p", "owned-state-line", line)); }
       else if (blind.state === "empty") { card.append(capEl("p", "owned-muted", "AI 已检查，未发现清单外疑点。")); }
       const children = [];
+      const blindFindingAnchor = {};
+      for (const f of findingsAll) {
+        if (f && typeof f === "object" && f.source_type === "blind_candidate" &&
+            f.rule_item_id && f.finding_key) {
+          blindFindingAnchor[String(f.rule_item_id)] = String(f.finding_key);
+        }
+      }
       for (const candidate of (blind.candidates || [])) {
         const row = capEl("div", "owned-cap-row");
-        row.append(capEl("strong", null, candidate.name || "疑点"));
+        row.append(capEl("strong", null,
+          `${candidate.name || "疑点"}${candidate.named_by_scorecard ? "（评分卡点名）" : ""}`));
         if (candidate.note) row.append(capEl("p", "owned-card-note", candidate.note));
         if (candidate.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${candidate.quote}`));
         const evidenceId = candidate.evidence && candidate.evidence.evidence_id;
         const button = evidenceButton(reviewId, evidenceId, candidate.primary_clause_id || (candidate.clause_ids || [])[0]);
         if (button) row.append(button);
-        children.push({label: candidate.name || "疑点", anchor: "#cap-blind"});
+        // P1-1 升格桥：本卡降级为索引，采纳操作在 AI 发现卡的候选卡上
+        const anchor = blindFindingAnchor[String(candidate.id)];
+        if (anchor) {
+          row.append(actionButton("去采纳 ↗", "owned-link-btn",
+            () => jumpToSelector('[data-finding-anchor="' + CSS.escape(anchor) + '"]')));
+        }
+        children.push({label: (candidate.name || "疑点") + (candidate.named_by_scorecard ? "（评分卡点名）" : ""), anchor: "#cap-blind"});
         card.append(row);
       }
       box.append(card);
@@ -704,6 +720,7 @@
     };
     const fact = !!finding.fact_type, status = finding.status;
     const ceLabel = finding.source_type === "ce_suggest";
+    const blLabel = finding.source_type === "blind_candidate";
     if (!fact && status !== "disputed") {
       // 观点类（对您的影响）无原文可核：入口是讨论，不是确认
       actions.append(toggleButton("讨论这个观点", "ask", "opinion:" + finding.finding_key, reviewId));
@@ -714,15 +731,18 @@
       }
     }
     if (fact && status !== "confirmed" && status !== "disputed") {
-      // 改档建议（P0-2b 老钱签认）：采纳/驳回，文案与普通确认区分来源
-      actions.append(actionButton(ceLabel ? "采纳建议（列入清单）" : "确认无误", "owned-btn owned-btn-primary", submit("confirmed")));
-      actions.append(actionButton(ceLabel ? "驳回建议" : "有异议", "owned-btn", submit("disputed")));
+      // 改档建议/补盲候选（P0-2b+P1-1 老钱签认）：采纳/驳回，文案区分来源
+      const primaryLabel = ceLabel ? "采纳建议（列入清单）" : blLabel ? "采纳（列入清单）" : "确认无误";
+      const rejectLabel = ceLabel ? "驳回建议" : blLabel ? "不采纳" : "有异议";
+      actions.append(actionButton(primaryLabel, "owned-btn owned-btn-primary", submit("confirmed")));
+      actions.append(actionButton(rejectLabel, "owned-btn", submit("disputed")));
     } else if (status === "confirmed") {
-      actions.append(actionButton(ceLabel ? "撤回采纳" : "有异议（撤回）", "owned-btn", submit("disputed")));
+      const withdrawLabel = ceLabel ? "撤回采纳" : blLabel ? "撤回采纳" : "有异议（撤回）";
+      actions.append(actionButton(withdrawLabel, "owned-btn", submit("disputed")));
     } else if (status === "disputed") {
       // 事实类恢复确认（复活检查项）；观点类恢复已阅（不物化）
       const revive = fact || finding.materialized;
-      const reviveLabel = ceLabel ? "恢复建议" : (revive ? "恢复确认" : "恢复已阅");
+      const reviveLabel = (ceLabel || blLabel) ? "恢复候选" : (revive ? "恢复确认" : "恢复已阅");
       actions.append(actionButton(reviveLabel, "owned-btn", submit(revive ? "confirmed" : "viewed")));
     } else if (!fact) {
       // 观点类：默认已阅，仅提供异议入口（观点不物化、不可改写）

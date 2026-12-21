@@ -269,9 +269,12 @@ def test_detail_exposes_capability_view_and_evidence_context(tmp_path, monkeypat
         assert ai["quality"]["state"] == "found"
         assert ai["objections"]["state"] == "found"
         assert ai["verify"]["state"] == "found" and ai["verify"]["questions"][0]["id"] == "q1"
-        # 统一发现清单：派生自 quality.observations（与账户报告同源），finding_key 稳定
+        # 统一发现清单：观察+P1-1 补盲候选升格（种子含 1 观察+1 补盲候选）
         findings = ai["findings"]
-        assert isinstance(findings, list) and len(findings) == 1
+        assert isinstance(findings, list) and len(findings) == 2
+        sources = {f["source_type"] for f in findings}
+        assert "blind_candidate" in sources
+        assert any(str(s).startswith("observ") for s in sources)
         key = findings[0]["finding_key"]
         assert findings[0]["status"] in ("pending", "viewed", "confirmed", "disputed")
         assert "text" not in body
