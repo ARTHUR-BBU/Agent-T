@@ -73,3 +73,18 @@ def test_expired_review_cascades_ledger_and_attempts_reject_invalid_metadata(job
     assert service.reap_stale() == 1
     with accounts._connect() as conn:
         assert conn.execute("SELECT 1 FROM owned_llm_attempts WHERE id=?", (call,)).fetchone() is None
+
+
+def test_ledger_model_registry_covers_upgraded_zhipu_model(jobs, tmp_path, monkeypatch):  # noqa: F811
+    """glm-5.3-flash 升级回归钉（账本侧）：begin 必须接受新模型记账——
+    transport 白名单放行而账本 _MODELS 未登记时，调用在记账段被拒
+    （『授权或记账失败』，方案C 生产实证 2026-12-21）。"""
+    accounts, _, service, _, _, alice, _ = jobs
+    shared_path = tmp_path / "shared.sqlite"
+    monkeypatch.setenv("STORE_DB_PATH", str(shared_path))
+    ledger = OwnedLLMLedger(service)
+    _, job, secret = service.create(alice, filename="虚构合同", category="procurement")
+    call = ledger.begin(alice, job, secret, node="precheck", provider="zhipu", model="glm-5.3-flash")
+    assert call
+    with pytest.raises(ValueError, match="调用信息无效"):
+        ledger.begin(alice, job, secret, node="precheck", provider="zhipu", model="glm-5.4-fake")
