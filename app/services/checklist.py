@@ -470,17 +470,13 @@ def run_checklist(text: str, category: str = "procurement", *,
         mc_items, ledger = run_missing_clauses(text, cfg)
         for it in mc_items:
             q = it.get("quote")
-            if not q:
+            # P1-N01 整改：证据坐标与判断同源——引擎已带 evidence_start/end，
+            # 下游禁止 text.find 重定位（同名前安全词会把用户带到假位置）
+            if not q or "evidence_start" not in it:
                 continue
-            # mc 红线触发原文同样挂宽窗三件套（codex P2-06 钉死的接线不变式：
-            # 凡有 quote 的条目必带 quote_context/quote_hit）
-            pos = text.find(q)
-            while pos >= 0 and _is_toc_line_occurrence(text, pos, pos + len(q)):
-                pos = text.find(q, pos + 1)
-            if pos >= 0:
-                it.update(_quote_context_fields(text, {"start": pos, "end": pos + len(q)}))
-                it["evidence_start"] = pos
-                it["evidence_end"] = pos + len(q)
+            pos, end = it["evidence_start"], it["evidence_end"]
+            # mc 红线触发原文同样挂宽窗三件套（凡有 quote 必带 quote_context/quote_hit）
+            it.update(_quote_context_fields(text, {"start": pos, "end": end}))
         items_out.extend(mc_items)
     return {
         "category": cfg.get("category", category),
@@ -584,17 +580,19 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
         if not isinstance(spec, dict):
             problems.append(f"{category}: missing_clauses 含非对象条目")
             continue
-        mc_id = str(spec.get("id") or "")
-        if not mc_id or not mc_id.strip():
-            problems.append(f"{category}: missing_clauses 存在无 id/空白 id 条目")
+        # P2-05 复验整改：先验原始类型再清理——str 强转会掩盖 name:123 类错误
+        raw_id = spec.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            problems.append(f"{category}: missing_clauses 存在无 id/非字符串/空白 id 条目")
             continue
+        mc_id = raw_id
         if mc_id in seen:
             problems.append(f"{category}/{mc_id}: missing_clauses id 重复")
         seen.add(mc_id)
         if rule_ids and mc_id in rule_ids:
             problems.append(f"{category}/{mc_id}: mc id 与普通规则 id 冲突（同 id 后写覆盖先写）")
-        name = str(spec.get("name") or "")
-        if not name.strip():
+        raw_name = spec.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
             problems.append(f"{category}/{mc_id}: name 必须为非空字符串")
         if str(spec.get("severity") or "") not in ("需关注", "红线"):
             problems.append(f"{category}/{mc_id}: severity 必须为 需关注|红线")
@@ -608,6 +606,11 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
                 problems.append(f"{category}/{mc_id}: keywords 含空/非字符串元素")
                 continue
             if "+" in k:
+                # 复验残留：A++B/前导尾随 + 在拆分过滤前直接拒绝（空成员是
+                # 配置错误不是宽容对象）
+                if k.startswith("+") or k.endswith("+") or "++" in k:
+                    problems.append(f"{category}/{mc_id}: A+B 组合 {k!r} 含空成员（拒绝）")
+                    continue
                 parts = [p.strip() for p in k.split("+") if p.strip()]
                 if len(parts) < 2 or len(set(parts)) != len(parts):
                     problems.append(

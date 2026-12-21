@@ -137,3 +137,23 @@ def test_gate_authorized_diffs_exactly_match_whitelist() -> None:
     seen = {tuple(t) for t in report["authorized_seen"]}
     assert seen == set(reg.AUTHORIZED_FLIPS), (
         f"实际授权翻转 {seen} ≠ 白名单 {set(reg.AUTHORIZED_FLIPS)}")
+
+
+def test_mc_snapshot_missing_rejects_by_default(tmp_path):
+    """codex P2-N01：快照缺失默认拒绝（防误删后自动登记新基准）；
+    显式 init 才建档。"""
+    import json
+    from tools.m65 import regression_batch1 as reg
+    snap = tmp_path / "mc-snapshot.json"
+    live = {"a.docx": {"proc-mc-01": "未找到"}}
+    # 缺席 + 未显式 init → 拒绝
+    assert reg._check_mc_snapshot(live, snap, False) == 1
+    assert not snap.exists()
+    # 显式 init → 建档通过
+    assert reg._check_mc_snapshot(live, snap, True) == 0
+    assert json.loads(snap.read_text(encoding="utf-8")) == live
+    # 在册一致 → 通过
+    assert reg._check_mc_snapshot(live, snap, False) == 0
+    # 在册漂移 → 零容忍拒绝
+    drifted = {"a.docx": {"proc-mc-01": "红线"}}
+    assert reg._check_mc_snapshot(drifted, snap, False) == 1

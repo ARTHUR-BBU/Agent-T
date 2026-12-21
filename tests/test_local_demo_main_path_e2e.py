@@ -768,8 +768,10 @@ def test_demo_file_upload_items_with_valid_synthetic_scorecard(
         expect(items).to_have_count(20, timeout=15000)  # 12 规则 + 8 mc 注记（P2-2）
         # R4/FB-07 报告化：顶部档位汇总横幅（确定性口径：恰 1 需关注 + 11 通过
         # + 8 未找到=mc 缺失注记，P2-2 起缺失走「未找到」非「需关注」）
+        # P1-05：汇总按 STATUS_ORDER 迭代（红线 0 也显式出现，合计=总数）
         expect(page.locator(".owned-report-summary")).to_contain_text(
-            "共 20 条审查项：通过 11 · 需关注 1 · 未找到 8", timeout=15000)
+            "共 20 条审查项：红线 0 · 需关注 1 · 未找到 8 · 通过 11 · 本类不适用 0",
+            timeout=15000)
 
     def _item_row(name: str):
         return items.filter(has=page.locator("strong", has_text=name))

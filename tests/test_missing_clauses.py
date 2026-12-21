@@ -320,3 +320,110 @@ def test_p2_05_mc_id_colliding_with_rule_id_rejected():
             "keywords": ["主体资格条款"], "harm": "", "law_ref": ""}
     problems = _missing_clause_problems("cat", [spec], rule_ids={"subject"})
     assert any("冲突" in p for p in problems)
+
+
+# ---------- codex 复验二轮施工卡 C 场景（2026-12-22） ----------
+
+def test_n01_duplicate_risk_word_locates_later_waiver():
+    """P1-N01：同名风险词前安全后免责——证据必须定位后者（坐标同源）。"""
+    cfg = _cfg("lease")
+    text = "空气质量达标。\n" + "租金每月支付。\n" * 30 + "房屋空气质量问题甲方不承担责任。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-06"]
+    assert hit and hit[0]["status"] == "红线"
+    # 证据坐标落在免责句（不在首行安全句）
+    assert hit[0]["evidence_start"] > text.index("租金每月支付。")
+    assert "不承担" in hit[0]["quote"] or "免责" in hit[0]["note"]
+
+
+def test_n01_no_rediscovery_downstream():
+    """P1-N01：引擎自带 evidence 坐标，下游无需（禁止）find 重定位。"""
+    cfg = _cfg("lease")
+    text = "空气质量达标。\n房屋空气质量问题甲方不承担责任。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-06"]
+    assert hit and "evidence_start" in hit[0] and "evidence_end" in hit[0]
+
+
+def test_p1_04_event_counting_sentence_dedupe():
+    """P1-04 复验残留：同一责任句多表达式只计一次——×2 不得越过阈值 3。"""
+    cfg = _cfg("procurement")
+    text = "乙方违约向甲方支付违约金。" * 2
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "未找到"
+
+
+def test_p1_04_threshold_boundary_one_event():
+    cfg = _cfg("procurement")
+    items = _mc_items("乙方违约向甲方支付违约金。", cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "未找到"
+
+
+def test_p1_03c_office_equipment_trustee_not_ip():
+    """P1-03 复验残留 A：办公桌归受托方所有 ≠ 成果权属。"""
+    cfg = _cfg("technical_service")
+    items = _mc_items("办公桌归受托方所有。\n", cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-02"]
+    assert not [i for i in hit if i["status"] == "红线"]
+
+
+def test_n02_permanent_confidential_not_redline():
+    """P1-N02：保密义务永久有效=存续已写，不得同时升红线。"""
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n保密义务永久有效。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-04"]
+    # 关键词已写（永久有效）→ 不出项；条件也不得触发
+    assert not [i for i in hit if i["status"] == "红线"]
+
+
+def test_p1_03_residual_device_return_not_suppress():
+    """P1-03 复验残留 B：合同终止后退还设备不抵消保密红线。"""
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n合同终止后退还设备。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-04"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_p1_02_residual_toc_cross_ref_not_hit():
+    """P1-02 复验残留：目录行带条款交叉引用（见第二条）+页码 → 不计已写。"""
+    cfg = _cfg("nda")
+    text = "第一条 返还与销毁（见第二条） ........ 5\n\n正文开始。\n"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_p2_02_residual_hierarchical_numbering():
+    """P2-02 复验残留：层级编号 1.1/1.2 跨条不得共现。"""
+    cfg = _cfg("nda")
+    text = "1.1 返还押金。\n1.2 销毁垃圾。\n"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_scoring_prompt_excludes_mc_items():
+    """P1-07：短合同评分 Prompt 不含 mc 注记。"""
+    from app.services import scorecard as sc_mod
+    from app.services.scorecard_prompts import build_user_prompt
+    cfg = _cfg("procurement")
+    items = _mc_items("首部。", cfg)
+    assert any(i["tag_source"] == "missing_clause" for i in items)
+    prompt = build_user_prompt("正文。", items)
+    # 全量条目直接喂=过渡期隔离破坏；评分入口应传 scoring_items
+    scoring = [i for i in items if i.get("tag_source") != "missing_clause"]
+    prompt_clean = build_user_prompt("正文。", scoring)
+    assert "质保金留存" not in prompt_clean
+
+
+def test_only_mc_input_no_scoring():
+    """施工卡 C：仅有 mc 的输入不出评分（scoring_items 拆分后空规则集）。"""
+    from app.services.model_review import run_model_review
+    mc_only = [{"id": "proc-mc-01", "name": "n", "status": "未找到",
+                "tag_source": "missing_clause"}]
+    out = run_model_review(text="正文。", items=mc_only, policies=[],
+                           category="procurement", chat_fn=None)
+    assert out["scorecard"]["available"] is False
+    assert out["scorecard"]["reason"] == "no_rule_results"

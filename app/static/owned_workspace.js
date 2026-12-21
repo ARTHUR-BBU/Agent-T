@@ -1636,7 +1636,10 @@
             banner.append(badge);
           }
           const summary = document.createElement("p"); summary.className = "owned-report-summary";
-          summary.textContent = `共 ${items.length} 条审查项：通过 ${counts["通过"] || 0} · 需关注 ${counts["需关注"] || 0} · 未找到 ${counts["未找到"] || 0} · 本类不适用 ${counts["本类不适用"] || 0}`;
+          // P1-05 复验整改：汇总与徽标同源计数、按 STATUS_ORDER 迭代
+          // （红线进汇总；各档合计恒等于总数，一致性别靠人眼盯）
+          summary.textContent = `共 ${items.length} 条审查项：` + STATUS_ORDER.map(
+            (st) => `${st} ${counts[st] || 0}`).join(" · ");
           banner.append(summary);
           $("items").append(banner);
           items.sort((a, b) => {

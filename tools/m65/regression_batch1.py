@@ -111,8 +111,30 @@ def _load_snapshot() -> dict:
     return json.loads((ROOT / "docs" / "m65" / "pre-p2-snapshot.json").read_text(encoding="utf-8"))
 
 
-def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]] | None = None
-                   ) -> tuple[int, dict]:
+def _check_mc_snapshot(mc_live: dict, snap_path, init_mc_snapshot: bool) -> int:
+    """mc 独立行为基线守卫（可单测）：在册零容忍翻转；缺席拒绝；
+    显式 init 建档。返回 0=通过。"""
+    from pathlib import Path
+    snap_path = Path(snap_path)
+    if snap_path.exists():
+        mc_snap = json.loads(snap_path.read_text(encoding="utf-8"))
+        mc_drift = [f for f in mc_live if mc_snap.get(f) != mc_live[f]]
+        if mc_drift:
+            print(f"🔴 mc 行为基线翻转（独立零容忍）: {mc_drift}")
+            return 1
+        return 0
+    if init_mc_snapshot:
+        snap_path.parent.mkdir(parents=True, exist_ok=True)
+        snap_path.write_text(
+            json.dumps(mc_live, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"🟡 mc 行为快照显式建档 {snap_path.name}（{len(mc_live)} 卷）——送老钱追认")
+        return 0
+    print("🔴 mc 行为快照缺失——默认拒绝通过；确需建档请用 --init-mc-snapshot 并单独送审")
+    return 1
+
+
+def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]] | None = None,
+                   init_mc_snapshot: bool = False) -> tuple[int, dict]:
     """跑全量回归，返回 (退出码, 报告对象)。
 
     live_override（仅测试注入）：跳过引擎实跑，直接采用给定 live 状态——
@@ -190,22 +212,16 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
             "breach_note": note,
         })
 
-    # mc 独立行为基线（codex P2-7）：快照在册→逐卷逐 ID 比对零容忍；
-    # 缺席→首跑写入留档。live_override（沙箱态/测试注入）不落账不比对
+    # mc 独立行为基线（codex P2-N01 整改）：快照在册→逐卷逐 ID 比对零容忍；
+    # 缺席→**非零退出**（防误删快照后当次行为自动登记成新参考答案）；
+    # 建档/更新只走显式 --init-mc-snapshot 并经单独人工审查确认。
+    # live_override（沙箱态/测试注入）不落账不比对
     if live_override is None:
-        mc_snap_path = ROOT / "docs" / "m65" / "mc-snapshot.json"
-        mc_live = {r["file"]: r["mc_states"] for r in rows}
-        if mc_snap_path.exists():
-            mc_snap = json.loads(mc_snap_path.read_text(encoding="utf-8"))
-            mc_drift = [f for f in mc_live if mc_snap.get(f) != mc_live[f]]
-            if mc_drift:
-                print(f"🔴 mc 行为基线翻转（独立零容忍）: {mc_drift}")
-                return 1, {}
-        else:
-            mc_snap_path.write_text(
-                json.dumps(mc_live, ensure_ascii=False, indent=2), encoding="utf-8")
-            print(f"🟡 mc 行为基线首跑写入 {mc_snap_path.name}（{len(mc_live)} 卷）；"
-                  f"老钱追认后进入独立零容忍")
+        rc = _check_mc_snapshot({r["file"]: r["mc_states"] for r in rows},
+                                ROOT / "docs" / "m65" / "mc-snapshot.json",
+                                init_mc_snapshot)
+        if rc:
+            return rc, {}
 
     # live 全量汇总（小智娘 P2-1 整改：只数「翻转行」会把未翻转的持续
     # 未找到漏计成假 0；live 状态按当前判定全量取）
@@ -268,8 +284,10 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "docs" / "m65" / "batch1-regression.json"))
+    ap.add_argument("--init-mc-snapshot", action="store_true",
+                    help="显式建档 mc 行为快照（须单独送审，不随常规回归）")
     args = ap.parse_args(argv)
-    rc, _ = run_regression(args.out)
+    rc, _ = run_regression(args.out, init_mc_snapshot=args.init_mc_snapshot)
     return rc
 
 

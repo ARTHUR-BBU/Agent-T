@@ -341,3 +341,20 @@ def test_xz7d_report_of_row_with_weird_filename_inside_docx():
     assert r.status_code == 200
     text = _doc_text(r.content)
     assert "多行" in text
+
+
+def test_redline_status_consistent_in_word_report():
+    """codex 复验施工卡 C 场景：真实生成+回读 DOCX——红线独立统计，
+    不落「无法识别档位」（P1-06 回归保护）。"""
+    row = _base_row()
+    row["items"] = [
+        _item("付款条件", "需关注", "付款过急。", "三日内支付。"),
+        {"id": "proc-mc-01", "name": "验收程序与时限", "status": "红线",
+         "note": "视为验收合格且无隐蔽瑕疵但书（条件触发成立）",
+         "quote": "逾期视为验收合格。", "hits": []},
+    ]
+    text = _doc_text(build_report_docx(row))
+    assert "红线 1" in text
+    assert "无法识别档位" not in text
+    assert "验收程序与时限" in text
+    assert "红线（按需关注处理）" not in text

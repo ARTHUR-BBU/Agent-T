@@ -78,7 +78,7 @@ def run_model_review(
         "blind_enabled": blind_on,
     }
 
-    if not scorecard.has_rule_results(items):
+    if not scorecard.has_rule_results(scoring_items):
         result["scorecard"] = scorecard.unavailable("no_rule_results")
         return result
 
@@ -209,7 +209,8 @@ def run_model_review(
         result["blind_skipped_reason"] = None
         return result
 
-    gaps = blind_spot.select_target_gaps(items, named_ids)
+    # P1-07 复验补口：定向补盲同样只认规则条目（mc 不进补盲靶点）
+    gaps = blind_spot.select_target_gaps(scoring_items, named_ids)
     if not gaps:
         return result
 
