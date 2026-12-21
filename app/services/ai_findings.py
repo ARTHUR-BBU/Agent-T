@@ -321,7 +321,62 @@ def review_findings(row: dict[str, Any], *,
     # unavailable，结构上天然满足）+ 拒绝记忆（disputed 落状态表即不再弹出）。
     findings.extend(_ce_suggest_findings(row, statuses, item_by_finding))
 
+    # —— P1-1 补盲候选升格桥（盲测整改 PRD）——
+    # 补盲候选（引句已过原文核验+证据票据在册）从只读卡升级为可确认发现：
+    # 候选→用户确认→物化为【AI 发现】补充检查项（原条目档位不变，加法原则）。
+    # 评分卡点名候选（named_by_scorecard）排前=高置信置顶提示。
+    findings.extend(_blind_suggest_findings(row, statuses, item_by_finding))
+
     return {"available": True, "findings": findings}
+
+
+def _blind_suggest_findings(
+    row: dict[str, Any],
+    statuses: dict[str, str],
+    item_by_finding: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """补盲候选 → 可确认发现（P1-1 升格桥）。候选在 blind_spot 生成侧已过
+    两道闸（引句原文核验+禁语清洗），此处不再重复校验；disputed=不采纳
+    落状态表（拒绝记忆同 P0-2b 口径）。"""
+    out: list[dict[str, Any]] = []
+    candidates = [c for c in (row.get("blind_candidates") or []) if isinstance(c, dict)]
+    # 高置信（评分卡点名）置顶：PRD「默认置顶提示」
+    candidates.sort(key=lambda c: (not bool(c.get("named_by_scorecard"))), )
+    for cand in candidates:
+        cid = str(cand.get("id") or "")
+        quote = str(cand.get("quote") or "").strip()
+        if not cid or not quote:
+            continue
+        key = f"bl:{_sha(_SEP.join((cid, quote, str((cand.get('evidence') or {}).get('evidence_id') or ''))))[:16]}"
+        if statuses.get(key) == "disputed":
+            continue  # 不采纳过的不再弹出（状态表留存审计）
+        name = str(cand.get("name") or cid)
+        named = bool(cand.get("named_by_scorecard"))
+        note = str(cand.get("note") or "")
+        out.append({
+            "finding_key": key,
+            "source_type": "blind_candidate",
+            "fact_type": True,
+            "dimension": "",
+            "title": (f"{'【评分卡点名】' if named else ''}补盲候选：{name}"),
+            "comment": (
+                (f"{note} " if note else "")
+                + "这是规则清单之外的模型候选发现：采纳后作为补充检查项列入清单；"
+                  "原条目档位不变，是否采纳由您裁决。"),
+            "quote": quote,
+            "clause_id": str(cand.get("primary_clause_id") or ""),
+            "verification": None,
+            "evidence": cand.get("evidence") if isinstance(cand.get("evidence"), dict) else None,
+            "status": statuses.get(key, "pending"),
+            "check_state": None,
+            "question_id": None,
+            "rule_link": f"关联规则：{name}",
+            "rule_item_id": cid or None,
+            "materialized": key in item_by_finding,
+            "item_id": (item_by_finding.get(key) or {}).get("id"),
+            "item_status": (item_by_finding.get(key) or {}).get("status"),
+        })
+    return out
 
 
 def _clauses_for_span(clause_index: Any, start: int, end: int) -> set[str]:
