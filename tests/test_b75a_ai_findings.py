@@ -909,3 +909,24 @@ def test_blind_candidate_malformed_skipped():
                      {"id": "term", "name": "无引句", "quote": ""})
     assert [f for f in afs.review_findings(row)["findings"]
             if f["source_type"] == "blind_candidate"] == []
+
+
+def test_blind_candidate_with_verify_question_not_duplicated():
+    """codex P2 去重：候选已派生核验问题（source=blind, source_ref=候选 id）
+    → 该风险由核验问题发现承载，不再重复产出 blind_candidate 卡。"""
+    row = _blind_row(_blind_cand("term"))
+    row["verify"] = {"questions": [{"id": "q9", "title": "交付条款复核", "question": "请确认该表述",
+                                    "source": "blind", "source_ref": "term",
+                                    "quote": "货物验收后七日内付款。", "clause_id": "", "status": "pending"}]}
+    out = afs.review_findings(row)
+    assert [f for f in out["findings"] if f["source_type"] == "blind_candidate"] == []
+    # 核验问题侧照常产出（standalone 发现）
+    assert any(f["source_type"] == "standalone" and f.get("question_id") == "q9"
+               for f in out["findings"])
+    # 未派生问题的其他候选照常升格
+    row2 = _blind_row(_blind_cand("term"), _blind_cand("breach", evidence_id="ev-other"))
+    row2["verify"] = {"questions": [{"id": "q9", "title": "交付条款复核", "question": "请确认该表述",
+                                     "source": "blind", "source_ref": "term",
+                                     "quote": "货物验收后七日内付款。", "clause_id": "", "status": "pending"}]}
+    bl2 = [f for f in afs.review_findings(row2)["findings"] if f["source_type"] == "blind_candidate"]
+    assert len(bl2) == 1 and "breach" in bl2[0]["rule_item_id"]

@@ -339,6 +339,13 @@ def _blind_suggest_findings(
     两道闸（引句原文核验+禁语清洗），此处不再重复校验；disputed=不采纳
     落状态表（拒绝记忆同 P0-2b 口径）。"""
     out: list[dict[str, Any]] = []
+    # codex P2 去重：候选已派生核验问题（questions source="blind" 且
+    # source_ref=候选 id）时，该风险已由核验问题发现承载（含完整确认机制），
+    # 不再重复产出第二张可操作卡——与观察↔派生问题按下标配对合并同哲学。
+    blind_question_refs: set[str] = set()
+    for q in (row.get("verify") or {}).get("questions") or []:
+        if isinstance(q, dict) and str(q.get("source") or "") == "blind":
+            blind_question_refs.add(str(q.get("source_ref") or ""))
     candidates = [c for c in (row.get("blind_candidates") or []) if isinstance(c, dict)]
     # 高置信（评分卡点名）置顶：PRD「默认置顶提示」
     candidates.sort(key=lambda c: (not bool(c.get("named_by_scorecard"))), )
@@ -347,6 +354,8 @@ def _blind_suggest_findings(
         quote = str(cand.get("quote") or "").strip()
         if not cid or not quote:
             continue
+        if cid in blind_question_refs:
+            continue  # 已派生核验问题的候选：由核验问题发现承载，不重复出卡
         key = f"bl:{_sha(_SEP.join((cid, quote, str((cand.get('evidence') or {}).get('evidence_id') or ''))))[:16]}"
         if statuses.get(key) == "disputed":
             continue  # 不采纳过的不再弹出（状态表留存审计）
