@@ -84,6 +84,10 @@ AUTHORIZED_FLIPS = frozenset({
     ("raw-milk-purchase-2016.docx", "termination", "未找到", "需关注"),
     ("work-contract-gf-2000.docx", "breach", "未找到", "需关注"),
     ("work-contract-gf-2000.docx", "termination", "未找到", "需关注"),
+    # C4 复判缺口（老钱处置①）：签署兜底词表补表格化措辞（（章/授权代表/
+    # 法定代表人）——work-contract 签署栏「定作人（章）： 住所： 法定代表人：
+    # 委托代理人：」俱全（2026-12-22 逐字验尸），未找到→需关注升档交人工复核。
+    ("work-contract-gf-2000.docx", "signature", "未找到", "需关注"),
 })
 
 

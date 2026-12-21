@@ -282,3 +282,12 @@ def test_existence_fallback_skips_toc_lines():
     for iid in ("breach", "termination", "signature"):
         assert by[iid]["status"] == "未找到", f"{iid} 不得以目录行为兜底证据升档"
         assert "……" not in (by[iid]["quote"] or ""), f"{iid} 引句不得指向目录行"
+
+
+def test_signature_fallback_covers_tabular_seal_block():
+    """C4 复判缺口（考卷承揽签署✗）：签署栏表格化措辞「（章）/住所/法定代表人/
+    授权代表」不在旧词表 → 承揽签署治愈率 75% 差最后一口。扩词表后全表格块
+    （无任何签字/盖章字样）也升需关注交人工复核。"""
+    text = "订购书。总价人民币十万元。\n买受人：（章）\t委托代理人：\n出卖人：（章）\t住所：某某市。\n法定代表人：张三。"
+    sig = next(i for i in run_checklist(text, "procurement")["items"] if i["id"] == "signature")
+    assert sig["status"] == "需关注", "表格化签署栏不得再判未找到（老钱处置①）"
