@@ -54,7 +54,10 @@ _CONDITION_PREDICATES: dict[str, Any] = {
     ),
     "proc_acceptance_deemed": (
         (r"视为验收合格|视为验收通过|视为认可",),
-        (r"隐蔽瑕疵|内在质量|潜在缺陷",),
+        # A05 整改：但书必须带防护动词（除外/异议/提出）——「隐蔽瑕疵概不
+        # 负责」是排除责任不是但书保护，不得抵消拟制验收红线
+        (r"(?:隐蔽瑕疵|内在质量|潜在缺陷)[^。]{0,24}(?:除外|异议|另行提出|不视为验收|提出)"
+         r"|对(?:隐蔽瑕疵|内在质量|潜在缺陷)[^。]{0,24}(?:应|可|须)[^。]{0,16}提出",),
         "absent",
     ),
     # proc-mc-08：责任事件句级识别（句内多表达式只计一次）；方向词先过
@@ -73,13 +76,16 @@ _CONDITION_PREDICATES: dict[str, Any] = {
         "count2_absent",
     ),
     "ts_ip_defaults_to_contractor": (
-        # P1-03C 整改+复验加固：正向词一律带成果语义限定，裸「归受托方所有」
-        # 会把动产物权（办公桌/设备）误读成技术成果权属
-        (r"(?:成果|技术|知识产权|交付物|源代码|文档|开发|委托开发|模型|数据)"
-         r"[^。]{0,16}归(?:乙方|受托方)所有",
-         r"(?:成果|技术|知识产权|交付物|源代码|文档)[^。]{0,16}属于(?:乙方|受托方)",
+        # A03/A04 整改：正向词收紧成果物件语义（「技术部」的"技术"不是成果；
+        # 「办公桌/设备」等动产归受托方不是成果权属）；反向词同样限定
+        # ——「办公桌归甲方」不得抵消「技术成果归受托方」的红线
+        (r"(?:技术成果|研究成果|工作成果|知识产权|交付物|源代码|技术文档"
+         r"|开发成果|模型|数据)[^。]{0,12}归(?:乙方|受托方)所有",
          r"技术成果[^。]{0,8}归受托方",),
-        (r"归甲方|归委托方|双方共有|甲方保留",),
+        (r"(?:技术成果|研究成果|工作成果|知识产权|交付物|源代码|技术文档"
+         r"|开发成果)[^。]{0,8}归(?:甲方|委托方)",
+         r"技术成果[^。]{0,8}归甲方",
+         r"双方共有|甲方保留",),
         "absent",
     ),
     "ts_confidential_no_exit": (
@@ -87,6 +93,8 @@ _CONDITION_PREDICATES: dict[str, Any] = {
         # P1-N02 整改：存续安排须锚定保密义务本体——「保密义务永久有效」是
         # 有效存续表达；裸「合同终止后」「违约金」及相邻段「合同终止后退还
         # 设备」不得抵消红线
+        # A14 整改：存续保护句不得含失效反转（「保密义务终止后立即失效」是
+        # 风险形态不是保护）；「保密义务永久存续/永久有效」均为有效存续
         (r"保密(?:义务|条款|责任)[^。]{0,16}(?:终止后|存续|持续有效|永久有效|不失效)",
          r"(?:合同终止后|终止后)[^。]{0,16}保密(?:义务|条款|责任)?(?:仍|应|继续|存续)",
          r"保密期限[^。]{0,12}(?:年|长期|永久|终止后)",),
@@ -109,6 +117,10 @@ def _toc_ranges(text: str) -> list[tuple[int, int]]:
         s, e = start + lead, start + lead + len(stripped)
         if _is_toc_line_occurrence(text, s, e):
             ranges.append((s, e))
+        elif len(stripped) > 80 and re.search(r"[.…·]{3,}\s*\d{1,4}\s*$", stripped):
+            # A01 整改：超长目录行（>80 字符点线引导+页码结尾）——窄口径
+            # 点线判据可能因行长截断漏拦，这里补一条形态启发
+            ranges.append((s, e))
     return ranges
 
 
@@ -123,7 +135,7 @@ def _clause_segments(text: str) -> list[tuple[int, int, str]]:
         r"\n+"
         r"|(?=[一二三四五六七八九十]{1,3}、)"
         r"|(?=第[一二三四五六七八九十百0-9]{1,4}[条章])"
-        r"|(?:(?<=\n))(?=\d{1,2}\.\d{1,2}[\s　])"
+        r"|(?:(?<=\n)|(?<=[。；]))\s*(?=\d{1,2}\.\d{1,2}[\s　])"
         r"|(?=[（(][一二三四五六七八九十0-9]{1,3}[)）])")
     segments: list[tuple[int, int, str]] = []
     pos = 0
@@ -138,6 +150,11 @@ def _clause_segments(text: str) -> list[tuple[int, int, str]]:
         if seg.strip():
             segments.append((pos, len(text), seg))
     return segments
+
+
+# A06/A07 整改：免责/失效反转守卫——含这些词的句不是担责事件、不是保护句
+_NEGATION_GUARD = re.compile(r"不承担|免除|免责|无需(?:承担|赔偿)|概不负责"
+                             r"|立即失效|不再存续|失效")
 
 
 def _sentence_at(text: str, pos: int) -> tuple[int, int, str]:
@@ -177,9 +194,16 @@ def _condition_result(name: str, text: str,
     segments = _clause_segments(text)
 
     def _first_match(seg_text: str, seg_start: int,
-                     res: list[re.Pattern[str]]) -> Optional[tuple[re.Match, int]]:
+                     res: list[re.Pattern[str]],
+                     guard: bool = False) -> Optional[tuple[re.Match, int]]:
+        """guard=True 时跳过含免责/失效守卫词的句（A06/A07/A14：免责不是
+        担责、失效不是存续、概不负责不是但书）。"""
         for r in res:
             for m, abs_pos in _iter_non_toc_matches(seg_text, seg_start, r, ranges):
+                if guard:
+                    _s, _e, sent = _sentence_at(text, abs_pos)
+                    if _NEGATION_GUARD.search(sent):
+                        continue
                 return m, abs_pos
         return None
 
@@ -187,30 +211,48 @@ def _condition_result(name: str, text: str,
         return _first_match(seg_text, seg_start, res) is not None
 
     def _window_absent(idx: int) -> bool:
-        """反向窗口=命中段±1 邻段；窗口内反向词必须通过目录排除。"""
+        """反向窗口=命中段±1 邻段；反向词须通过目录排除+免责/失效守卫
+        （A14：「保密义务终止后立即失效」不是存续保护）。"""
         lo, hi = max(0, idx - 1), min(len(segments), idx + 2)
         for i in range(lo, hi):
             seg_start, _e, seg_text = segments[i]
-            if _first_match(seg_text, seg_start, neg_res) is not None:
+            if _first_match(seg_text, seg_start, neg_res, guard=True) is not None:
                 return False
         return True
 
     def _quote_of(abs_pos: int, fallback: str) -> dict[str, Any]:
         s, e, sent = _sentence_at(text, abs_pos)
         sent = sent.strip()
-        if not sent or len(sent) > 120:
+        # A10 整改：长句围绕触发位置截取（前 40 后 80），摘句与坐标同步——
+        # 不得退化为裸关键词摘句（无依据显示已核验=消耗信任）
+        if len(sent) > 120:
+            off = abs_pos - s
+            cs = max(0, off - 40)
+            ce = min(len(sent), off + 80)
+            return {"quote": ("…" if cs > 0 else "") + sent[cs:ce].strip()
+                    + ("…" if ce < len(sent) else ""),
+                    "start": s + cs, "end": s + ce}
+        if not sent:
             return {"quote": fallback, "start": abs_pos,
                     "end": abs_pos + len(fallback)}
         return {"quote": sent, "start": s, "end": e}
 
     if mode == "cooccur":
+        # A02/A09 整改：主题词与免责词必须**同句**（同段跨句的无关免责
+        # 「乙方不承担水费」不得触发空气质量红线）；主题词逐匹配迭代
+        # （首个主题句无免责时继续查后续主题句——同段前安全后免责要抓到）；
+        # 证据取免责句本体
         for seg_start, _e, seg_text in segments:
-            hit = _first_match(seg_text, seg_start, pos_res)
-            if hit and _seg_has(seg_text, seg_start, neg_res):
-                _m, abs_pos = hit
-                out = _quote_of(abs_pos, _m.group(0))
-                out["reason"] = "免责型措辞与主题同段共现"
-                return out
+            for r in pos_res:
+                for _m, pos_abs in _iter_non_toc_matches(seg_text, seg_start, r, ranges):
+                    ps, _pe, psent = _sentence_at(text, pos_abs)
+                    for nr in neg_res:
+                        nm = nr.search(psent)
+                        if nm:
+                            neg_abs = ps + nm.start()
+                            out = _quote_of(neg_abs, nm.group(0))
+                            out["reason"] = "免责型措辞与主题同句共现"
+                            return out
         return None
     if mode == "absent":
         for idx, (seg_start, _e, seg_text) in enumerate(segments):
@@ -241,11 +283,15 @@ def _condition_result(name: str, text: str,
             for r in pos_res:
                 for m, abs_pos in _iter_non_toc_matches(seg_text, seg_start, r, ranges):
                     s, e, sent = _sentence_at(text, abs_pos)
+                    if _NEGATION_GUARD.search(sent):
+                        continue  # A06：免责句不是担责事件
                     b_sents[(s, e)] = sent
         for r in neg_res:
             for seg_start, _e, seg_text in segments:
                 for _m, abs_pos in _iter_non_toc_matches(seg_text, seg_start, r, ranges):
                     s, e, sent = _sentence_at(text, abs_pos)
+                    if _NEGATION_GUARD.search(sent):
+                        continue  # A07：甲方免责不得抵消乙方单向担责
                     a_sents[(s, e)] = sent
         if len(b_sents) >= 3 and not a_sents:
             (s, e), sent = sorted(b_sents.items())[0]

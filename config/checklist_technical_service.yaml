@@ -546,7 +546,7 @@ missing_clauses:
     segment: B
     name: 保密存续（分层期限+违约金）
     severity: 需关注
-    keywords: [保密期限, 合同终止后, 永久有效]
+    keywords: [保密期限, 合同终止后, 永久有效, 永久存续, 义务存续]
     harm: 以合同存续为限终止即裸奔；涉个人信息/重要数据升红线
     law_ref: 民法典第501条；反不正当竞争法第9条
     condition: ts_confidential_no_exit

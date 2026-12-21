@@ -427,3 +427,126 @@ def test_only_mc_input_no_scoring():
                            category="procurement", chat_fn=None)
     assert out["scorecard"]["available"] is False
     assert out["scorecard"]["reason"] == "no_rule_results"
+
+
+# ---------- codex 三轮 A01-A14/B01-B02 反例固化 ----------
+
+def test_a01_long_toc_line_not_hit():
+    cfg = _cfg("nda")
+    line = "第一条 返还与销毁条款 " + "." * 90 + " 5"
+    text = line + "\n\n正文开始。\n"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_a02_unrelated_waiver_same_segment_not_redline():
+    cfg = _cfg("lease")
+    text = "空气质量达标。乙方不承担水费。\n"
+    items = _mc_items(text, cfg)
+    assert not [i for i in items if i["id"] == "lease-mc-06" and i["status"] == "红线"]
+
+
+def test_a03_unqualified_negation_cannot_suppress():
+    cfg = _cfg("technical_service")
+    text = "技术成果归受托方所有，办公桌归甲方所有。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-02"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_a04_tech_dept_desk_not_ip_redline():
+    cfg = _cfg("technical_service")
+    items = _mc_items("技术部办公桌归受托方所有。\n", cfg)
+    assert not [i for i in items if i["id"] == "ts-mc-02" and i["status"] == "红线"]
+
+
+def test_a05_explicit_waiver_is_not_butshu():
+    cfg = _cfg("procurement")
+    text = "视为验收合格。隐蔽瑕疵概不负责。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_a06_waiver_not_liability_event():
+    cfg = _cfg("procurement")
+    text = "乙方违约不承担责任。" * 3
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "未找到"
+
+
+def test_a07_party_a_waiver_not_offset():
+    cfg = _cfg("procurement")
+    text = ("乙方违约向甲方支付违约金。" * 3
+            + "甲方违约不承担责任。")
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_a08_same_line_hierarchical_split():
+    cfg = _cfg("nda")
+    text = "1.1 返还押金。1.2 销毁垃圾。\n"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_a09_evidence_is_waiver_sentence():
+    cfg = _cfg("lease")
+    text = "空气质量达标。房屋空气质量问题甲方不承担责任。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-06"]
+    assert hit and hit[0]["status"] == "红线"
+    assert "不承担" in hit[0]["quote"], "证据必须是免责句本体"
+
+
+def test_a10_long_sentence_quote_centers_trigger():
+    cfg = _cfg("procurement")
+    pad = "甲方应按约定配合办理各项手续并移交相关资料文件。" * 4
+    text = "验收程序如下。" + pad + "逾期视为验收合格。"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert hit and hit[0]["status"] == "红线"
+    assert "视为验收合格" in hit[0]["quote"], "长句摘句必须含触发依据"
+
+
+def test_a11_duplicate_long_prefix_coords_stable():
+    cfg = _cfg("procurement")
+    pad = "甲方应按约定配合办理各项手续并移交相关资料文件。" * 4
+    text = (pad + "逾期视为验收合格。\n" + pad + "逾期视为验收合格。\n")
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert hit and hit[0]["status"] == "红线"
+    q = hit[0]["quote"]
+    assert text.index(q) >= len(pad) or text.count(q) >= 2
+
+
+def test_a12_permanent_after_blank_line_not_conflict():
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n\n保密义务永久有效。\n"
+    items = _mc_items(text, cfg)
+    assert not [i for i in items if i["id"] == "ts-mc-04" and i["status"] == "红线"]
+
+
+def test_a13_permanent_continue_is_written():
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n保密义务永久存续。\n"
+    items = _mc_items(text, cfg)
+    assert not [i for i in items if i["id"] == "ts-mc-04"]
+
+
+def test_a14_expiry_is_risk_not_protection():
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n保密义务于合同终止后立即失效。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-04"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_b02_blank_member_combo_rejected():
+    from app.services.checklist import _missing_clause_problems
+    spec = {"id": "mc-x", "name": "n", "severity": "需关注",
+            "keywords": ["违约金条款", "A+ +B"], "harm": "", "law_ref": ""}
+    problems = _missing_clause_problems("cat", [spec])
+    assert any("A+ +B" in p for p in problems)

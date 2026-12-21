@@ -1637,9 +1637,13 @@
           }
           const summary = document.createElement("p"); summary.className = "owned-report-summary";
           // P1-05 复验整改：汇总与徽标同源计数、按 STATUS_ORDER 迭代
-          // （红线进汇总；各档合计恒等于总数，一致性别靠人眼盯）
-          summary.textContent = `共 ${items.length} 条审查项：` + STATUS_ORDER.map(
-            (st) => `${st} ${counts[st] || 0}`).join(" · ");
+          // （红线进汇总；各档合计恒等于总数）。B01 整改：已争议撤回退出
+          // 当前风险统计（同 Word 口径），不计入总数避免合计不等
+          const active = items.filter((it) => it.status !== "已争议撤回");
+          const withdrawnN = items.length - active.length;
+          summary.textContent = `共 ${active.length} 条审查项：` + STATUS_ORDER.map(
+            (st) => `${st} ${counts[st] || 0}`).join(" · ")
+            + (withdrawnN ? ` · 已争议撤回 ${withdrawnN} 项（历史留痕）` : "");
           banner.append(summary);
           $("items").append(banner);
           items.sort((a, b) => {

@@ -606,12 +606,14 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
                 problems.append(f"{category}/{mc_id}: keywords 含空/非字符串元素")
                 continue
             if "+" in k:
-                # 复验残留：A++B/前导尾随 + 在拆分过滤前直接拒绝（空成员是
-                # 配置错误不是宽容对象）
-                if k.startswith("+") or k.endswith("+") or "++" in k:
-                    problems.append(f"{category}/{mc_id}: A+B 组合 {k!r} 含空成员（拒绝）")
+                # B02 整改：raw 拆分逐成员校验——空白/填充成员（「A+ +B」）
+                # 与前后导 +、连续 ++ 一律拒绝（空成员是配置错误不是宽容对象）
+                raw_parts = k.split("+")
+                if (k.startswith("+") or k.endswith("+") or "++" in k
+                        or any(not pr.strip() or pr != pr.strip() for pr in raw_parts)):
+                    problems.append(f"{category}/{mc_id}: A+B 组合 {k!r} 含空/含空白成员（拒绝）")
                     continue
-                parts = [p.strip() for p in k.split("+") if p.strip()]
+                parts = [p.strip() for p in raw_parts if p.strip()]
                 if len(parts) < 2 or len(set(parts)) != len(parts):
                     problems.append(
                         f"{category}/{mc_id}: A+B 组合 {k!r} 非法（须 ≥2 个互不相同的非空组成词）")
