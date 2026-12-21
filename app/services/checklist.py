@@ -668,6 +668,7 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
                 "status": STATUS_ATTENTION,
                 "note": rule.get("note", "需关注"),
                 "quote": _quote_from_evidence(text, evidence),
+                **_quote_context_fields(text, evidence),
                 "hits": _hits_for_rule(text, rule, evidence),
                 "evidence_start": evidence["start"],
                 "evidence_end": evidence["end"],
@@ -685,6 +686,7 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
                 "status": STATUS_PASS,
                 "note": rule.get("note", "条款基本可接受"),
                 "quote": _quote_from_evidence(text, evidence),
+                **_quote_context_fields(text, evidence),
                 "hits": _hits_for_rule(text, rule, evidence),
                 "evidence_start": evidence["start"],
                 "evidence_end": evidence["end"],
@@ -819,6 +821,25 @@ def _quote_from_evidence(text: str, evidence: dict[str, Any], window: int = 40) 
     if end < len(text):
         snippet = snippet + "…"
     return snippet
+
+
+def _quote_context_fields(text: str, evidence: dict[str, Any], window: int = 160) -> dict[str, Any]:
+    """宽窗上下文+命中段（老板反馈 2026-12-19：40 窗摘句读不懂上下文，要求
+    多呈现原文并用加粗/下划线/颜色区分问题部分）。仅展示用附加字段——
+    `quote` 仍为 40 窗（Word 报告确定性契约不动）；换行平化为空格是 1:1
+    替换不位移偏移量；offset 相对 `quote_context` 串首（含前缀省略号时 +1
+    已计入）。前端拿 offset+len 高亮，不用 indexOf 猜。"""
+    start = max(0, evidence["start"] - window)
+    end = min(len(text), evidence["end"] + window)
+    flat = text[start:end].replace("\n", " ")
+    hit_flat = text[evidence["start"]:evidence["end"]].replace("\n", " ")
+    prefix = "…" if start > 0 else ""
+    ctx = prefix + flat + ("…" if end < len(text) else "")
+    hit_offset = (evidence["start"] - start) + len(prefix)
+    hit = hit_flat.strip()
+    if not hit:
+        return {}
+    return {"quote_context": ctx, "quote_hit": hit, "quote_hit_offset": hit_offset}
 
 
 def _patterns_from_spec(spec: Any) -> list[str]:

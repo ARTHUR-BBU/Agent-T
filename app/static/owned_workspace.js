@@ -1377,7 +1377,23 @@
               const note = document.createElement("p"); note.className = "owned-card-note";
               note.textContent = item.note; card.append(note);
             }
-            if (item.quote) {
+            if (item.quote_context) {
+              // 宽窗上下文+命中段高亮（老板反馈 2026-12-19：40 窗摘句读不懂
+              // 上下文；问题部分加粗/下划线/底色区分）。offset 定位不猜。
+              const quote = document.createElement("blockquote"); quote.className = "owned-card-quote";
+              const ctx = String(item.quote_context);
+              const hit = String(item.quote_hit || "");
+              const off = Number(item.quote_hit_offset);
+              if (hit && Number.isInteger(off) && off >= 0 && ctx.slice(off, off + hit.length) === hit) {
+                quote.append(`原文：${ctx.slice(0, off)}`);
+                const mark = document.createElement("mark"); mark.className = "owned-quote-hit";
+                mark.textContent = hit;
+                quote.append(mark, ctx.slice(off + hit.length));
+              } else {
+                quote.textContent = `原文：${ctx}`;
+              }
+              card.append(quote);
+            } else if (item.quote) {
               const quote = document.createElement("blockquote"); quote.className = "owned-card-quote";
               quote.textContent = `原文：${item.quote}`; card.append(quote);
             }
