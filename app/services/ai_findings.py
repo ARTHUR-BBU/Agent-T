@@ -344,11 +344,21 @@ def _ce_suggest_findings(
     disputed（用户已驳回）落状态表即「拒绝记忆」，不再重复弹出。"""
     text = str(row.get("text") or "")
     clause_index = row.get("clause_index") if isinstance(row.get("clause_index"), dict) else None
+    # 约束④观察层降级即禁言（codex P2 实锤补闸）：质量层跑了但失败
+    # （llm_error/parse_failed/error/budget_exceeded/incomplete_model_output）
+    # → 禁止产出任何改档建议——异议腿成功不代表观察层健康，两腿独立降级。
+    # quality 未跑（disabled/not_attempted/no key）不算降级：异议腿自跑自证。
+    quality = row.get("quality")
+    if isinstance(quality, dict) and quality.get("available") is False and \
+            str(quality.get("reason") or "") in {
+                "llm_error", "parse_failed", "error", "budget_exceeded",
+                "incomplete_model_output"}:
+        return []
     item_quote_clause: dict[str, set[str]] = {}
     if clause_index and text:
+        from app.services.clause_index import locate_quote_clauses
         for it in row.get("items") or []:
             if isinstance(it, dict) and it.get("id") and it.get("quote"):
-                from app.services.clause_index import locate_quote_clauses
                 item_quote_clause[str(it["id"])] = set(
                     locate_quote_clauses(text, str(it["quote"]), clause_index))
     out: list[dict[str, Any]] = []
@@ -369,9 +379,19 @@ def _ce_suggest_findings(
             continue
         counter_clauses = _clauses_for_span(clause_index, start, end) if clause_index else set()
         original_clauses = item_quote_clause.get(item_id) or set()
+        if clause_index and not original_clauses:
+            # codex P2 补口：未找到条目的规则摘句为空 → 以异议自带 quote 的
+            # 定位为「原结论位置」；两者都定位不到 = 无法验证非同一处 →
+            # fail-closed 拒收（宁缺毋滥）
+            obj_quote = str(obj.get("quote") or "").strip()
+            if obj_quote:
+                from app.services.clause_index import locate_quote_clauses
+                original_clauses = set(locate_quote_clauses(text, obj_quote, clause_index))
         if clause_index and counter_clauses and original_clauses and \
                 counter_clauses <= original_clauses:
             continue  # 约束③非同一处：反证与原摘句同条款 = 摘句指向错位嫌疑
+        if clause_index and not (counter_clauses - original_clauses) and original_clauses:
+            continue  # 反证全部落在原摘句条款内（无独立新位置）→ 同上拒收
         item = next((it for it in row.get("items") or []
                      if isinstance(it, dict) and str(it.get("id")) == item_id), {}) or {}
         item_name = str(item.get("name") or item_id)

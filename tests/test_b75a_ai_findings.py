@@ -815,3 +815,35 @@ def test_ce_suggest_degraded_layer_muted():
     row["objections"] = {"available": False, "reason": "parse_failed", "objections": []}
     assert [f for f in afs.review_findings(row)["findings"]
             if f["source_type"] == "ce_suggest"] == []
+
+
+def test_ce_suggest_quality_layer_failure_mutes():
+    """codex P2-1：质量层跑了但失败（llm_error/parse_failed 等）→ 禁言——
+    异议腿成功不代表观察层健康，两腿独立降级。quality 未跑（disabled）不算
+    降级：异议腿自跑自证，建议照常产出。"""
+    obj = _ce_obj("term")
+    row = _ce_row_with(obj)
+    row["quality"] = {"available": False, "reason": "llm_error", "observations": []}
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "ce_suggest"] == []
+    row["quality"] = {"available": False, "reason": "parse_failed", "observations": []}
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "ce_suggest"] == []
+    # disabled（功能关）≠降级：异议腿自跑自证 → 照常产出
+    row["quality"] = {"available": False, "reason": "disabled", "observations": []}
+    assert len([f for f in afs.review_findings(row)["findings"]
+                if f["source_type"] == "ce_suggest"]) == 1
+
+
+def test_ce_suggest_empty_rule_quote_falls_back_to_objection_quote():
+    """codex P2-2：未找到条目规则摘句为空 → 以异议自带 quote 定位为原结论
+    位置；反证与其同处 → 拒收；反证在独立新位置 → 放行。定位不到任何位置
+    → fail-closed 拒收（宁缺毋滥）。"""
+    # 反证与异议 quote 同条款（第一条）→ 拒收
+    row = _ce_row_with(_ce_obj("term", start=4, end=12))
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "ce_suggest"] == []
+    # 反证在第三条（独立新位置）→ 放行
+    ok = _ce_row_with(_ce_obj("term"))
+    assert len([f for f in afs.review_findings(ok)["findings"]
+                if f["source_type"] == "ce_suggest"]) == 1
