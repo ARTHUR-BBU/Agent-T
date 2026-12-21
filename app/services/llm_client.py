@@ -184,7 +184,14 @@ def chat_completion(
     content = (msg.get("content") or "").strip()
     if not content and fallback_reasoning:
         content = (msg.get("reasoning_content") or "").strip()
-    _rec.outcome = "success" if content else "parse_failed"
+    # length 截断不再记 success（work-contract parse_failed ×3 根因修复的观测面，
+    # 2026-12-22）：推理模型把输出预算烧在思考链、正文被 finish_reason=length
+    # 掐成碎片——按 success 落账=账本说谎，parse_failed 死因无法回查
+    finish_reason = str((data.get("choices") or [{}])[0].get("finish_reason") or "")
+    if finish_reason == "length":
+        _rec.outcome = "truncated"
+    else:
+        _rec.outcome = "success" if content else "parse_failed"
     llm_call_log.emit(_rec)
     return content
 
