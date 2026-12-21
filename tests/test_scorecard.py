@@ -435,7 +435,7 @@ def test_parse_model_payload_tolerates_trailing_comma():
     补盲候选 5/10 卷整层消失（评分+补盲共享本解析入口）。语法层容错救两腿；
     引号内 `,}` 原样保留（与 objection._strip_trailing_commas 同款不漂移）。"""
     raw = '{"scorecard": {"total": 70, "segments": [],}, "candidates": [{"item_id": "t", "quote": "q",}],}'
-    p = parse_model_payload(raw)
+    p = scorecard.parse_model_payload(raw)
     assert p is not None and p["scorecard"]["total"] == 70 and len(p["candidates"]) == 1
-    assert parse_model_payload('{"scorecard": {"note": "见第3,}条"}}')["scorecard"]["note"] == "见第3,}条"
-    assert parse_model_payload('{"scorecard": 3}') is None
+    assert scorecard.parse_model_payload('{"scorecard": {"note": "见第3,}条"}}')["scorecard"]["note"] == "见第3,}条"
+    assert scorecard.parse_model_payload('{"scorecard": 3}') is None
