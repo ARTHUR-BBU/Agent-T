@@ -243,6 +243,56 @@ def _get_scorecard(obj: dict[str, Any]) -> Any:
     return None
 
 
+def _loads_lenient(text: str) -> Optional[Any]:
+    """严格解析优先；失败做一次字符串感知尾逗号修复重试（C4 诊断批次：
+    flash scorecard payload 间歇性带尾逗号 → parse_failed 4/10、补盲候选
+    5/10 卷整层消失——评分+补盲共享本解析入口，语法容错直接救两腿）。
+    只放宽语法层（引号外、后随 }/] 的逗号）：结构与字段校验一律不变。"""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    try:
+        return json.loads(_strip_trailing_commas(text))
+    except json.JSONDecodeError:
+        return None
+
+
+def _strip_trailing_commas(text: str) -> str:
+    """字符串感知：只删引号外、后随 }/] 的逗号；引号内 `,}` 原样保留
+    （objection._strip_trailing_commas 同款实现，两处不许漂移——改一处必查另一处）。"""
+    out: list[str] = []
+    i, n = 0, len(text)
+    in_str = escape = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def parse_model_payload(raw: str) -> Optional[dict[str, Any]]:
     """Parse the combined {scorecard, candidates} payload. None on failure."""
     if not raw:
@@ -267,15 +317,26 @@ def parse_model_payload(raw: str) -> Optional[dict[str, Any]]:
         if accepted is not None:
             return accepted
     except json.JSONDecodeError:
-        m = re.search(r"\{[\s\S]*\}", text)
-        if m:
-            try:
-                obj = json.loads(m.group(0))
+        pass
+    # C4 诊断：尾逗号修复重试（语法层；结构校验不变）
+    repaired = _loads_lenient(text)
+    if repaired is not None:
+        accepted = _accept(repaired)
+        if accepted is not None:
+            return accepted
+    m = re.search(r"\{[\s\S]*\}", text)
+    if m:
+        try:
+            obj = json.loads(m.group(0))
+            accepted = _accept(obj)
+            if accepted is not None:
+                return accepted
+        except json.JSONDecodeError:
+            obj = _loads_lenient(m.group(0))
+            if obj is not None:
                 accepted = _accept(obj)
                 if accepted is not None:
                     return accepted
-            except json.JSONDecodeError:
-                return None
     return None
 
 
