@@ -235,6 +235,11 @@
     const box = $("capabilities"); box.replaceChildren();
     const ai = data && data.ai;
     if (!ai) { renderToc([]); return; }
+    // P1-2 降级横幅（盲测整改 PRD）：观察层失败显式亮头，不沉默降级
+    if (ai.observation_degraded) {
+      box.append(capEl("p", "owned-degrade-banner",
+        "本次审查 AI 观点层未完整产出（模型调用失败或解析失败），以下结果以规则底线检为准；建议稍后重新审查补全 AI 观察。"));
+    }
     const itemById = {};
     for (const it of (Array.isArray(data.items) ? data.items : [])) {
       if (it && it.id) itemById[it.id] = it;
