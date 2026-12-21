@@ -717,3 +717,101 @@ def test_report_legacy_scope_note_bytes_unchanged():
     doc = Document(io.BytesIO(build_report_docx(row)))
     text = "\n".join(p.text for p in doc.paragraphs)
     assert "不含页面 AI 观察及追问" in text
+
+
+# ---------------- P0-2b 改档建议（老钱签认 2026-12-21） ----------------
+
+_CE_ROW_ITEMS = [
+    {"id": "term", "name": "期限", "status": "未找到", "quote": "交货期限为六十日。"},
+    {"id": "breach", "name": "违约责任", "status": "需关注", "quote": "违约金为日千分之一。"},
+]
+_CE_ROW = {
+    "id": "r", "text": "第一条 交货期限为六十日。\n第二条 违约金为日千分之一。\n第三条 货物验收后七日内付款。",
+    "clause_index": {"clauses": [
+        {"id": "cl-1", "heading": "第一条", "start": 0, "end": 14, "chars": 14},
+        {"id": "cl-2", "heading": "第二条", "start": 14, "end": 31, "chars": 17},
+        {"id": "cl-3", "heading": "第三条", "start": 31, "end": 44, "chars": 13},
+    ]},
+    "items": _CE_ROW_ITEMS,
+    "quality": {"available": True, "observations": []},
+    "verify": {"questions": []},
+}
+
+
+def _ce_obj(item_id, *, direction="omission", accepted=True, ce_status="present",
+            evidence_id="ev-ce-1", start=33, end=44, counter="货物验收后七日内付款。"):
+    return {"item_id": item_id, "direction": direction, "accepted": accepted,
+            "quote": "交货期限为六十日。", "counter_evidence": counter,
+            "counter_evidence_status": ce_status,
+            "counter_evidence_ref": {"evidence_id": evidence_id, "quote": counter,
+                                     "start": start, "end": end, "verification": "verified"},
+            "legal_reasoning": "正文第三条以验收后付款的期限安排承载了履行期限约定，规则词表未覆盖该等价写法。"}
+
+
+def _ce_row_with(*objs):
+    row = dict(_CE_ROW)
+    row["objections"] = {"available": True, "objections": list(objs)}
+    return row
+
+
+def test_ce_suggest_omission_present_becomes_suggestion():
+    """P0-2b 主路径：omission+反证 present → 改档建议发现（候选态 pending，
+    三件套齐全=反证原文+理由+建议档位；来源标记 ce_suggest）。"""
+    out = afs.review_findings(_ce_row_with(_ce_obj("term")))
+    ce = [f for f in out["findings"] if f["source_type"] == "ce_suggest"]
+    assert len(ce) == 1
+    f = ce[0]
+    assert f["fact_type"] is True and f["status"] == "pending"
+    assert "改档建议" in f["title"] and "需关注" in f["title"]
+    assert f["quote"] == "货物验收后七日内付款。"
+    assert f["clause_id"] == "cl-3"          # 反证定位在第三条（与原摘句第一条非同一处）
+    assert "采纳" in f["comment"] or "裁决" in f["comment"]
+    assert f["evidence"]["evidence_id"] == "ev-ce-1"
+
+
+def test_ce_suggest_downgrade_direction_forbidden():
+    """约束②单向：false_positive 方向（建议降档）连提都不许提——模型对
+    「需关注」条目的反证不产出任何建议，降档只走人工异议流程。"""
+    out = afs.review_findings(_ce_row_with(
+        _ce_obj("breach", direction="false_positive", start=15, end=31)))
+    assert [f for f in out["findings"] if f["source_type"] == "ce_suggest"] == []
+
+
+def test_ce_suggest_rejects_missing_ticket_and_not_present():
+    """约束③闸门：反证 missing/absent 或票据缺失 → 不够格。"""
+    row = _ce_row_with(_ce_obj("term", ce_status="missing"),
+                       _ce_obj("term", ce_status="absent", evidence_id="ev-2"),
+                       _ce_obj("term", accepted=False, evidence_id="ev-3"))
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "ce_suggest"] == []
+
+
+def test_ce_suggest_same_location_rejected():
+    """约束③非同一处：反证与原摘句同条款=摘句指向错位嫌疑 → 拒收
+    （五批最高频病灶：拿同处原话凑反证）。"""
+    # 反证 span 落在第一条（与 term 原摘句同条款）
+    row = _ce_row_with(_ce_obj("term", start=0, end=14))
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "ce_suggest"] == []
+
+
+def test_ce_suggest_disputed_remembered_and_hidden():
+    """约束④拒绝记忆：驳回（disputed）落状态表后不再弹出（审计留存表内）。"""
+    row = _ce_row_with(_ce_obj("term"))
+    first = [f for f in afs.review_findings(row)["findings"] if f["source_type"] == "ce_suggest"]
+    key = first[0]["finding_key"]
+    hidden = afs.review_findings(row, statuses={key: "disputed"})["findings"]
+    assert [f for f in hidden if f["source_type"] == "ce_suggest"] == []
+    # confirmed：仍展示（已采纳态随行），物化状态由 items 驱动
+    shown = afs.review_findings(row, statuses={key: "confirmed"})["findings"]
+    ce = [f for f in shown if f["source_type"] == "ce_suggest"]
+    assert ce and ce[0]["status"] == "confirmed"
+
+
+def test_ce_suggest_degraded_layer_muted():
+    """约束④观察层降级即禁言：异议层失败轮整单 unavailable（无 accepted
+    异议）→ 结构上零建议；此处钉「objections 不可用时不产出」。"""
+    row = _ce_row_with(_ce_obj("term"))
+    row["objections"] = {"available": False, "reason": "parse_failed", "objections": []}
+    assert [f for f in afs.review_findings(row)["findings"]
+            if f["source_type"] == "ce_suggest"] == []

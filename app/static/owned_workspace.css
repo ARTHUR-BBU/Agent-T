@@ -70,6 +70,8 @@
 .owned-cap-active { outline: 3px solid #176b5d; outline-offset: 1px; border-radius: 8px; }
 /* 证据对位警告（盲测整改 P0-3）：琥珀色提示条，只警告不改判 */
 .owned-anchor-warning { color: #8a5a06; background: #fdf3d8; border: 1px solid #ecd9a8; border-radius: 6px; padding: 6px 10px; margin-top: 8px; font-size: 13px; }
+/* 改档建议卡（P0-2b 老钱签认）：琥珀底色候选态，来源一眼可辨 */
+.owned-cap-row-ce { background: #fffaf0; border-color: #ecd9a8; }
 .owned-cap-row strong { display: inline; }
 .owned-state-line { color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 6px; padding: 6px 10px; margin-top: 12px; font-size: 0.92em; }
 .owned-clause-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

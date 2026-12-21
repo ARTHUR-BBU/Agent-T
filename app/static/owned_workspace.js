@@ -256,10 +256,13 @@
     const renderFindingRow = (card, finding) => {
       const row = capEl("div", "owned-cap-row");
       row.dataset.findingAnchor = finding.finding_key || "";
+      const isCe = finding.source_type === "ce_suggest";
+      if (isCe) row.classList.add("owned-cap-row-ce");
       const cls = finding.status === "confirmed" ? "pass" : finding.status === "disputed" ? "attention" : "notfound";
-      row.append(capEl("span", `owned-badge owned-badge-${cls}`, FINDING_STATUS[finding.status] || finding.status || "待你确认"));
-      const dimension = finding.source_type === "standalone" ? "需核实" : DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察";
-      row.append(capEl("strong", null, `${dimension}：${finding.title || "（无标题）"}`));
+      row.append(capEl("span", `owned-badge owned-badge-${cls}`,
+        isCe ? "改档建议" : (FINDING_STATUS[finding.status] || finding.status || "待你确认")));
+      const dimension = isCe ? "" : (finding.source_type === "standalone" ? "需核实" : DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察");
+      row.append(capEl("strong", null, dimension ? `${dimension}：${finding.title || "（无标题）"}` : (finding.title || "（无标题）")));
       if (finding.comment) row.append(capEl("p", "owned-card-note", finding.comment));
       if (finding.anchor_warning) row.append(capEl("p", "owned-card-note owned-anchor-warning", finding.anchor_warning));
       if (finding.rule_link) {
@@ -700,6 +703,7 @@
       }
     };
     const fact = !!finding.fact_type, status = finding.status;
+    const ceLabel = finding.source_type === "ce_suggest";
     if (!fact && status !== "disputed") {
       // 观点类（对您的影响）无原文可核：入口是讨论，不是确认
       actions.append(toggleButton("讨论这个观点", "ask", "opinion:" + finding.finding_key, reviewId));
@@ -710,14 +714,16 @@
       }
     }
     if (fact && status !== "confirmed" && status !== "disputed") {
-      actions.append(actionButton("确认无误", "owned-btn owned-btn-primary", submit("confirmed")));
-      actions.append(actionButton("有异议", "owned-btn", submit("disputed")));
+      // 改档建议（P0-2b 老钱签认）：采纳/驳回，文案与普通确认区分来源
+      actions.append(actionButton(ceLabel ? "采纳建议（列入清单）" : "确认无误", "owned-btn owned-btn-primary", submit("confirmed")));
+      actions.append(actionButton(ceLabel ? "驳回建议" : "有异议", "owned-btn", submit("disputed")));
     } else if (status === "confirmed") {
-      actions.append(actionButton("有异议（撤回）", "owned-btn", submit("disputed")));
+      actions.append(actionButton(ceLabel ? "撤回采纳" : "有异议（撤回）", "owned-btn", submit("disputed")));
     } else if (status === "disputed") {
       // 事实类恢复确认（复活检查项）；观点类恢复已阅（不物化）
       const revive = fact || finding.materialized;
-      actions.append(actionButton(revive ? "恢复确认" : "恢复已阅", "owned-btn", submit(revive ? "confirmed" : "viewed")));
+      const reviveLabel = ceLabel ? "恢复建议" : (revive ? "恢复确认" : "恢复已阅");
+      actions.append(actionButton(reviveLabel, "owned-btn", submit(revive ? "confirmed" : "viewed")));
     } else if (!fact) {
       // 观点类：默认已阅，仅提供异议入口（观点不物化、不可改写）
       actions.append(actionButton("有异议", "owned-btn", submit("disputed")));
