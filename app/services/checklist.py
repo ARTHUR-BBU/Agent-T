@@ -835,7 +835,7 @@ def _quote_context_fields(text: str, evidence: dict[str, Any], window: int = 160
     hit_flat = text[evidence["start"]:evidence["end"]].replace("\n", " ")
     prefix = "…" if start > 0 else ""
     ctx = prefix + flat + ("…" if end < len(text) else "")
-    hit_offset = (evidence["start"] - start) + len(prefix)
+    hit_offset = (evidence["start"] - start)  # 不含前缀的字符偏移
     hit = hit_flat.strip()
     if not hit:
         return {}
@@ -843,6 +843,11 @@ def _quote_context_fields(text: str, evidence: dict[str, Any], window: int = 160
     # （(?:^|[。；，,;\n\r])）命中行首条款时证据段以 \n+缩进开头，不前移
     # 则前端守卫判否 → 静默丢高亮
     hit_offset += len(hit_flat) - len(hit_flat.lstrip())
+    # JS String.slice 按 UTF-16 码元计数、Python len 按码点计数——命中前含
+    # 非 BMP 字符（emoji 等）时两者错位（codex 机器人评审 P2，守卫只安全
+    # 回退不标错）。offset 直接以 UTF-16 码元数给出（含前缀省略号），前端
+    # slice 恒精确。
+    hit_offset = len((prefix + flat[:hit_offset]).encode("utf-16-le")) // 2
     return {"quote_context": ctx, "quote_hit": hit, "quote_hit_offset": hit_offset}
 
 
