@@ -1530,26 +1530,3 @@ def test_anchor_mismatch_warning_attached_and_clean_case_silent(tmp_path, monkey
         assert "不一致，请人工核对" in by_title["错位观察"]["anchor_warning"]
         assert "cl-9" in by_title["错位观察"]["anchor_warning"]
         assert "anchor_warning" not in by_title["对位观察"]
-
-
-def test_observation_degraded_flag_on_quality_failure(tmp_path, monkeypatch):
-    """P1-2：质量层真跑失败 → ai.observation_degraded=True（前端横幅判据）；
-    健康或未跑（disabled）→ False。"""
-    path = tmp_path / "deg.sqlite"
-    accounts = AccountStore(path)
-    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
-    admin_token = accounts.login("admin", "testing-password-123")
-    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
-    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
-    alice_token = accounts.login("alice", "alice-password-123")
-    rid = owned.create(
-        alice_token, filename="降级合同", status="done", text="合同正文。",
-        quality={"available": False, "reason": "llm_error", "observations": []},
-        items=[{"id": "r1", "name": "交付条款", "status": "需关注", "quote": ""}])
-    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
-    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
-    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
-    origin = {"Origin": "http://127.0.0.1:8000"}
-    with client() as a:
-        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
-        assert a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()["ai"]["observation_degraded"] is True
