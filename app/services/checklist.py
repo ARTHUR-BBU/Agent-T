@@ -550,6 +550,7 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
         raise ValueError("\n".join(problems))
     if "missing_clauses" in cfg:
         problems.extend(_missing_clause_problems(category, cfg["missing_clauses"]))
+        problems.extend(_missing_clause_segment_problems(category, cfg["missing_clauses"], cfg))
         if problems:
             raise ValueError("\n".join(problems))
     _validate_segment_mapping(cfg, category)
@@ -588,6 +589,29 @@ def _missing_clause_problems(category: str, specs: Any) -> list[str]:
             name = str(condition)
             if name not in _CONDITION_PREDICATES:
                 problems.append(f"{category}/{mc_id}: condition 判据 {name!r} 未注册（签认前不得启用）")
+    return problems
+
+
+def _missing_clause_segment_problems(category: str, specs: Any, cfg: dict) -> list[str]:
+    """mc segment 归属校验（老钱 38 条映射底稿 2026-12-22）：每条必须带
+    segment 且落在本品类评分卡段位枚举内——归属是法务语义判断，段位枚举
+    外的落点=扣分切闸后错段扣分，加载期即拦。"""
+    segments = {str(s.get("key")) for s in (cfg.get("scorecard") or {}).get("segments") or []
+                if isinstance(s, dict) and s.get("key")}
+    problems: list[str] = []
+    if not segments:
+        return [f"{category}: scorecard segments 缺失，无法核对 mc segment 归属"]
+    if not isinstance(specs, list):
+        return problems
+    for spec in specs:
+        if not isinstance(spec, dict):
+            continue
+        mc_id = str(spec.get("id") or "")
+        seg = spec.get("segment")
+        if seg is None:
+            problems.append(f"{category}/{mc_id}: 缺 segment 归属（老钱映射底稿）")
+        elif str(seg) not in segments:
+            problems.append(f"{category}/{mc_id}: segment {seg!r} 不在本品类段位枚举 {sorted(segments)}")
     return problems
 
 

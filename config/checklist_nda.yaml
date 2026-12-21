@@ -426,36 +426,42 @@ policies:
 # 已由既有规则覆盖，不在此重复落配；此处只落底稿新增缺口。
 missing_clauses:
   - id: nda-mc-01
+    segment: D
     name: 违约金基数锚定
     severity: 需关注
     keywords: [违约金基数, 拟达成合作金额, 按合作金额, 违约金按]
     harm: 「拟达成合作金额」谈判破裂时无书面依据，违约金形同虚设
     law_ref: 民法典第585条
   - id: nda-mc-04
+    segment: D
     name: 资料返还与销毁条款（含期限+销毁证明）
     severity: 需关注
     keywords: [返还并销毁, 返还+销毁, 销毁证明]
     harm: 终止后接收方继续持有全部保密资料，泄露风险无限期存续
     law_ref: 民法典第558条
   - id: nda-mc-05
+    segment: E
     name: 禁止反向工程与反馈成果归属
     severity: 需关注
     keywords: [反向工程, 反向编译, 反馈成果]
     harm: 反向编译无禁令、反馈成果权属扯皮
     law_ref: 反不正当竞争法第9条
   - id: nda-mc-08
+    segment: B
     name: 个人信息处理特别约定
     severity: 需关注
     keywords: [个人信息保护, 个人信息处理, 合法性基础]
     harm: 客户员工名单属个人信息，无合法性基础双方临行政风险
     law_ref: 个人信息保护法第13条
   - id: nda-mc-09
+    segment: G
     name: 通知送达条款
     severity: 需关注
     keywords: [书面通知, 送达地址, 通知送达]
     harm: 催告/返还/披露通知无据，解除与追责时点悬空
     law_ref: 民法典第565条
   - id: nda-mc-10
+    segment: A
     name: 义务主体传导（员工/关联方/分包方）
     severity: 需关注
     keywords: [同样适用于, 关联方, 员工]

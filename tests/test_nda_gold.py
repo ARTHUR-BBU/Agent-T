@@ -93,7 +93,8 @@ def test_nda_fixtures_exist_and_differ(public_text, gold_text, adv_text):
 
 def test_nda_checklist_twelve_items_and_names(public_text):
     result, by_id = _by_id(public_text)
-    ids = [i["id"] for i in result["items"]]
+    # P2-2：mc 注记附在结果尾部，钉单只对规则条目（tag_source 过滤）
+    ids = [i["id"] for i in result["items"] if i.get("tag_source") != "missing_clause"]
     if _candidate_check():
         assert ids[:len(EXPECTED_IDS)] == EXPECTED_IDS
     else:
