@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
   let session = null, generation = 0, selection = 0, categories = [], pending = null, busy = false, timer = null;
   let pendingAutoPanel = null;  // 确认后自动展开面板（老板拍板：AI 发现直达修改建议）
+  let activeCapSelector = null;  // 点击持久亮显的行选择器（老板反馈 2026-12-21 二轮）
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
   // 第二批能力写口（AI 发现人工决定/追问/修改建议）的页内状态：只存内存，
   // 随 clearPrivate/resetInteraction 整体清空（对话、草案、输入框一律不落浏览器存储）
@@ -478,6 +479,16 @@
       }
       box.append(card);
       sections.push({label: "合同条款目录", anchor: "#cap-index", children});
+    }
+    // 能力区条目卡片化（老板反馈 2026-12-21 二轮）：逐行编号供点击持久亮显
+    // 的选择器定位；重渲后旧编号失效→亮显静默复位（不误亮别的行）
+    let capSeq = 0;
+    for (const row of box.querySelectorAll(".owned-cap-row")) {
+      row.dataset.capId = String(capSeq++);
+    }
+    if (activeCapSelector) {
+      const active = document.querySelector(activeCapSelector);
+      if (active) active.classList.add("owned-cap-active"); else activeCapSelector = null;
     }
     renderToc(sections);
   }
@@ -1729,6 +1740,20 @@
     }
   }
   $("export-report").addEventListener("click", exportReport);
+  // 点击持久亮显（老板反馈 2026-12-21 二轮）：清单条目与能力区条目一次只亮
+  // 一条；点按钮等交互不拦截（亮显随冒泡设置，按钮动作照常）。
+  // 零动画纪律：亮显是静态轮廓切换，无 transition。
+  const highlightHandler = (event) => {
+    const row = event.target.closest(".owned-cap-row, .owned-item");
+    if (!row || !row.dataset.capId && !row.classList.contains("owned-item")) return;
+    document.querySelectorAll(".owned-cap-active").forEach((el) => el.classList.remove("owned-cap-active"));
+    row.classList.add("owned-cap-active");
+    activeCapSelector = row.classList.contains("owned-item")
+      ? '.owned-item[data-item-id="' + CSS.escape(String(row.dataset.itemId || "")) + '"]'
+      : '[data-cap-id="' + CSS.escape(String(row.dataset.capId)) + '"]';
+  };
+  $("capabilities").addEventListener("click", highlightHandler);
+  $("items").addEventListener("click", highlightHandler);
   function makePayload(snapshot, choice, token) {
     const form = new FormData();
     if (snapshot.file) form.append("file", snapshot.file); else form.append("pasted_text", snapshot.text);

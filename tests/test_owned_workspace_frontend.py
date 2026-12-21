@@ -879,6 +879,15 @@ def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
     # 侧栏 sticky：滚动右栏时左栏钉住（getComputedStyle 实测，不查样式表源码）
     assert page.evaluate(
         "() => getComputedStyle(document.querySelector('.owned-sidebar')).position") == "sticky"
+    # 二轮反馈：条目卡片化（独立边框圆角）+ 点击持久亮显（一次只亮一条）
+    assert page.evaluate(
+        "() => getComputedStyle(document.querySelector('#cap-impact .owned-cap-row')).borderRadius") != "0px"
+    row.locator("strong").click()
+    expect(row).to_have_class(re.compile(r"owned-cap-active"))
+    impact_row = page.locator('[data-finding-anchor="ko1"]')
+    impact_row.locator("strong").click()
+    expect(impact_row).to_have_class(re.compile(r"owned-cap-active"))
+    assert "owned-cap-active" not in (row.get_attribute("class") or ""), "亮显应随新点击移走"
 
 
 def test_capability_states_distinguish_checked_empty_from_not_run(desktop_page, base_url):  # noqa: F811
