@@ -832,10 +832,24 @@ _IMPACT_AI = {
          "status": "pending", "check_state": None, "question_id": None,
          "rule_link": "关联规则：交付条款", "rule_item_id": "rule-1",
          "materialized": False, "item_id": None},
+        {"finding_key": "kb1", "source_type": "blind_candidate", "fact_type": True,
+         "dimension": "", "title": "【评分卡点名】补盲候选：交付条款",
+         "comment": "规则未标需关注，模型提出候选风险。采纳后作为补充检查项列入清单；原条目档位不变。",
+         "quote": "唯一句子在此", "clause_id": "cl-1", "evidence": None,
+         "status": "pending", "check_state": None, "question_id": None,
+         "rule_link": "关联规则：交付条款", "rule_item_id": "rule-1",
+         "materialized": False, "item_id": None},
     ],
     "findings_state": None,
-    "blind": {"enabled": True, "skipped_reason": None, "state": "empty", "reason": None,
-              "skipped_messages": [], "candidates": []},
+    "blind": {"enabled": True, "skipped_reason": None, "state": "found", "reason": None,
+              "skipped_messages": [],
+              "candidates": [{"id": "rule-1", "name": "交付条款", "status": "需关注",
+                              "note": "规则未标需关注，模型提出候选风险", "quote": "唯一句子在此",
+                              "tag_source": "blind", "needs_confirm": True,
+                              "named_by_scorecard": True,
+                              "evidence": {"evidence_id": "ev-blind-9", "quote": "唯一句子在此",
+                                           "start": 8, "end": 14, "verification": "verified",
+                                           "parse_source": "blind"}}]},
     "quality": {"available": True, "reason": None, "state": "found",
                 "observations": [{"dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
                                   "quote": "唯一句子在此", "clause_id": None, "evidence": None}],
@@ -881,6 +895,13 @@ def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
     expect(ce_row).to_contain_text("改档建议")
     expect(ce_row.get_by_role("button", name="采纳建议（列入清单）")).to_be_visible()
     expect(ce_row.get_by_role("button", name="驳回建议")).to_be_visible()
+    # P1-1 补盲候选：琥珀候选卡+置顶标记+采纳/不采纳按钮；补盲卡索引跳转
+    bl_row = page.locator('[data-finding-anchor="kb1"]')
+    expect(bl_row).to_contain_text("补盲候选")
+    expect(bl_row).to_contain_text("【评分卡点名】")
+    expect(bl_row.get_by_role("button", name="采纳（列入清单）")).to_be_visible()
+    expect(bl_row.get_by_role("button", name="不采纳")).to_be_visible()
+    expect(page.locator("#cap-blind").get_by_role("button", name="去采纳 ↗")).to_be_visible()
     # ③ 统一发现卡已合并观察：AI 观察整卡撤除，同一观察全文只出现一次
     assert "一致性 / 完整性 / 影响" not in page.locator("#capabilities").inner_text()
     assert page.locator("#capabilities").inner_text().count("未见上限约定") == 1
