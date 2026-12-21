@@ -126,3 +126,18 @@ def test_run_checklist_items_carry_quote_context(result):
     for item in quoted:
         assert "quote_context" in item and "quote_hit" in item, item["id"]
         assert isinstance(item.get("quote_hit_offset"), int), item["id"]
+
+
+def test_quote_context_leading_whitespace_offset_shift():
+    """审计 P2-1 回归钉：锚点类命中段以行首 \\n+缩进开头时，strip 砍掉的
+    前导空白必须同步前移 offset——否则行首条款高亮静默丢失。"""
+    from app.services.checklist import _quote_context_fields
+    filler = "甲" * 200
+    hit = "乙方应于验收后七日内支付货款"
+    lead = "\n  "
+    text = filler + lead + hit + "。" + "乙" * 200
+    s0 = len(filler)
+    fields = _quote_context_fields(text, {"start": s0, "end": s0 + len(lead) + len(hit)})
+    ctx = fields["quote_context"]
+    off = fields["quote_hit_offset"]
+    assert ctx[off:off + len(hit)] == hit, "offset 必须精确落在 strip 后的命中段上"

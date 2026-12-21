@@ -839,6 +839,10 @@ def _quote_context_fields(text: str, evidence: dict[str, Any], window: int = 160
     hit = hit_flat.strip()
     if not hit:
         return {}
+    # strip 砍掉的前导空白必须同步前移 offset（审计 P2-1）：锚点类正则
+    # （(?:^|[。；，,;\n\r])）命中行首条款时证据段以 \n+缩进开头，不前移
+    # 则前端守卫判否 → 静默丢高亮
+    hit_offset += len(hit_flat) - len(hit_flat.lstrip())
     return {"quote_context": ctx, "quote_hit": hit, "quote_hit_offset": hit_offset}
 
 
