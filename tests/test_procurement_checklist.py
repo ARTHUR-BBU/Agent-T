@@ -161,3 +161,107 @@ def test_quote_context_offset_is_utf16_units():
     ctx = fields["quote_context"]
     off = fields["quote_hit_offset"]
     assert js_slice(ctx, off, off + js_len(fields["quote_hit"])) == fields["quote_hit"]
+
+
+# ---------- P0-1 存在性兜底（盲测整改 PRD，2026-12-21） ----------
+
+def test_existence_fallback_upgrades_miss_to_attention():
+    """盲测病灶变异用例：违约/解除/签署在原文俱在仍判「未找到」——配置了
+    existence_fallback 的条目，词表全未命中时全文检索兜底命中即升「需关注」
+    （带坐标引句，交人工复核；命中≠实质存在，绝不翻「通过」）。
+    三句都是刻意绕开 need_attention/pass 词表的写法（否则走不到兜底）。"""
+    text = (
+        "订购书\n"
+        "第一条 价款：合同总价人民币十万元，验收后一次付清。\n"
+        "双方就违约责任另行协商。\n"
+        "任一方有权解除本订购关系。\n"
+        "本订购书经双方签字盖章后生效。\n"
+    )
+    out = run_checklist(text, "procurement")
+    by = {it["id"]: it for it in out["items"]}
+    for iid in ("breach", "termination", "signature"):
+        assert by[iid]["status"] == "需关注", f"{iid} 不得再判未找到（盲测病灶）"
+        assert by[iid]["quote"], f"{iid} 兜底命中必须带坐标引句"
+
+
+def test_existence_fallback_hit_shape_and_no_hit_unchanged():
+    """兜底命中的形状钉：status=需关注、note 走 fallback note、quote/坐标来自
+    关键词命中处；未命中关键词时未找到行为与旧码逐字段一致（零变化）。"""
+    text = "订购书。双方约定另行协商解决方案。（本合同不含签署页示例）签署栏见附录。"
+    out = run_checklist(text, "procurement")
+    by = {it["id"]: it for it in out["items"]}
+    sig = by["signature"]
+    assert sig["status"] == "需关注"
+    assert "人工" in sig["note"] or "签署" in sig["note"]
+    assert sig["quote"] and "签署" in sig["quote"]
+    assert sig["hits"] == ["签署"]
+    assert isinstance(sig["evidence_start"], int) and sig["evidence_start"] < sig["evidence_end"]
+    # 未命中关键词：signature 在不含任何签署字样的文本里仍是未找到
+    bare = run_checklist("仅约定货物与价款。", "procurement")
+    bare_by = {it["id"]: it for it in bare["items"]}
+    assert bare_by["signature"]["status"] == "未找到"
+    assert bare_by["signature"]["quote"] == "" and bare_by["signature"]["hits"] == []
+
+
+def test_existence_fallback_validation_fail_closed():
+    """existence_fallback 结构坏=加载即报错（与 signal_gate 同制度）：
+    keywords 缺失/非数组/空串/超长都拦在 load 期，不静默失效。"""
+    from app.services.checklist import _validate_category_config
+
+    base = {"scorecard": {"segments": [{"key": "A", "items": ["x"]}]}}
+
+    def _cfg(fallback):
+        item = {"id": "x", "segment": "A", "name": "样例交付条款",
+                "rules": {"pass": [{"any_of": ["货款"]}]}}
+        if fallback is not None:
+            item["existence_fallback"] = fallback
+        return [item]
+
+    _validate_category_config("procurement", {**base, "items": _cfg({"keywords": ["签署"]})})
+    for bad in ("签署", {}, {"keywords": []}, {"keywords": ["ok", " "]},
+                {"keywords": ["x" * 65]}, {"keywords": ["ok"], "note": "n" * 201}):
+        with pytest.raises(ValueError):
+            _validate_category_config("procurement", {**base, "items": _cfg(bad)})
+
+
+def test_existence_fallback_missing_as_attention_untouched():
+    """missing_as=需关注 的条目不进兜底路径（幂等：状态同档且 note 走
+    missing_note 原口径，兜底 note 不覆写）。"""
+    import yaml
+    from app.services import checklist as cl
+
+    cfg = yaml.safe_load((ROOT / "config" / "checklist_procurement.yaml").read_text(encoding="utf-8"))
+    target = next(it for it in cfg["items"] if it["id"] == "signature")
+    target["missing_as"] = "需关注"
+    text = "仅约定货物与价款。签署栏见附录。"
+    out = cl.run_checklist(text, "procurement", configuration=cfg)
+    sig = next(it for it in out["items"] if it["id"] == "signature")
+    assert sig["status"] == "需关注"
+    assert sig["note"] == "未在合同中找到相关约定", "missing_as=需关注 的条目不得被兜底 note 覆写"
+
+
+# ---------- P0-3 目录行排除（盲测整改 PRD，2026-12-21） ----------
+
+def test_toc_line_occurrence_excluded_from_evidence():
+    """目录行不算证据（盲测五批实证「目录行当知产/签署证据」）：命中所在行
+    是「标题……页码」形态时该 occurrence 跳过（continue 不 break，同
+    pattern 后续正文命中照常取证）；只剩目录行命中时等同未命中。"""
+    from app.services import checklist as cl
+
+    cfg = {
+        "items": [{"id": "x", "segment": "A", "name": "样例交付条款",
+                   "rules": {"pass": [{"pattern": "交付"}]}}],
+        "scorecard": {"segments": [{"key": "A", "items": ["x"]}]},
+    }
+    # 目录行 + 正文都有命中：证据坐标必须落在正文（先跳目录行，continue 后
+    # 取正文首处；40 窗摘句跨行包含目录文本属正常，钉坐标不钉窗文本）
+    both = "第五条 样例交付……4\n货物交付后由订购方验收。\n"
+    out = cl.run_checklist(both, "procurement", configuration=cfg)
+    item = out["items"][0]
+    assert item["status"] == "通过"
+    body_start = both.index("货物交付")
+    assert item["evidence_start"] >= body_start, "证据坐标必须落在正文命中处，不得指向目录行"
+    # 只有目录行：等同未命中 → 未找到（旧行为会把目录行当证据判通过）
+    toc_only = "第五条 样例交付……4\n第六条 验收标准……5\n"
+    out2 = cl.run_checklist(toc_only, "procurement", configuration=cfg)
+    assert out2["items"][0]["status"] == "未找到"

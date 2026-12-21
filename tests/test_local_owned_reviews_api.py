@@ -1488,3 +1488,42 @@ def test_archived_view_applies_filter_before_limit_at_endpoint(tmp_path, monkeyp
         # codex P2：归档态必须随详情下发（否则重读后管理条按钮回退「归档」）
         assert a.get(f"{url}/{archived_ids[0]}", headers=ah).json()["archived"] is True
         assert a.get(f"{url}/{active[0]['id']}", headers=ah).json()["archived"] is False
+
+
+def test_anchor_mismatch_warning_attached_and_clean_case_silent(tmp_path, monkeypatch):
+    """盲测整改 P0-3：发现条目声明指向的条款与摘句实际定位条款不一致时，
+    详情随行下发 anchor_warning（只警告不改判，证据坐标不动）；一致或
+    无条款指向的条目零警告。同时覆盖 materialize 直通模型 clause_id 的
+    漏网面（读路径单点收口）。"""
+    path = tmp_path / "anchor.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice_token = accounts.login("alice", "alice-password-123")
+    clause_index = {"strategy": "paragraph", "count": 1,
+                    "clauses": [{"id": "cl-1", "heading": "第一条", "start": 0, "end": 21, "chars": 21}]}
+    rid = owned.create(
+        alice_token, filename="对位合同", status="done", text=_FULL_TEXT,
+        document_version="dv-a", completion="fully_complete",
+        items=[{"id": "rule-1", "name": "交付条款", "status": "需关注", "quote": "唯一句子在此"}],
+        quality={"available": True,
+                 "observations": [
+                     {"dimension": "consistency", "title": "错位观察", "comment": "指向与摘句不一致",
+                      "quote": "唯一句子在此", "clause_id": "cl-9", "evidence": None},
+                     {"dimension": "impact", "title": "对位观察", "comment": "指向一致",
+                      "quote": "唯一句子在此", "clause_id": "cl-1", "evidence": None}],
+                 "facts": [], "pending_questions": [], "disclaimer": None},
+        clause_index=clause_index)
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        ah = _capability_client_headers(a, "alice", "alice-password-123", origin)
+        findings = a.get(f"/api/local-accounts/contracts/{rid}", headers=ah).json()["ai"]["findings"]
+        by_title = {f["title"]: f for f in findings}
+        assert "不一致，请人工核对" in by_title["错位观察"]["anchor_warning"]
+        assert "cl-9" in by_title["错位观察"]["anchor_warning"]
+        assert "anchor_warning" not in by_title["对位观察"]

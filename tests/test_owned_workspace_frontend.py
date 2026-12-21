@@ -723,6 +723,7 @@ _AI_FULL = {
     "objections": {"available": True, "reason": None, "state": "found",
                    "objections": [{"item_id": "rule-1", "direction": "false_positive",
                                    "quote": "唯一句子在此", "counter_evidence": "存在豁免条款",
+                                   "counter_evidence_status": "present",
                                    "legal_reasoning": "规则未考虑豁免", "clause_id": None,
                                    "evidence": None}],
                    "disclaimer": "异议只是候选线索，不改变逐条核查结论。"},
@@ -793,9 +794,10 @@ def test_capability_cards_render_and_evidence_dialog_opens(desktop_page, base_ur
     assert "清单外疑点" in page.locator("#capabilities").inner_text()
     assert "合同金额 = 5 万元" in page.locator("#capabilities").inner_text()
     assert "参谋不是裁判" in page.locator("#capabilities").inner_text()
-    # 规则异议卡：原结论与模型反证同屏（首批验收实物②）
+    # 规则异议卡：原结论与模型反证同屏（首批验收实物②）+ 反证四态透出（P0-2a）
     assert "原规则结论：需关注" in page.locator("#capabilities").inner_text()
     assert "模型反证：存在豁免条款" in page.locator("#capabilities").inner_text()
+    assert "反证核查：反证原文已定位并存档" in page.locator("#capabilities").inner_text()
     # 核验卡 + 条款目录
     assert "金额是否含税" in page.locator("#capabilities").inner_text()
     assert "第一条" in page.locator("#capabilities").inner_text()
@@ -815,6 +817,7 @@ _IMPACT_AI = {
         {"finding_key": "kf1", "source_type": "observ", "fact_type": True,
          "dimension": "consistency", "title": "金额矛盾", "comment": "两处金额不一致",
          "quote": "唯一句子在此", "clause_id": None, "evidence": None,
+         "anchor_warning": "摘句定位在条款 第一条，与条目指向条款 cl-9 不一致，请人工核对证据是否错位",
          "status": "pending", "check_state": None, "question_id": "q1",
          "rule_link": None, "materialized": False, "item_id": None},
         {"finding_key": "ko1", "source_type": "observ", "fact_type": False,
@@ -852,6 +855,8 @@ def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
     # ② 拆卡：事实类在 AI 发现卡；观点类独立卡+作用说明
     fact_card = page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现")
     expect(fact_card).to_contain_text("金额矛盾")
+    # 盲测整改 P0-3：证据对位警告琥珀条随发现行呈现（只警告不改判）
+    expect(fact_card).to_contain_text("不一致，请人工核对")
     assert "违约金上限" not in fact_card.inner_text()
     impact = page.locator("#cap-impact")
     expect(impact).to_contain_text("违约金上限")
