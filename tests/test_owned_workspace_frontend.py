@@ -357,6 +357,34 @@ def test_empty_history_shows_friendly_hint(desktop_page, base_url):  # noqa: F81
     assert page.locator("#history .owned-history-item").count() == 0
 
 
+def test_item_quote_context_renders_highlighted_hit(desktop_page, base_url):  # noqa: F811
+    """宽窗上下文+命中段高亮（老板反馈 2026-12-19 摘录增强回归钉）：条目原文
+    呈现 quote_context，命中段按 quote_hit_offset 用 <mark class=owned-quote-hit>
+    加粗/下划线/底色呈现，不得靠 indexOf 猜位置。"""
+    page = desktop_page
+    ctx = "…" + "前文" * 40 + "保证金应在验收后七日内无息退还。" + "后文" * 40
+    hit = "保证金应在验收后七日内无息退还。"
+    off = 1 + 80  # 前缀省略号 1 位 + 前文 80 字（"前文"40 组）
+    detail_state = {"body": {"id": "r1", "filename": "合同甲.txt", "status": "done",
+                             "precheck": {"performed": False, "skip_reason": "disabled"},
+                             "items": [{"id": "dep", "name": "保证金条款", "status": "需关注",
+                                        "note": "需关注", "quote": "…证…",
+                                        "quote_context": ctx, "quote_hit": hit,
+                                        "quote_hit_offset": off}]}}
+    _terminal_session_stub(
+        page, rows=[{"id": "r1", "filename": "合同甲.txt", "status": "done"}], detail_state=detail_state)
+    _login_workspace(page, base_url)
+    row = page.locator('.owned-history-item[data-review-id="r1"]')
+    row.click()
+    page.locator("#detail:not(.hidden)").wait_for(timeout=15000)
+    mark = page.locator("#items .owned-quote-hit")
+    expect(mark).to_have_text(hit, timeout=15000)
+    quote_text = page.locator("#items .owned-card-quote").inner_text()
+    assert quote_text.startswith("原文：") and hit in quote_text
+    assert quote_text.index(hit) == len("原文：") + off, (
+        f"命中段位置必须与 quote_hit_offset 一致（期望 {len('原文：') + off}，实际 {quote_text.index(hit)}）")
+
+
 def test_new_review_click_always_gives_feedback(desktop_page, base_url):  # noqa: F811
     """空态点「新审查」也有回音（老板反馈 2026-12-19）：提示语落 #message
     且上传表单可见——不允许零可见变化的死点击。"""

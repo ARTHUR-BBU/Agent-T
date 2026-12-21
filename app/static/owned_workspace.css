@@ -33,6 +33,8 @@
 .owned-card-head { display:flex; align-items:center; gap:10px; }
 .owned-card-note { margin:8px 0 0; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
 .owned-card-quote { margin:10px 0 0; padding:8px 12px; border-left:3px solid var(--color-divider); background:#f7f8fa; color:var(--color-text-secondary); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
+/* 宽窗上下文里的命中段：加粗+下划线+底色（老板反馈 2026-12-19） */
+.owned-quote-hit { font-weight:700; text-decoration:underline; text-underline-offset:2px; background:#fff3bf; color:inherit; padding:0 1px; border-radius:2px; }
 /* FB-06：登录失败表单内联错误行（红字醒目；输入即清空） */
 .owned-login-error { margin:12px 0 0; padding:10px 12px; color:#9b2c25; background:#fbeeed; border-radius:8px; font-size:14px; font-weight:600; }
 .owned-actions { display:flex; flex-wrap:wrap; gap:10px; }.owned-content #message { color:#9b2c25; }
