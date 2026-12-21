@@ -1708,7 +1708,21 @@
           // P1-2 降级横幅（codex P2 移位）：置于详情头部（管理条上方），
           // 不随清单滚动沉底；仅终态终判
           const banner = $("degrade-banner");
-          if (banner) banner.classList.toggle("hidden", !(data.ai && data.ai.observation_degraded));
+          if (banner) {
+            const ai = data.ai || {};
+            if (ai.observation_degraded) {
+              banner.classList.remove("hidden", "owned-degrade-banner--partial");
+              banner.textContent = "本次审查 AI 观点层未完整产出（模型调用失败或解析失败），以下结果以规则底线检为准；建议稍后重新审查补全 AI 观察。";
+            } else if (ai.observation_partial_degraded) {
+              // 横幅分级（老钱聚焦令）：观察层健康但异议/核实单腿失败 → 黄横幅
+              banner.classList.add("owned-degrade-banner--partial");
+              banner.classList.remove("hidden");
+              banner.textContent = "部分 AI 模块本次未产出（异议或核实层失败），相关内容缺失；已产出的结果不受影响。";
+            } else {
+              banner.classList.add("hidden");
+              banner.classList.remove("owned-degrade-banner--partial");
+            }
+          }
           renderCapabilities(id, data, poll);
           if (pendingAutoMount) {  // codex P2：自动展开的消费晚于首次挂载，补挂一次
             pendingAutoMount = false;

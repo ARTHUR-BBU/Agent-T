@@ -74,6 +74,7 @@
 .owned-cap-row-ce { background: #fffaf0; border-color: #ecd9a8; }
 /* P1-2 观察层降级横幅：头部醒目，不做小字沉默降级 */
 .owned-degrade-banner { margin: 0 0 14px; padding: 12px 16px; color: #9b2c25; background: #fbeeed; border: 1px solid #e8b9b5; border-radius: 8px; font-weight: 600; font-size: 14px; }
+.owned-degrade-banner--partial { color: #8a6100; background: #fdf6e3; border-color: #e6cf8a; }
 .owned-cap-row strong { display: inline; }
 .owned-state-line { color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 6px; padding: 6px 10px; margin-top: 12px; font-size: 0.92em; }
 .owned-clause-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

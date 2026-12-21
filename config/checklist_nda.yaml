@@ -464,6 +464,6 @@ missing_clauses:
     segment: A
     name: 义务主体传导（员工/关联方/分包方）
     severity: 需关注
-    keywords: [同样适用于, 关联方, 员工]
+    keywords: [同样适用于员工, 员工同等保密义务, 关联方承担, 义务及于员工]
     harm: 员工泄密责任归属不清，义务无法传导实际行为人
     law_ref: 民法典第170条（类推）

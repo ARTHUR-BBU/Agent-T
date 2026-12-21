@@ -578,7 +578,7 @@ missing_clauses:
     segment: D
     name: 违约金上限与双向对等
     severity: 需关注
-    keywords: [违约金上限, 双方违约]
+    keywords: [违约金上限, 双方违约+违约责任, 双方违约+赔偿责任]  # 「双方违约」须与违约金/责任词同段共现（老钱终签建议：防别处字样误判已写）
     harm: 违约责任单向化、单边无上限（实测：食材采购第十四条全单向）；一方零责任结构建议升红线
     law_ref: 民法典第585条
     condition: proc_one_sided_liability
