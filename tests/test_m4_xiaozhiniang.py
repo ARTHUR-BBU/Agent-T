@@ -163,7 +163,7 @@ def test_xz2c_blind_candidates_stay_in_own_section():
         "needs_confirm": True, "named_by_scorecard": False,
     }]
     text = _doc_text(build_report_docx(row))
-    sec2 = text.index("二、需关注与未找到汇总")
+    sec2 = text.index("二、红线/需关注与未找到汇总")  # P2-2：标题扩红线（codex P1-06）
     sec3 = text.index("三、逐条明细")
     sec4 = text.index("五、模型补盲候选")  # 2c：四让位给「人工决定与确认」节
     assert "补盲独有风险点" not in text[sec2:sec3], "候选不得进规则汇总表"
