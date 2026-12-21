@@ -173,6 +173,13 @@ def _ai_view(data, statuses):
     return {
         "findings": findings,
         "findings_state": "failed" if findings is None else None,
+        # P1-2 降级横幅（盲测整改 PRD）：观察层（AI 观察/补盲）任一真跑失败 →
+        # 头部显式横幅「结果以规则底线检为准」，不做小字沉默降级
+        "observation_degraded": (
+            (_module_view(data, "quality", "observations",
+                          extra=("observations", "facts", "pending_questions", "disclaimer"))
+             .get("state") == "failed")
+            or (_blind_view(data).get("state") == "failed")),
         "blind": _blind_view(data),
         "quality": _module_view(data, "quality", "observations",
                                 extra=("observations", "facts", "pending_questions", "disclaimer")),

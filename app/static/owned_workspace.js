@@ -1705,6 +1705,10 @@
         autoExpand("rem", remActive);
         mountPanels(id);  // 重渲染后按内存里的展开态恢复面板（提问草稿随 askDrafts 回填）
         if (data.status === "done") {
+          // P1-2 降级横幅（codex P2 移位）：置于详情头部（管理条上方），
+          // 不随清单滚动沉底；仅终态终判
+          const banner = $("degrade-banner");
+          if (banner) banner.classList.toggle("hidden", !(data.ai && data.ai.observation_degraded));
           renderCapabilities(id, data, poll);
           if (pendingAutoMount) {  // codex P2：自动展开的消费晚于首次挂载，补挂一次
             pendingAutoMount = false;
