@@ -32,7 +32,8 @@ def test_missing_item_emitted_with_harm_and_law():
     items = _mc_items("第一条 租金与支付方式。（全文无备案表述）", cfg)
     hit = [i for i in items if i["id"] == "lease-mc-01"]
     assert len(hit) == 1
-    assert hit[0]["status"] == "需关注"
+    # 平台语义：缺失=未找到（severity 字段是扣分权重档，非显示档位）
+    assert hit[0]["status"] == "未找到"
     assert "无（原文无对应条款）" in hit[0]["note"]
     assert hit[0]["tag_source"] == "missing_clause"
     assert hit[0]["law_ref"]
@@ -106,8 +107,8 @@ def test_condition_not_firing_stays_attention():
     text += "但对隐蔽瑕疵应在发现之日起十日内提出。"
     items = _mc_items(text, cfg)
     hit = [i for i in items if i["id"] == "proc-mc-01"]
-    # 隐蔽瑕疵但书在场 → 条件不触发；关键词"异议期/验收程序"类未命中 → 出项需关注
-    assert hit[0]["status"] == "需关注"
+    # 隐蔽瑕疵但书在场 → 条件不触发；关键词未命中 → 出项按缺失=未找到
+    assert hit[0]["status"] == "未找到"
 
 
 # ---------- 条件式红线：命中分支（免责/无但书坏形态在场） ----------

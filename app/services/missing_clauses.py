@@ -24,6 +24,7 @@ from typing import Any, Optional
 from app.services.checklist import _is_toc_line_occurrence
 
 STATUS_ATTENTION = "需关注"
+STATUS_NOT_FOUND = "未找到"
 STATUS_REDLINE = "红线"
 STATUS_PASS = "通过"
 
@@ -168,22 +169,26 @@ def run_missing_clauses(text: str, config: dict[str, Any]) -> tuple[list[dict[st
                     "law_ref": str(spec.get("law_ref") or ""),
                 })
             continue
-        severity = str(spec.get("severity") or STATUS_ATTENTION)
         condition = spec.get("condition")
         note = "无（原文无对应条款）"
         harm = str(spec.get("harm") or "")
         if harm:
             note += f"；缺失危害：{harm}"
+        # 平台语义对齐（CI 小智娘误报预算抓出，2026-12-22）：缺失=「未找到」，
+        # 「需关注」=写了但弱。底稿 severity 字段保留为扣分权重档（归属表
+        # 切闸时用），不充当显示档位——否则无聊合同上 mc 全体冒充加严项，
+        # 击穿「正常合同 ≤3 需关注」误报预算不变式
+        status = STATUS_NOT_FOUND
         if condition:
             if _condition_hits(str(condition), text):
-                severity = STATUS_REDLINE
+                status = STATUS_REDLINE
                 note += "（条件触发成立，升红线待人工确认）"
             else:
                 note += "（条件未触发，按需关注提示）"
         items.append({
             "id": mc_id,
             "name": name,
-            "status": severity,
+            "status": status,
             "note": note,
             "quote": "",
             "hits": [],
