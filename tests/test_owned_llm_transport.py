@@ -270,3 +270,34 @@ def test_real_category_parser_records_business_failure(jobs, monkeypatch, tmp_pa
         row = conn.execute("SELECT outcome,business_outcome FROM owned_llm_attempts").fetchone()
         assert tuple(row) == ("success", "parse_failed")
     assert not shared.exists()
+
+
+def test_provider_whitelist_pins_zhipu_models():
+    """白名单精确钉（glm-5.3-flash 升级回归钉，老板拍板 2026-12-19）：zhipu
+    paas/coding 两路径接受 glm-5.2 与 glm-5.3-flash；未登记模型名与野域名
+    一律 OwnedTransportError——白名单是账户模式唯一越权调用防线。"""
+    for path in ("/api/paas/v4/chat/completions", "/api/coding/paas/v4/chat/completions"):
+        for model in ("glm-5.2", "glm-5.3-flash"):
+            assert owned_llm_transport._provider(
+                f"https://open.bigmodel.cn{path}", model, decision=False) == "zhipu"
+    with pytest.raises(owned_llm_transport.OwnedTransportError):
+        owned_llm_transport._provider(
+            "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions", "glm-5.3", decision=False)
+    with pytest.raises(owned_llm_transport.OwnedTransportError):
+        owned_llm_transport._provider(
+            "https://evil.example.com/v1/chat/completions", "glm-5.3-flash", decision=False)
+
+
+def test_provider_url_hygiene_gates_reject_malformed_targets():
+    """URL 卫生门禁形态钉（审计 P3-2）：query/fragment/非 443 端口/http 明文/
+    userinfo 各一——模型名再对，畸形目标一律 OwnedTransportError。"""
+    bad = [
+        "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions?track=1",
+        "https://open.bigmodel.cn/api/coding/paas/v4/chat/completions#frag",
+        "https://open.bigmodel.cn:8443/api/coding/paas/v4/chat/completions",
+        "http://open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+        "https://user@open.bigmodel.cn/api/coding/paas/v4/chat/completions",
+    ]
+    for url in bad:
+        with pytest.raises(owned_llm_transport.OwnedTransportError):
+            owned_llm_transport._provider(url, "glm-5.3-flash", decision=False)
