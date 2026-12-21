@@ -810,6 +810,86 @@ def test_capability_cards_render_and_evidence_dialog_opens(desktop_page, base_ur
     assert page.locator("#capabilities").inner_text().count("合同正文第一段") == 0
 
 
+_IMPACT_AI = {
+    "findings": [
+        {"finding_key": "kf1", "source_type": "observ", "fact_type": True,
+         "dimension": "consistency", "title": "金额矛盾", "comment": "两处金额不一致",
+         "quote": "唯一句子在此", "clause_id": None, "evidence": None,
+         "status": "pending", "check_state": None, "question_id": "q1",
+         "rule_link": None, "materialized": False, "item_id": None},
+        {"finding_key": "ko1", "source_type": "observ", "fact_type": False,
+         "dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
+         "quote": "", "clause_id": None, "evidence": None,
+         "status": "viewed", "check_state": None, "question_id": None,
+         "rule_link": None, "materialized": False, "item_id": None},
+    ],
+    "findings_state": None,
+    "blind": {"enabled": True, "skipped_reason": None, "state": "empty", "reason": None,
+              "skipped_messages": [], "candidates": []},
+    "quality": {"available": True, "reason": None, "state": "found",
+                "observations": [{"dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
+                                  "quote": "唯一句子在此", "clause_id": None, "evidence": None}],
+                "facts": [], "pending_questions": [], "disclaimer": None},
+    "objections": {"available": True, "reason": None, "state": "empty",
+                   "objections": [], "disclaimer": "异议只是候选线索。"},
+    "verify": {"available": True, "reason": None, "state": "found",
+               "questions": [{"id": "q1", "title": "金额是否含税", "status": "pending",
+                              "quote": "唯一句子在此", "evidence": None, "clause_id": None}],
+               "disclaimer": "核验只是线索。"},
+}
+
+
+def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
+    """老板反馈 2026-12-21 四问：①核验索引卡有「去确认 ↗」跳回可操作发现行；
+    ②观点类（对您的影响）独立分区+作用说明；③同一观察不再重复渲染两遍；
+    ④左栏「本页目录」树状定位+侧栏 sticky 固定。"""
+    page = desktop_page
+    detail = dict(_DETAIL_FULL)
+    detail["ai"] = _IMPACT_AI
+    _capability_workspace(page, base_url, {"r1": detail})
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    # ② 拆卡：事实类在 AI 发现卡；观点类独立卡+作用说明
+    fact_card = page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现")
+    expect(fact_card).to_contain_text("金额矛盾")
+    assert "违约金上限" not in fact_card.inner_text()
+    impact = page.locator("#cap-impact")
+    expect(impact).to_contain_text("违约金上限")
+    expect(impact).to_contain_text("没有逐字原文锚点")
+    expect(impact).to_contain_text("讨论这个观点")   # 观点类入口是讨论，不是确认
+    # ③ 统一发现卡已合并观察：AI 观察整卡撤除，同一观察全文只出现一次
+    assert "一致性 / 完整性 / 影响" not in page.locator("#capabilities").inner_text()
+    assert page.locator("#capabilities").inner_text().count("未见上限约定") == 1
+    # ① 核验索引卡：去确认 ↗ → 跳回发现行（owned-flash 轮廓闪烁）
+    row = page.locator('[data-finding-anchor="kf1"]')
+    page.locator("#cap-verify").get_by_role("button", name="去确认 ↗").click()
+    expect(row).to_have_class(re.compile(r"owned-flash"))
+    # ④ 左栏本页目录：分区齐全；点目录项同样闪烁定位
+    toc = page.locator("#detail-toc")
+    expect(toc).to_be_visible()
+    toc_text = toc.inner_text()
+    for section in ("清单逐条", "AI 发现", "对您的影响（观点）", "需要你确认", "合同条款目录"):
+        assert section in toc_text
+    assert "交付条款" in toc_text and "金额矛盾" in toc_text and "金额是否含税" in toc_text
+    toc.get_by_role("button", name="金额矛盾").click()
+    expect(row).to_have_class(re.compile(r"owned-flash"))
+    impact_card = page.locator("#cap-impact")
+    toc.get_by_role("button", name="对您的影响（观点）").click()
+    expect(impact_card).to_have_class(re.compile(r"owned-flash"))
+    # 侧栏 sticky：滚动右栏时左栏钉住（getComputedStyle 实测，不查样式表源码）
+    assert page.evaluate(
+        "() => getComputedStyle(document.querySelector('.owned-sidebar')).position") == "sticky"
+    # 二轮反馈：条目卡片化（独立边框圆角）+ 点击持久亮显（一次只亮一条）
+    assert page.evaluate(
+        "() => getComputedStyle(document.querySelector('#cap-impact .owned-cap-row')).borderRadius") != "0px"
+    row.locator("strong").click()
+    expect(row).to_have_class(re.compile(r"owned-cap-active"))
+    impact_row = page.locator('[data-finding-anchor="ko1"]')
+    impact_row.locator("strong").click()
+    expect(impact_row).to_have_class(re.compile(r"owned-cap-active"))
+    assert "owned-cap-active" not in (row.get_attribute("class") or ""), "亮显应随新点击移走"
+
+
 def test_capability_states_distinguish_checked_empty_from_not_run(desktop_page, base_url):  # noqa: F811
     """首批验收实物③失败对照：「AI 已检查、没有发现」与「AI 没有完成检查」必须可区分。"""
     page = desktop_page
@@ -1170,7 +1250,7 @@ def test_ai_finding_decisions_submit_status_and_refresh_cards(desktop_page, base
     for label in ("确认无误", "有异议"):
         expect(fact.get_by_role("button", name=label)).to_be_visible()
     assert fact.get_by_role("button", name="讨论这个观点").count() == 0   # 事实类：入口是确认
-    assert "以下包含 AI 的分析观点，仅供参考" in page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现").inner_text()
+    assert "以下发现带原文锚点，仅供参考" in page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现").inner_text()
 
     fact.get_by_role("button", name="确认无误").click()
     expect(fact.locator(".owned-badge")).to_have_text("已确认")
@@ -1241,6 +1321,57 @@ def test_ai_finding_late_decision_response_after_switch_is_dropped(desktop_page,
     assert "合同乙" in page.locator("#detail-title").inner_text()
     assert page.locator("#capabilities").get_attribute("data-guard") == "on", "迟到的决定响应不得重渲染当前页面"
     assert "付款周期缺失" not in page.locator("#capabilities").inner_text()
+    assert page.locator("#message").inner_text() == ""
+
+
+def test_confirm_suggestion_auto_expands_revision_panel(desktop_page, base_url):  # noqa: F811
+    """codex P2（2026-12-21 #186）：「确认并生成修改建议」成功后，pendingAutoPanel
+    的消费晚于 poll 的 mountPanels——补挂载旗标必须让修改建议面板真的出现
+    （旧码面板不出现，手动开关按钮还会先折叠掉隐形态）。"""
+    page = desktop_page
+    findings = [dict(_FINDING_OPINION)]
+    detail = _detail("直达合同", findings)
+    api = _InteractionApi({"r1": detail})
+    materialized = {"id": "ai-k2", "name": "【AI 发现】违约金上限", "status": "需关注",
+                    "note": "未见上限约定", "quote": "唯一句子在此", "tag_source": "ai_finding"}
+
+    def set_status(body):
+        finding = findings[0]
+        finding["status"] = body["status"]
+        if body["status"] == "confirmed" and not finding.get("materialized"):
+            finding.update(materialized=True, item_id=materialized["id"])
+            detail["items"].append(dict(materialized))
+        return {"ok": True, "finding_status": body["status"]}
+
+    api.replies["ai-finding/status"] = set_status
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    opinion = _finding_row(page, "违约金上限")
+    opinion.get_by_role("button", name="确认并生成修改建议").click()
+    card = _item_card(page, "ai-k2")
+    expect(card).to_contain_text("需关注")
+    expect(card.locator("[data-role='rev-panel']")).to_be_visible(), "确认后修改建议面板必须自动出现"
+
+
+def test_archive_late_response_after_switch_does_not_touch_new_review(desktop_page, base_url):  # noqa: F811
+    """codex P2（2026-12-21 #186）：归档在途切合同——A 的迟到归档结果不得
+    写到 B 的管理条（旧码用可变 currentReview，B 会误显示「取消归档」，
+    下一次点击误发恢复请求）；迟到提示也不落当前页。"""
+    page = desktop_page
+    api = _InteractionApi({"r1": _detail("合同甲", [dict(_FINDING_FACT)]),
+                           "r2": _detail("合同乙", [dict(_FINDING_OPINION)])})
+    api.replies["archive"] = {"ok": True, "archived": True}
+    api.hold = lambda method, path: method == "POST" and path.endswith("/archive")
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    expect(page.locator("#btn-archive")).to_have_text("归档")
+    page.click("#btn-archive")
+    _wait_held(page, api)
+    open_("r2", settle=False)
+    expect(_finding_row(page, "违约金上限")).to_be_visible()
+    _release(page, api.held, {"ok": True, "archived": True}, "/archive")
+    assert "合同乙" in page.locator("#detail-title").inner_text()
+    expect(page.locator("#btn-archive")).to_have_text("归档")
     assert page.locator("#message").inner_text() == ""
 
 

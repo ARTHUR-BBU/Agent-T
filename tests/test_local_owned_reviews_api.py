@@ -1445,3 +1445,46 @@ def test_ask_stale_flags_cleared_and_non_json_unusable(tmp_path, monkeypatch):
         thread = a.get(f"{url}/ask/thread", headers=ah).json()["turns"]
         turn2 = next(t for t in thread if t["request_id"] == "nj-1")
         assert turn2["state"] == "failed" and "未获得有效回答" in turn2["error"]
+
+
+def test_archived_view_applies_filter_before_limit_at_endpoint(tmp_path, monkeypatch):
+    """审计 P1-1（2026-12-21 假修复纠偏）：档案区线上路径是本端点的**内联
+    SQL**（OwnedReviewStore.list_reviews 无生产调用方）——归档过滤必须在
+    LIMIT 之前，否则「最新 limit 条全在工作区」的账号档案区看不到任何归档卷。"""
+    path = tmp_path / "isolated.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin_token = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin_token, "alice", "甲", "alice-password-123", "user")
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    alice_token = accounts.login("alice", "alice-password-123")
+    for i in range(55):
+        owned.create(alice_token, filename=f"act{i}.txt", status="done")
+    archived_ids = []
+    for i in range(3):
+        rid = owned.create(alice_token, filename=f"arc{i}.txt", status="done")
+        archived_ids.append(rid)
+    with accounts._connect() as conn, conn:
+        for i, rid in enumerate(archived_ids):
+            row = conn.execute("SELECT data FROM reviews WHERE id=?", (rid,)).fetchone()
+            data = json.loads(row[0])
+            data["archived"] = True
+            conn.execute("UPDATE reviews SET data=?, created_at=? WHERE id=?",
+                         (json.dumps(data, ensure_ascii=False), time.time() - 5000 - (2 - i), rid))
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
+    monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
+    origin = {"Origin": "http://127.0.0.1:8000"}
+    with client() as a:
+        r = a.post("/api/local-accounts/login", json={"username": "alice", "password": "alice-password-123"},
+                   headers=origin)
+        assert r.status_code == 200
+        ah = {"X-CSRF-Token": r.json()["csrf_token"]}
+        url = "/api/local-accounts/contracts"
+        archived = a.get(url + "?view=archived", headers=ah).json()["reviews"]
+        assert [row["id"] for row in archived] == list(reversed(archived_ids))
+        active = a.get(url + "?limit=50", headers=ah).json()["reviews"]
+        assert len(active) == 50 and all(row["id"] not in archived_ids for row in active)
+        # codex P2：归档态必须随详情下发（否则重读后管理条按钮回退「归档」）
+        assert a.get(f"{url}/{archived_ids[0]}", headers=ah).json()["archived"] is True
+        assert a.get(f"{url}/{active[0]['id']}", headers=ah).json()["archived"] is False

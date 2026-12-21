@@ -7,7 +7,9 @@
 .owned-header-identity { font-weight:600; white-space:nowrap; }
 .owned-header-identity .owned-role-badge { display:inline-block; margin-left:6px; padding:2px 9px; border-radius:999px; background:#e2efe9; color:#1b6559; font-size:12px; font-weight:600; }
 .owned-layout { display:grid; grid-template-columns:260px minmax(0,1fr); min-height:calc(100vh - 70px); }
-.owned-sidebar { padding:24px 18px; background:var(--color-surface); border-right:1px solid var(--color-divider); }
+/* 左栏固定（老板反馈 2026-12-21）：滚动右栏时侧栏钉在视口内不再被顶走；
+窄屏单列布局退回随流（sticky 只在双栏时有意义） */
+.owned-sidebar { padding:24px 18px; background:var(--color-surface); border-right:1px solid var(--color-divider); position:sticky; top:0; align-self:start; max-height:100vh; overflow-y:auto; }
 .owned-sidebar h2 { font-size:16px; }.owned-sidebar .primary { width:100%; }.owned-sidebar #identity { margin:20px 0 8px; }
 .owned-history-item { display:block; width:100%; text-align:left; padding:11px 10px; background:transparent; border:0; border-radius:8px; font:inherit; font-size:14px; cursor:pointer; overflow-wrap:anywhere; }
 .owned-history-item:hover,.owned-history-item[aria-current="true"] { background:#e8f1fb; color:#005bb5; }
@@ -44,14 +46,28 @@
 /* FB-06：登录失败表单内联错误行（红字醒目；输入即清空） */
 .owned-login-error { margin:12px 0 0; padding:10px 12px; color:#9b2c25; background:#fbeeed; border-radius:8px; font-size:14px; font-weight:600; }
 .owned-actions { display:flex; flex-wrap:wrap; gap:10px; }.owned-content #message { color:#9b2c25; }
-@media (max-width:700px) { .owned-layout { grid-template-columns:1fr; }.owned-sidebar { border-right:0; border-bottom:1px solid var(--color-divider); }.owned-header { flex-wrap:wrap; gap:10px; }.owned-fields { grid-template-columns:1fr; gap:0; } }
+@media (max-width:700px) { .owned-layout { grid-template-columns:1fr; }.owned-sidebar { border-right:0; border-bottom:1px solid var(--color-divider); position:static; max-height:none; overflow:visible; }.owned-header { flex-wrap:wrap; gap:10px; }.owned-fields { grid-template-columns:1fr; gap:0; } }
+
+/* ---------- 本页目录（老板反馈 2026-12-21）：右栏分块在左栏的树状定位 ----------
+零动画纪律：无 transition；跳转=瞬时滚动+owned-flash 轮廓闪烁（同既有 jumpButton） */
+.owned-toc { margin:14px 0 4px; padding:10px 12px; background:var(--color-aside-bg,#f5f7f6); border:1px solid var(--color-divider); border-radius:8px; }
+.owned-toc h3 { margin:0 0 6px; font-size:13px; color:var(--color-text-secondary); }
+.owned-toc-list { list-style:none; margin:0; padding:0; }
+.owned-toc-child { margin-left:14px; }
+.owned-toc-link { display:block; width:100%; text-align:left; padding:4px 6px; background:transparent; border:0; border-radius:6px; font:inherit; font-size:13px; color:var(--color-text-primary); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.owned-toc-section > .owned-toc-link { font-weight:600; }
+.owned-toc-link:hover { background:#e8f1fb; color:#005bb5; }
+/* 跳转落点：标题不贴视口上沿 */
+.owned-cap-card,.owned-item,.owned-report-banner { scroll-margin-top:14px; }
 
 /* ---------- 第一批能力读口（owned-full-capability）：AI 发现/补盲/观察/异议/核验卡 ---------- */
 .owned-cap-card { margin-top: 12px; }
 .owned-cap-card h3 { margin: 4px 0 8px; font-size: 1rem; }
-.owned-cap-row { padding: 8px 0; border-top: 1px solid #eee; display: block; }
-.owned-cap-row:first-of-type { border-top: none; }
+/* 能力区条目卡片化（老板反馈 2026-12-21 二轮）：每条独立卡，不再连排 */
+.owned-cap-row { display: block; padding: 10px 12px; border: 1px solid var(--color-divider); border-radius: 8px; margin: 8px 0; background: var(--color-surface, #fff); }
 .owned-cap-row .owned-badge { margin-right: 8px; }
+/* 点击持久亮显（区别于 owned-flash 的瞬时定位闪烁）：一次只亮一条 */
+.owned-cap-active { outline: 3px solid #176b5d; outline-offset: 1px; border-radius: 8px; }
 .owned-cap-row strong { display: inline; }
 .owned-state-line { color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 6px; padding: 6px 10px; margin-top: 12px; font-size: 0.92em; }
 .owned-clause-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

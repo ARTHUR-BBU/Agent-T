@@ -248,6 +248,27 @@ def test_short_quote_rejected(monkeypatch):
     assert out["objections"][0]["accepted"] is False
 
 
+def test_parse_tolerates_trailing_comma_but_not_bad_structure():
+    """glm-5.3-flash 间歇性输出带尾逗号的 JSON（2026-12-21 线上 parse_failed
+    诊断，老板实测合同两轮全败）：语法层修复后可解析；对象结构/类型不合格
+    仍拒收——只放宽语法层，不构成受理语义放宽。"""
+    raw = '{"objections": [{"item_id": "a", "direction": "omission",}],}'
+    assert objection_service._parse_objections(raw) == [{"item_id": "a", "direction": "omission"}]
+    # 围栏 + 尾逗号组合仍可解析
+    fenced = "```json\n{\"objections\": [{\"item_id\": \"b\",}],}\n```"
+    assert objection_service._parse_objections(fenced) == [{"item_id": "b"}]
+    # 结构/类型不合格与彻底非 JSON 仍拒
+    assert objection_service._parse_objections('{"objections": "x",}') is None
+    assert objection_service._parse_objections("根本不是 JSON") is None
+    assert objection_service._parse_objections("") is None
+    # 引号内的 ,} 原样保留（codex P2：字符串感知修复，不静默截改摘句内容）
+    tricky = '{"objections": [{"item_id": "a", "quote": "见第3,}条",}],}'
+    assert objection_service._parse_objections(tricky) == [{"item_id": "a", "quote": "见第3,}条"}]
+    escaped = '{"objections": [{"item_id": "b", "quote": "说 \\"好,}\\" 啊",}],}'
+    parsed_escaped = objection_service._parse_objections(escaped)
+    assert parsed_escaped is not None and parsed_escaped[0]["quote"] == '说 "好,}" 啊'
+
+
 def test_retry_still_dirty_fails_closed(monkeypatch):
     """重试后仍带禁语：整单软降级 parse_failed（防线对称，不给二轮洗白口）。"""
     _enable(monkeypatch)

@@ -259,15 +259,19 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50, vi
                     return {"reviews": [], "scope": "isolated_read_trial"}
                 raise HTTPException(404, "审查记录不存在")
             if review_id is None:
+                # 归档过滤必须在 SQL LIMIT 之前（审计 P1-1 假修复纠偏 2026-12-21）：
+                # 先 LIMIT 后 Python 过滤会让「最新 limit 条全在工作区」的账号
+                # 档案区看不到任何更老的归档卷（归档功能失明）。archived 是
+                # JSON 字段：COALESCE 兜底（无键=未归档）。
                 rows = conn.execute("SELECT id,created_at,data FROM reviews WHERE owner_user_id=? "
-                                    "AND (? IS NULL OR created_at>=?) ORDER BY created_at DESC,id DESC LIMIT ?",
-                                    (actor["id"], cutoff, cutoff, limit)).fetchall()
+                                    "AND (? IS NULL OR created_at>=?) "
+                                    "AND COALESCE(json_extract(data,'$.archived'),0) = ? "
+                                    "ORDER BY created_at DESC,id DESC LIMIT ?",
+                                    (actor["id"], cutoff, cutoff,
+                                     1 if view == "archived" else 0, limit)).fetchall()
                 result = []
                 for row in rows:
                     data = json.loads(row["data"])
-                    # 归档管理（老板反馈 2026-12-19）：active 隐藏归档、archived 只看归档
-                    if bool(data.get("archived")) != (view == "archived"):
-                        continue
                     result.append({"id": row["id"], "created_at": row["created_at"],
                                    **{key: data.get(key) for key in ("filename", "category", "category_label", "status")}})
                 return {"reviews": result, "scope": "isolated_read_trial"}
@@ -286,6 +290,9 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50, vi
                     "precheck": _precheck_view(data),
                     "stance_label": data.get("stance_label"),
                     "stance_declaration": data.get("stance_declaration"),
+                    # codex P2：归档态必须随详情下发——否则确认/异议触发重读后
+                    # 管理条按钮回退成「归档」，下一次点击误发重复归档而非恢复
+                    "archived": bool(data.get("archived")),
                     "clause_index": data.get("clause_index")
                     if isinstance(data.get("clause_index"), dict) else None,
                     "ai": _ai_view(data, statuses),
