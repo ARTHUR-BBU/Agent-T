@@ -668,6 +668,7 @@ def _chat_deepseek(
 def _chat_zhipu(
     api_key: str, system: str, user: str,
     timeout: float | None = None, purpose: str = "review",
+    thinking: dict | None = None,
 ) -> str:
     # glm-5.2 对大合同评分实测可超 90s（6000 字单轮已 31s，12000 字+清单提示更久），
     # 写死 90s 会把整个同步上传拖到超时降级（2026-09-07 线上事故）；
@@ -682,6 +683,7 @@ def _chat_zhipu(
         temperature=0.3,
         timeout=llm_timeout,
         fallback_reasoning=True,  # GLM 推理模型文本可能短暂落在 reasoning_content
+        thinking=thinking,
     )
 
 

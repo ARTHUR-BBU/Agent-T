@@ -46,6 +46,7 @@ def chat_completion(
     temperature: float,
     timeout: float,
     fallback_reasoning: bool = False,
+    thinking: "dict | None" = None,
 ) -> str:
     """OpenAI 兼容 chat/completions 单轮调用，返回 assistant 文本。
 
@@ -106,6 +107,11 @@ def chat_completion(
         "max_tokens": NODE_MAX_OUTPUT_TOKENS.get(
             llm_call_log.current_node() or "", DEFAULT_MAX_OUTPUT_TOKENS),
     }
+    if thinking is not None:
+        # P2-2 第五刀 A/B 门控（work-contract parse_failed ×3 根因：思考链烧穿
+        # 输出预算正文被掐）：OBJECTION_THINKING_DISABLED=1 时由调用方传
+        # {"type": "disabled"}；默认不传=供应商默认行为，零行为变化
+        payload["thinking"] = thinking
     try:
         with httpx.Client(timeout=timeout) as client:
             resp = client.post(url, headers=headers, json=payload)

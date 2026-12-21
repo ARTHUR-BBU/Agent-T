@@ -183,3 +183,29 @@ def test_normal_stop_stays_success() -> None:
     emitted, text = _run_success(resp)
     assert text == "{\"objections\":[]}"
     assert emitted[0].outcome == "success"
+
+
+def test_thinking_param_injected_into_payload() -> None:
+    """P2-2 第五刀 A/B 门控：thinking 参数透传进供应商 payload；None=不传键。"""
+    payloads: list = []
+
+    def fake_post(url, headers=None, json=None, **kw):
+        payloads.append(dict(json or {}))
+        resp = mock.Mock()
+        resp.status_code = 200
+        resp.json = lambda: {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                             "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        return resp
+
+    with mock.patch.object(llm_client.httpx, "Client") as fake:
+        fake.return_value.__enter__ = lambda s: s
+        fake.return_value.__exit__ = lambda s, *a: False
+        fake.return_value.post = fake_post
+        with llm_call_log.record_node("objection"):
+            llm_client.chat_completion(api_key="k", url="https://open.bigmodel.cn/v1", model="m",
+                                       system="s", user="u", temperature=0, timeout=5,
+                                       thinking={"type": "disabled"})
+        assert payloads[0].get("thinking") == {"type": "disabled"}
+        llm_client.chat_completion(api_key="k", url="https://open.bigmodel.cn/v1", model="m",
+                                   system="s", user="u", temperature=0, timeout=5)
+        assert "thinking" not in payloads[1]
