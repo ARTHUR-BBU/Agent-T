@@ -1485,3 +1485,6 @@ def test_archived_view_applies_filter_before_limit_at_endpoint(tmp_path, monkeyp
         assert [row["id"] for row in archived] == list(reversed(archived_ids))
         active = a.get(url + "?limit=50", headers=ah).json()["reviews"]
         assert len(active) == 50 and all(row["id"] not in archived_ids for row in active)
+        # codex P2：归档态必须随详情下发（否则重读后管理条按钮回退「归档」）
+        assert a.get(f"{url}/{archived_ids[0]}", headers=ah).json()["archived"] is True
+        assert a.get(f"{url}/{active[0]['id']}", headers=ah).json()["archived"] is False

@@ -290,6 +290,9 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50, vi
                     "precheck": _precheck_view(data),
                     "stance_label": data.get("stance_label"),
                     "stance_declaration": data.get("stance_declaration"),
+                    # codex P2：归档态必须随详情下发——否则确认/异议触发重读后
+                    # 管理条按钮回退成「归档」，下一次点击误发重复归档而非恢复
+                    "archived": bool(data.get("archived")),
                     "clause_index": data.get("clause_index")
                     if isinstance(data.get("clause_index"), dict) else None,
                     "ai": _ai_view(data, statuses),

@@ -1324,6 +1324,57 @@ def test_ai_finding_late_decision_response_after_switch_is_dropped(desktop_page,
     assert page.locator("#message").inner_text() == ""
 
 
+def test_confirm_suggestion_auto_expands_revision_panel(desktop_page, base_url):  # noqa: F811
+    """codex P2（2026-12-21 #186）：「确认并生成修改建议」成功后，pendingAutoPanel
+    的消费晚于 poll 的 mountPanels——补挂载旗标必须让修改建议面板真的出现
+    （旧码面板不出现，手动开关按钮还会先折叠掉隐形态）。"""
+    page = desktop_page
+    findings = [dict(_FINDING_OPINION)]
+    detail = _detail("直达合同", findings)
+    api = _InteractionApi({"r1": detail})
+    materialized = {"id": "ai-k2", "name": "【AI 发现】违约金上限", "status": "需关注",
+                    "note": "未见上限约定", "quote": "唯一句子在此", "tag_source": "ai_finding"}
+
+    def set_status(body):
+        finding = findings[0]
+        finding["status"] = body["status"]
+        if body["status"] == "confirmed" and not finding.get("materialized"):
+            finding.update(materialized=True, item_id=materialized["id"])
+            detail["items"].append(dict(materialized))
+        return {"ok": True, "finding_status": body["status"]}
+
+    api.replies["ai-finding/status"] = set_status
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    opinion = _finding_row(page, "违约金上限")
+    opinion.get_by_role("button", name="确认并生成修改建议").click()
+    card = _item_card(page, "ai-k2")
+    expect(card).to_contain_text("需关注")
+    expect(card.locator("[data-role='rev-panel']")).to_be_visible(), "确认后修改建议面板必须自动出现"
+
+
+def test_archive_late_response_after_switch_does_not_touch_new_review(desktop_page, base_url):  # noqa: F811
+    """codex P2（2026-12-21 #186）：归档在途切合同——A 的迟到归档结果不得
+    写到 B 的管理条（旧码用可变 currentReview，B 会误显示「取消归档」，
+    下一次点击误发恢复请求）；迟到提示也不落当前页。"""
+    page = desktop_page
+    api = _InteractionApi({"r1": _detail("合同甲", [dict(_FINDING_FACT)]),
+                           "r2": _detail("合同乙", [dict(_FINDING_OPINION)])})
+    api.replies["archive"] = {"ok": True, "archived": True}
+    api.hold = lambda method, path: method == "POST" and path.endswith("/archive")
+    open_ = _interaction_workspace(page, base_url, api)
+    open_()
+    expect(page.locator("#btn-archive")).to_have_text("归档")
+    page.click("#btn-archive")
+    _wait_held(page, api)
+    open_("r2", settle=False)
+    expect(_finding_row(page, "违约金上限")).to_be_visible()
+    _release(page, api.held, {"ok": True, "archived": True}, "/archive")
+    assert "合同乙" in page.locator("#detail-title").inner_text()
+    expect(page.locator("#btn-archive")).to_have_text("归档")
+    assert page.locator("#message").inner_text() == ""
+
+
 def test_ask_history_renders_and_each_send_uses_a_fresh_request_id(desktop_page, base_url):  # noqa: F811
     """追问：刷新后对话记录恢复（有历史的检查项自动展开）；四段式回答如实呈现（未核验
     摘要隐藏、改写稿只在核验通过时出现）；每次用户主动发送带新的 request_id 与 CSRF。"""

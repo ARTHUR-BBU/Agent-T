@@ -3,6 +3,7 @@
   const $ = (id) => document.getElementById(id);
   let session = null, generation = 0, selection = 0, categories = [], pending = null, busy = false, timer = null;
   let pendingAutoPanel = null;  // 确认后自动展开面板（老板拍板：AI 发现直达修改建议）
+  let pendingAutoMount = false; // 自动展开面板的补挂载旗标（codex P2：消费晚于 mountPanels）
   let activeCapSelector = null;  // 点击持久亮显的行选择器（老板反馈 2026-12-21 二轮）
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
   // 第二批能力写口（AI 发现人工决定/追问/修改建议）的页内状态：只存内存，
@@ -276,6 +277,10 @@
         expandedPanels.add(pendingAutoPanel.role + ":" + finding.item_id);
         collapsedPanels.delete(pendingAutoPanel.role + ":" + finding.item_id);
         pendingAutoPanel = null;
+        // codex P2：此处消费晚于 poll 里的 mountPanels()——挂补挂载旗标，
+        // poll 在 renderCapabilities 之后补一次 mountPanels，否则「确认并
+        // 生成修改建议」成功后面板不出现（手动开关还会先折叠隐形态）
+        pendingAutoMount = true;
       }
       if (finding.materialized) {
         const materialized = capEl("p", "owned-muted");
@@ -1488,12 +1493,16 @@
     finally { busy = false; }
   }
   async function archiveReview(id, archived) {
+    // codex P2：await 前拍快照——等待期间切到别的审查时，A 的归档结果不得
+    // 写到 B 的管理条上（迟到响应无副作用丢弃，只刷新列表）
+    const snap = takeSnap();
     try {
       await request(`/contracts/${encodeURIComponent(id)}/archive`, {method:"POST", body:{archived}});
+      if (!snapCurrent(snap)) { await loadHistory(); return; }
       notice(archived ? "已归档；在「已归档」里可以找回。" : "已恢复到列表。");
-      setManageBar(currentReview, true, archived);  // 就地更新按钮文案（归档↔取消归档）
+      setManageBar(id, true, archived);  // 就地更新按钮文案（归档↔取消归档）
       await loadHistory();
-    } catch (e) { error(e); }
+    } catch (e) { if (snapCurrent(snap)) error(e); }
   }
   // 删除确认弹窗（老板反馈 2026-12-19：window.confirm 换页面内 dialog）。
   let deleteTarget = null;
@@ -1663,6 +1672,10 @@
         mountPanels(id);  // 重渲染后按内存里的展开态恢复面板（提问草稿随 askDrafts 回填）
         if (data.status === "done") {
           renderCapabilities(id, data, poll);
+          if (pendingAutoMount) {  // codex P2：自动展开的消费晚于首次挂载，补挂一次
+            pendingAutoMount = false;
+            mountPanels(id);
+          }
           // 刷新恢复：对话记录 + 修改建议聚合状态（纯读；以服务端为准）
           await Promise.all([loadThread(id), loadRevisionStates(id)]);
         }

@@ -300,19 +300,55 @@ def _candidates_block(candidates: list[dict[str, Any]], text: str, clause_index:
     return "\n".join(lines)
 
 
+def _strip_trailing_commas(text: str) -> str:
+    """字符串感知的尾逗号修复（codex P2）：只删除**引号外**、后随 `}`/`]`
+    的逗号——引号内的 `,}` 序列（如证据摘句「见第3,}条」）原样保留，
+    不静默截改模型给出的原文内容。"""
+    out: list[str] = []
+    i, n = 0, len(text)
+    in_str = escape = False
+    while i < n:
+        ch = text[i]
+        if in_str:
+            out.append(ch)
+            if escape:
+                escape = False
+            elif ch == "\\":
+                escape = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            in_str = True
+            out.append(ch)
+            i += 1
+            continue
+        if ch == ",":
+            j = i + 1
+            while j < n and text[j] in " \t\r\n":
+                j += 1
+            if j < n and text[j] in "}]":
+                i += 1  # 尾逗号：丢弃不写入
+                continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
 def _loads_obj(text: str) -> Optional[Any]:
     """严格解析优先；失败做一次**尾逗号修复**后重试。
 
     背景（2026-12-21 线上 parse_failed 诊断）：glm-5.3-flash 间歇性输出带
     尾逗号的 JSON（`"item_id": "x",}`），严格 json.loads 两次都拒绝 → 整单
-    parse_failed。只放宽语法层这一处：对象结构、字段白名单与五要件受理
-    校验一律不变（不构成受理语义放宽）。"""
+    parse_failed。只放宽语法层这一处（引号外尾逗号）：对象结构、字段白
+    名单与五要件受理校验一律不变（不构成受理语义放宽）。"""
     try:
         return json.loads(text)
     except json.JSONDecodeError:
         pass
     try:
-        return json.loads(re.sub(r",\s*([}\]])", r"\1", text))
+        return json.loads(_strip_trailing_commas(text))
     except json.JSONDecodeError:
         return None
 
