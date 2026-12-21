@@ -930,3 +930,48 @@ def test_blind_candidate_with_verify_question_not_duplicated():
                                      "quote": "货物验收后七日内付款。", "clause_id": "", "status": "pending"}]}
     bl2 = [f for f in afs.review_findings(row2)["findings"] if f["source_type"] == "blind_candidate"]
     assert len(bl2) == 1 and "breach" in bl2[0]["rule_item_id"]
+
+
+# ---------- P0-2b 资格闸 drop 账本（闸门留痕，复判死因可观测） ----------
+
+def test_ce_gate_ledger_records_drops_by_gate():
+    """每道资格闸拒收都落 {item_id, gate, reason}；通过项不落账。"""
+    row = _ce_row_with(
+        _ce_obj("term", ce_status="missing"),   # status 闸（不落账：资格不足）
+        _ce_obj("term", start=0, end=14),       # same_clause 闸
+    )
+    out = afs.review_findings(row)
+    ledger = out.get("ce_gate_ledger")
+    assert isinstance(ledger, list)
+    # ce_status=missing 在 direction/status 闸就被弹（资格闸，不进账本）
+    gates = [e["gate"] for e in ledger]
+    assert gates == ["same_clause"]
+    entry = ledger[0]
+    assert entry["item_id"] == "term" and "cl-1" in entry["reason"]
+
+
+def test_ce_gate_ledger_ref_missing_recorded():
+    """票据闸拒收落账（ref_missing）——复核 C5 四条死因的观察面。"""
+    row = _ce_row_with(_ce_obj("term"))
+    for obj in row["objections"]["objections"]:
+        obj["counter_evidence_ref"] = None
+    out = afs.review_findings(row)
+    ledger = out["ce_gate_ledger"]
+    assert [e["gate"] for e in ledger] == ["ref_missing"]
+    assert ledger[0]["item_id"] == "term"
+
+
+def test_ce_gate_ledger_empty_when_candidate_passes():
+    """候选通过 → 账本为空；ce_suggest 卡照常产出。"""
+    out = afs.review_findings(_ce_row_with(_ce_obj("term")))
+    assert out["ce_gate_ledger"] == []
+    assert [f for f in out["findings"] if f["source_type"] == "ce_suggest"]
+
+
+def test_ce_gate_ledger_quality_degraded_recorded():
+    """观察层降级禁言也落账（gate=quality_degraded），禁言不再是无痕静默。"""
+    row = _ce_row_with(_ce_obj("term"))
+    row["quality"] = {"available": False, "reason": "parse_failed"}
+    out = afs.review_findings(row)
+    assert [e["gate"] for e in out["ce_gate_ledger"]] == ["quality_degraded"]
+    assert [f for f in out["findings"] if f["source_type"] == "ce_suggest"] == []
