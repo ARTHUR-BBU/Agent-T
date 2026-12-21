@@ -468,6 +468,19 @@ def run_checklist(text: str, category: str = "procurement", *,
     if cfg.get("missing_clauses"):
         from app.services.missing_clauses import run_missing_clauses
         mc_items, ledger = run_missing_clauses(text, cfg)
+        for it in mc_items:
+            q = it.get("quote")
+            if not q:
+                continue
+            # mc 红线触发原文同样挂宽窗三件套（codex P2-06 钉死的接线不变式：
+            # 凡有 quote 的条目必带 quote_context/quote_hit）
+            pos = text.find(q)
+            while pos >= 0 and _is_toc_line_occurrence(text, pos, pos + len(q)):
+                pos = text.find(q, pos + 1)
+            if pos >= 0:
+                it.update(_quote_context_fields(text, {"start": pos, "end": pos + len(q)}))
+                it["evidence_start"] = pos
+                it["evidence_end"] = pos + len(q)
         items_out.extend(mc_items)
     return {
         "category": cfg.get("category", category),
@@ -549,7 +562,8 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
     if problems:
         raise ValueError("\n".join(problems))
     if "missing_clauses" in cfg:
-        problems.extend(_missing_clause_problems(category, cfg["missing_clauses"]))
+        problems.extend(_missing_clause_problems(category, cfg["missing_clauses"],
+                                                 rule_ids=seen_ids))
         problems.extend(_missing_clause_segment_problems(category, cfg["missing_clauses"], cfg))
         if problems:
             raise ValueError("\n".join(problems))
@@ -557,9 +571,10 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
     _validate_rule_classes(category, cfg)
 
 
-def _missing_clause_problems(category: str, specs: Any) -> list[str]:
+def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[str]] = None) -> list[str]:
     """missing_clauses fail-closed 校验（P2-2，与 signal_gate 同制度）：
-    结构/枚举/keywords 纪律（≥4 字主短语必须存在）/condition 注册名核对。"""
+    结构/枚举/keywords 纪律/condition 注册名核对 + codex P2-05 整改
+    （非法元素、畸形 A+B、跨集合 ID 冲突在加载期拒绝）。"""
     from app.services.missing_clauses import _CONDITION_PREDICATES
     problems: list[str] = []
     if not isinstance(specs, list) or not specs:
@@ -570,20 +585,43 @@ def _missing_clause_problems(category: str, specs: Any) -> list[str]:
             problems.append(f"{category}: missing_clauses 含非对象条目")
             continue
         mc_id = str(spec.get("id") or "")
-        if not mc_id:
-            problems.append(f"{category}: missing_clauses 存在无 id 条目")
+        if not mc_id or not mc_id.strip():
+            problems.append(f"{category}: missing_clauses 存在无 id/空白 id 条目")
             continue
         if mc_id in seen:
             problems.append(f"{category}/{mc_id}: missing_clauses id 重复")
         seen.add(mc_id)
+        if rule_ids and mc_id in rule_ids:
+            problems.append(f"{category}/{mc_id}: mc id 与普通规则 id 冲突（同 id 后写覆盖先写）")
+        name = str(spec.get("name") or "")
+        if not name.strip():
+            problems.append(f"{category}/{mc_id}: name 必须为非空字符串")
         if str(spec.get("severity") or "") not in ("需关注", "红线"):
             problems.append(f"{category}/{mc_id}: severity 必须为 需关注|红线")
         keywords = spec.get("keywords")
         if not isinstance(keywords, list) or not keywords:
             problems.append(f"{category}/{mc_id}: keywords 必须为非空字符串数组")
             continue
-        if not any(isinstance(k, str) and len(k) >= 4 for k in keywords):
-            problems.append(f"{category}/{mc_id}: keywords 至少一个 ≥4 字主短语（裸泛词会把真缺失误判已写，老钱签认②）")
+        valid_ands: list[list[str]] = []
+        for k in keywords:
+            if not isinstance(k, str) or not k.strip():
+                problems.append(f"{category}/{mc_id}: keywords 含空/非字符串元素")
+                continue
+            if "+" in k:
+                parts = [p.strip() for p in k.split("+") if p.strip()]
+                if len(parts) < 2 or len(set(parts)) != len(parts):
+                    problems.append(
+                        f"{category}/{mc_id}: A+B 组合 {k!r} 非法（须 ≥2 个互不相同的非空组成词）")
+                else:
+                    valid_ands.append(parts)
+                continue
+            if len(k.strip()) < 4:
+                continue  # 辅助词单独不构成主匹配
+        has_phrase = any(
+            isinstance(k, str) and "+" not in k and len(k.strip()) >= 4 for k in keywords)
+        if not has_phrase and not valid_ands:
+            problems.append(f"{category}/{mc_id}: keywords 至少一个 ≥4 字主短语或合法 A+B 组合"
+                            "（裸泛词会把真缺失误判已写，老钱签认②）")
         condition = spec.get("condition")
         if condition is not None:
             name = str(condition)

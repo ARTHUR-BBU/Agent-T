@@ -209,8 +209,9 @@ def test_fake_quote_not_in_text_skipped(monkeypatch):
 def test_never_overwrite_rule_attention(monkeypatch):
     monkeypatch.setenv("BLIND_SPOT_ENABLED", "true")
     text, items = _rule_items()
+    # P2-7 严格口径：规则条目（非 mc）必须带 rule 来源
     att = next(i for i in items if i["status"] == "需关注"
-               and i.get("tag_source") != "missing_clause")  # P2-2：跳过 mc 注记
+               and i.get("tag_source") != "missing_clause")
     assert att.get("tag_source") == "rule"
     snippet = (att.get("quote") or text[:40]).strip() or text[10:40]
 
@@ -326,7 +327,10 @@ def test_pipeline_blind_off_identical_to_rules(monkeypatch):
     assert len(attention) >= 7
     for i in attention:
         # P2-2：mc 注记保留专属 missing_clause 标记（标注只补空不夺章）
-        assert i.get("tag_source") in ("rule", "missing_clause")
+        # P2-7 拆严：rule 项必 rule、mc 注记必 missing_clause（混标即回归）
+        expected = "missing_clause" if i.get("id", "").startswith(
+            ("lease-mc", "nda-mc", "proc-mc", "ts-mc")) else "rule"
+        assert i.get("tag_source") == expected
 
 
 def test_pipeline_mock_candidate(monkeypatch):

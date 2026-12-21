@@ -140,6 +140,7 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
     authorized_seen: set[tuple[str, str, str | None, str | None]] = set()
     for fname, category in manifest.items():
         mc_notes = 0
+        mc_states: dict[str, str] = {}
         if live_override is not None:
             now = live_override[fname]
             note = ""
@@ -151,8 +152,12 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
             # 随显性呈现 PR 走独立翻转验尸；规则条目照旧逐项等于快照零容忍
             now = {i["id"]: i["status"] for i in result["items"]
                    if i.get("tag_source") != "missing_clause"}
-            mc_notes = sum(1 for i in result["items"]
-                           if i.get("tag_source") == "missing_clause")
+            mc_items = [i for i in result["items"]
+                        if i.get("tag_source") == "missing_clause"]
+            mc_notes = len(mc_items)
+            # P2-7 整改：mc 只报数量锁不住「同数换行为」——按 ID+状态逐卷留账，
+            # 快照在册后对 mc 也零容忍（mc 行为回归在此独立把关）
+            mc_states = {i["id"]: i["status"] for i in mc_items}
             note = next((i.get("note") or "" for i in result["items"]
                          if i["id"] == "breach"), "")
         # 合同文件指纹（防语料漂移——快照针对的原文变了，快照对照即失效）
@@ -180,9 +185,27 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
             "diffs": {k: {"was": v[0], "now": v[1]} for k, v in diffs.items()},
             "extra_flips": extra,
             "mc_notes": mc_notes,
+            "mc_states": mc_states,
             "live": now,
             "breach_note": note,
         })
+
+    # mc 独立行为基线（codex P2-7）：快照在册→逐卷逐 ID 比对零容忍；
+    # 缺席→首跑写入留档。live_override（沙箱态/测试注入）不落账不比对
+    if live_override is None:
+        mc_snap_path = ROOT / "docs" / "m65" / "mc-snapshot.json"
+        mc_live = {r["file"]: r["mc_states"] for r in rows}
+        if mc_snap_path.exists():
+            mc_snap = json.loads(mc_snap_path.read_text(encoding="utf-8"))
+            mc_drift = [f for f in mc_live if mc_snap.get(f) != mc_live[f]]
+            if mc_drift:
+                print(f"🔴 mc 行为基线翻转（独立零容忍）: {mc_drift}")
+                return 1, {}
+        else:
+            mc_snap_path.write_text(
+                json.dumps(mc_live, ensure_ascii=False, indent=2), encoding="utf-8")
+            print(f"🟡 mc 行为基线首跑写入 {mc_snap_path.name}（{len(mc_live)} 卷）；"
+                  f"老钱追认后进入独立零容忍")
 
     # live 全量汇总（小智娘 P2-1 整改：只数「翻转行」会把未翻转的持续
     # 未找到漏计成假 0；live 状态按当前判定全量取）

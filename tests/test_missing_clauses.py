@@ -171,3 +171,152 @@ def test_missing_clause_items_do_not_trigger_naming_degrade():
     items = _mc_items("首部。当事人信息略。", cfg)  # 全部缺失 → 10 条出项
     final = {"summary": "大致尚可。", "segments": []}
     assert scorecard.naming_complete(final, items) is True
+
+
+# ---------- codex 审查反例固化（P1-01~P2-07，2026-12-22 第三轮） ----------
+
+def test_p1_01_aux_cannot_self_cooccur():
+    """P1-01：裸辅助词不得与自己共现证明已写——仅设质保金 → 未找到。"""
+    cfg = _cfg("procurement")
+    items, ledger = run_missing_clauses("仅设质保金。", cfg)
+    assert [i for i in items if i["id"] == "proc-mc-03"]
+    assert not [row for row in ledger if row["id"] == "proc-mc-03"]
+
+
+def test_p1_01_qualified_hits_still_work():
+    """P1-01 验收：质保金与比例/返还同段 → 命中。"""
+    cfg = _cfg("procurement")
+    _items, ledger = run_missing_clauses("第三条 质保金按合同价 5% 比例预留。", cfg)
+    assert [row for row in ledger if row["id"] == "proc-mc-03"]
+
+
+def test_p1_02_and_group_toc_not_a_hit():
+    """P1-02A：目录行不得让 A+B 判已写。"""
+    cfg = _cfg("nda")
+    text = "目录\n第一条 返还与销毁 ........ 5\n\n正文\n"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_p1_02_toc_butshu_cannot_suppress_redline():
+    """P1-02B：目录里的「隐蔽瑕疵」不是但书，不得压掉正文红线。"""
+    cfg = _cfg("procurement")
+    text = "视为验收合格。\n隐蔽瑕疵 ........ 5\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_p2_01_and_evidence_line_is_real_line():
+    """P2-01：A+B 证据行号=命中段行号，不是全文首现。"""
+    cfg = _cfg("nda")
+    text = "返还押金。\n返还资料并销毁副本。\n"
+    _items, ledger = run_missing_clauses(text, cfg)
+    led = [row for row in ledger if row["id"] == "nda-mc-04"]
+    assert led and led[0]["line"] == 2
+
+
+def test_p2_02_arabic_numbering_segments():
+    """P2-02：第1条/第2条阿拉伯编号须成段界——跨条共现不得成立。"""
+    cfg = _cfg("nda")
+    text = "第1条 返还押金。第2条 销毁垃圾。\n"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_p1_03_air_quality_unrelated_waiver_not_redline():
+    """P1-03A：无关条款的「不承担水费」不得触发空气质量红线。"""
+    cfg = _cfg("lease")
+    text = "空气质量达标。\n乙方不承担水费。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-06"]
+    # 空气质量主题已写（关键词命中）→ 本就不出项；无关免责不得把它拉成红线
+    assert not [i for i in hit if i["status"] == "红线"]
+
+
+def test_p1_03_air_quality_same_segment_waiver_is_redline():
+    """P1-03 验收：同段免责仍然升红线。"""
+    cfg = _cfg("lease")
+    text = "房屋空气质量问题甲方不承担责任。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-06"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_p1_03_unrelated_penalty_cannot_suppress_confidential_redline():
+    """P1-03B：无关的「逾期支付违约金」不得抵消保密存续红线。"""
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n逾期支付违约金。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-04"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_p1_03_office_desk_not_ip_redline():
+    """P1-03C：「办公桌归乙方所有」不是技术成果归属，不得升红线。"""
+    cfg = _cfg("technical_service")
+    text = "办公桌归乙方所有。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-02"]
+    assert hit and hit[0]["status"] == "未找到"
+
+
+def test_p1_04_one_sided_liability_detected():
+    """P1-04A：乙方单向担责 ×3 → proc-mc-08 升红线。"""
+    cfg = _cfg("procurement")
+    text = "乙方违约向甲方支付违约金。" * 3
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_p1_04_normal_payment_not_redline():
+    """P1-04B：普通付款（无违约语义）不得触发单向责任红线。"""
+    cfg = _cfg("procurement")
+    text = "乙方向甲方支付货款。" * 3
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "未找到"
+
+
+def test_p2_03_redline_carries_trigger_quote():
+    """P2-03：红线项必须携带触发原文（用户能核实警报依据）。"""
+    cfg = _cfg("procurement")
+    text = "验收程序如下。\n逾期视为验收合格。\n"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert hit and hit[0]["status"] == "红线"
+    assert hit[0]["quote"], "红线项 quote 为空=警报无依据"
+
+
+def test_p2_04_note_matches_status_when_condition_idle():
+    """P2-04：未找到态的说明不得残留「按需关注提示」。"""
+    cfg = _cfg("lease")
+    items = _mc_items("甲乙双方经协商一致达成如下协议。", cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-06"]
+    assert hit and hit[0]["status"] == "未找到"
+    assert "按需关注提示" not in hit[0]["note"]
+
+
+def test_p2_05_invalid_and_group_rejected_at_load():
+    """P2-05：A+/A+A 畸形组合与跨集合 id 冲突加载即拦。"""
+    from app.services.checklist import _missing_clause_problems
+    base = {"id": "x", "name": "n", "severity": "需关注",
+            "keywords": ["违约金条款"], "harm": "", "law_ref": ""}
+    problems = _missing_clause_problems("cat", [
+        {**base, "id": "mc-a", "keywords": ["违约金+"]},
+        {**base, "id": "mc-b", "keywords": ["违约金+违约金"]},
+        {**base, "id": "mc-c", "keywords": ["登记备案", None]},
+        {**base, "id": "mc-d", "keywords": ["    "]},
+    ], rule_ids={"subject"})
+    joined = "\n".join(problems)
+    assert "mc-a" in joined and "mc-b" in joined
+    assert "mc-c" in joined and "mc-d" in joined
+
+
+def test_p2_05_mc_id_colliding_with_rule_id_rejected():
+    from app.services.checklist import _missing_clause_problems
+    spec = {"id": "subject", "name": "n", "severity": "需关注",
+            "keywords": ["主体资格条款"], "harm": "", "law_ref": ""}
+    problems = _missing_clause_problems("cat", [spec], rule_ids={"subject"})
+    assert any("冲突" in p for p in problems)

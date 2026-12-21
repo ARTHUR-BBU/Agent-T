@@ -543,7 +543,7 @@ missing_clauses:
     segment: C
     name: 质保金留存（比例+返还时限+逾期责任）
     severity: 需关注
-    keywords: [质保金+比例, 质保金+返还, 质保金+预留, 质保金]
+    keywords: [质保金+比例, 质保金+返还, 质保金+预留]
     harm: 质保期问题无可扣划担保，只写"质保金"无比例与返还时限同属空转
     law_ref: 《保障中小企业款项支付条例》第9-11条
   - id: proc-mc-04

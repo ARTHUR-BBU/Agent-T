@@ -11,6 +11,14 @@
       },
       "extra_flips": {},
       "mc_notes": 6,
+      "mc_states": {
+        "proc-mc-01": "红线",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -38,6 +46,17 @@
       },
       "extra_flips": {},
       "mc_notes": 9,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-07": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到",
+        "proc-mc-10": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -69,6 +88,14 @@
       },
       "extra_flips": {},
       "mc_notes": 6,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -96,6 +123,17 @@
       },
       "extra_flips": {},
       "mc_notes": 9,
+      "mc_states": {
+        "lease-mc-02": "未找到",
+        "lease-mc-03": "未找到",
+        "lease-mc-04": "未找到",
+        "lease-mc-05": "未找到",
+        "lease-mc-06": "未找到",
+        "lease-mc-07": "未找到",
+        "lease-mc-08": "未找到",
+        "lease-mc-10": "未找到",
+        "lease-mc-12": "未找到"
+      },
       "live": {
         "subject": "通过",
         "lessor_title": "通过",
@@ -126,6 +164,19 @@
       },
       "extra_flips": {},
       "mc_notes": 11,
+      "mc_states": {
+        "lease-mc-01": "未找到",
+        "lease-mc-02": "未找到",
+        "lease-mc-03": "未找到",
+        "lease-mc-05": "未找到",
+        "lease-mc-06": "未找到",
+        "lease-mc-07": "未找到",
+        "lease-mc-08": "未找到",
+        "lease-mc-09": "未找到",
+        "lease-mc-10": "未找到",
+        "lease-mc-11": "未找到",
+        "lease-mc-12": "未找到"
+      },
       "live": {
         "subject": "通过",
         "lessor_title": "通过",
@@ -151,6 +202,13 @@
       "diffs": {},
       "extra_flips": {},
       "mc_notes": 5,
+      "mc_states": {
+        "nda-mc-01": "未找到",
+        "nda-mc-04": "未找到",
+        "nda-mc-05": "未找到",
+        "nda-mc-08": "未找到",
+        "nda-mc-10": "未找到"
+      },
       "live": {
         "subject": "通过",
         "confidentiality_scope": "通过",
@@ -173,6 +231,12 @@
       "diffs": {},
       "extra_flips": {},
       "mc_notes": 4,
+      "mc_states": {
+        "nda-mc-01": "未找到",
+        "nda-mc-05": "未找到",
+        "nda-mc-08": "未找到",
+        "nda-mc-10": "未找到"
+      },
       "live": {
         "subject": "通过",
         "confidentiality_scope": "通过",
@@ -200,6 +264,16 @@
       },
       "extra_flips": {},
       "mc_notes": 8,
+      "mc_states": {
+        "proc-mc-01": "红线",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -220,17 +294,29 @@
       "file": "cement-sale-gf-2008.docx",
       "category": "procurement",
       "diffs": {
-        "breach": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         },
-        "signature": {
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         }
       },
       "extra_flips": {},
       "mc_notes": 10,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-07": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到",
+        "proc-mc-10": "未找到"
+      },
       "live": {
         "subject": "未找到",
         "subject_matter": "未找到",
@@ -258,6 +344,16 @@
       },
       "extra_flips": {},
       "mc_notes": 8,
+      "mc_states": {
+        "proc-mc-01": "红线",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -285,6 +381,13 @@
       },
       "extra_flips": {},
       "mc_notes": 5,
+      "mc_states": {
+        "proc-mc-01": "红线",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -316,6 +419,13 @@
       },
       "extra_flips": {},
       "mc_notes": 5,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -336,13 +446,13 @@
       "file": "raw-milk-purchase-2016.docx",
       "category": "procurement",
       "diffs": {
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
         "termination": {
           "was": "未找到",
           "now": "需关注"
+        },
+        "term": {
+          "was": "通过",
+          "now": "未找到"
         },
         "subject_matter": {
           "was": "未找到",
@@ -351,6 +461,16 @@
       },
       "extra_flips": {},
       "mc_notes": 8,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -378,6 +498,16 @@
       },
       "extra_flips": {},
       "mc_notes": 8,
+      "mc_states": {
+        "lease-mc-02": "未找到",
+        "lease-mc-03": "未找到",
+        "lease-mc-04": "未找到",
+        "lease-mc-05": "未找到",
+        "lease-mc-06": "未找到",
+        "lease-mc-08": "未找到",
+        "lease-mc-10": "未找到",
+        "lease-mc-12": "未找到"
+      },
       "live": {
         "subject": "通过",
         "lessor_title": "通过",
@@ -408,6 +538,18 @@
       },
       "extra_flips": {},
       "mc_notes": 10,
+      "mc_states": {
+        "lease-mc-02": "未找到",
+        "lease-mc-03": "未找到",
+        "lease-mc-04": "未找到",
+        "lease-mc-05": "未找到",
+        "lease-mc-06": "未找到",
+        "lease-mc-07": "未找到",
+        "lease-mc-08": "未找到",
+        "lease-mc-09": "未找到",
+        "lease-mc-10": "未找到",
+        "lease-mc-12": "未找到"
+      },
       "live": {
         "subject": "通过",
         "lessor_title": "需关注",
@@ -438,6 +580,15 @@
       },
       "extra_flips": {},
       "mc_notes": 7,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "未找到",
@@ -458,17 +609,13 @@
       "file": "work-contract-gf-2000.docx",
       "category": "procurement",
       "diffs": {
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
         "termination": {
           "was": "未找到",
           "now": "需关注"
         },
-        "breach": {
-          "was": "未找到",
-          "now": "需关注"
+        "term": {
+          "was": "通过",
+          "now": "未找到"
         },
         "signature": {
           "was": "未找到",
@@ -477,10 +624,25 @@
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
+        },
+        "breach": {
+          "was": "未找到",
+          "now": "需关注"
         }
       },
       "extra_flips": {},
       "mc_notes": 9,
+      "mc_states": {
+        "proc-mc-01": "未找到",
+        "proc-mc-02": "未找到",
+        "proc-mc-03": "未找到",
+        "proc-mc-04": "未找到",
+        "proc-mc-05": "未找到",
+        "proc-mc-06": "未找到",
+        "proc-mc-07": "未找到",
+        "proc-mc-08": "未找到",
+        "proc-mc-09": "未找到"
+      },
       "live": {
         "subject": "通过",
         "subject_matter": "通过",

@@ -794,7 +794,9 @@ def test_demo_file_upload_items_with_valid_synthetic_scorecard(
     by_id = {it.get("id"): it for it in detail_data.get("items") or []}
     # 候选回归沙箱内活配置=被测候选：条目数只钉基线下界（同 #items 行断言）
     # P2-2：12 规则条目 + 8 mc 注记（缺失=未找到）；规则条目口径过滤 mc
-    assert len(by_id) >= 12 if candidate_check() else         len([i for i in by_id.values() if i.get("tag_source") != "missing_clause"]) == 12, (
+    # P2-7：候选/非候选两分支同口径排除 mc 后钉规则条目数
+    _rule_n = len([i for i in by_id.values() if i.get("tag_source") != "missing_clause"])
+    assert _rule_n >= 12 if candidate_check() else _rule_n == 12, (
         f"审查条目应为 12 规则项+mc 注记：{sorted(by_id)}")
     payment = by_id.get("payment") or {}
     assert payment.get("status") == "需关注", f"payment 档位错误：{payment}"

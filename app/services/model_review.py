@@ -64,6 +64,12 @@ def run_model_review(
         raise OwnedTransportError("账户模型模式不允许自定义发送器")
     blind_on = blind_spot.is_blind_spot_enabled()
 
+    # P1-07 过渡期评分隔离（codex 2026-12-22）：mc 注记只进展示/报告，
+    # 不进模型评分输入（提示词要求「存在未找到的段落不得给满分」——过渡期
+    # 暂不计分的维度提前进 prompt=评分污染）。切换启用 mc segment 扣分时
+    # 由 cfg missing_clauses_scoring 开关统一放开，不许依赖"碰巧无 segment"
+    scoring_items = [i for i in items if i.get("tag_source") != "missing_clause"]
+
     result: dict[str, Any] = {
         "scorecard": scorecard.unavailable("not_attempted"),
         "blind_candidates": [],
@@ -98,7 +104,7 @@ def run_model_review(
     segmented = len(text or "") > scorecard.MAX_CONTRACT_CHARS
     if segmented:
         observations, map_gap_ids, chunks_ok, chunks_total, coverage = _run_map_pass(
-            text or "", items, policies or [], clause_index,
+            text or "", scoring_items, policies or [], clause_index,
             deepseek, zhipu, xai, chat_fn, map_chat_fn, budget,
         )
         if chunks_ok == 0:
@@ -124,11 +130,11 @@ def run_model_review(
     if segmented:
         system = scorecard.build_system_prompt(segments, policies or [])
         user = scorecard.build_reduce_user_prompt(
-            items, scorecard.format_observations(observations)
+            scoring_items, scorecard.format_observations(observations)
         )
     else:
         system = scorecard.build_system_prompt(segments, policies or [])
-        user = scorecard.build_user_prompt(text or "", items)
+        user = scorecard.build_user_prompt(text or "", scoring_items)
 
     # 预算检查点（阶段 0.5）：调用前扣减，耗尽走软降级（同 llm_error 形态，
     # 不硬失败）。重试前同样检查——「第 1 次成功、重试时预算尽」也正确降级
@@ -175,12 +181,12 @@ def run_model_review(
 
     # F03：坏类型不得抛穿整次审查；受控降级，规则结果保留在 pipeline state
     try:
-        final = scorecard.postprocess(payload, items, segments)
+        final = scorecard.postprocess(payload, scoring_items, segments)
     except (TypeError, ValueError, OverflowError, AttributeError):
         logger.exception("Model-review postprocess failed on malformed payload")
         result["scorecard"] = scorecard.unavailable(Reason.INCOMPLETE_MODEL_OUTPUT.value)
         return result
-    if degraded or not scorecard.naming_complete(final, items):
+    if degraded or not scorecard.naming_complete(final, scoring_items):
         final = scorecard.degrade_to_score_only(final)
         if final.get("incomplete"):
             final["reason"] = final.get("reason") or "incomplete_model_output"

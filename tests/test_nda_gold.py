@@ -149,8 +149,9 @@ def test_public_template_passes_where_appropriate(public_text):
 def test_red_lines_need_attention_on_risk_fixtures(path: Path):
     text = path.read_text(encoding="utf-8")
     result, by_id = _by_id(text)
-    assert len(result["items"]) >= 12 if _candidate_check() else \
-    len([i for i in result["items"] if i.get("tag_source") != "missing_clause"]) == 12
+    # P2-7：两分支同口径排除 mc 后钉规则条目数
+    _rule_n = len([i for i in result["items"] if i.get("tag_source") != "missing_clause"])
+    assert _rule_n >= 12 if _candidate_check() else _rule_n == 12
     for iid in RED_LINE_IDS:
         item = by_id[iid]
         assert item["status"] == STATUS_ATTENTION, (
@@ -225,8 +226,8 @@ def test_pipeline_nda_gold_risks():
     out = run_review("nda_gold_risks.txt", raw, "nda")
     assert not out.get("error")
     by = {i["id"]: i for i in out["items"]}
-    assert len(out["items"]) >= 12 if _candidate_check() else \
-    len([i for i in out["items"] if i.get("tag_source") != "missing_clause"]) == 12
+    _rule_n2 = len([i for i in out["items"] if i.get("tag_source") != "missing_clause"])
+    assert _rule_n2 >= 12 if _candidate_check() else _rule_n2 == 12
     assert by["payment"]["status"] == STATUS_NA
     for iid in RED_LINE_IDS:
         assert by[iid]["status"] == STATUS_ATTENTION

@@ -15,10 +15,11 @@
   let remediations = {}, remediationStates = {};
   const remBusy = new Map(), remNotices = new Map(), remSeqs = new Map();
   const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  // R4/FB-07 详情页报告化：档位四态常量（checklist.py 单一权威）→ 徽标
-  // 配色类名映射；排列风险优先（需关注→未找到→通过→本类不适用）
-  const STATUS_CLASS = {"通过": "pass", "需关注": "attention", "未找到": "notfound", "本类不适用": "na"};
-  const STATUS_ORDER = ["需关注", "未找到", "通过", "本类不适用"];
+  // R4/FB-07 详情页报告化：档位常量（checklist.py 单一权威）→ 徽标
+  // 配色类名映射；排列风险优先（红线→需关注→未找到→通过→本类不适用；
+  // P2-2 条件式红线为第五态，codex P1-05 整改：漏计/置底/错样式=风险降级）
+  const STATUS_CLASS = {"红线": "redline", "通过": "pass", "需关注": "attention", "未找到": "notfound", "本类不适用": "na"};
+  const STATUS_ORDER = ["红线", "需关注", "未找到", "通过", "本类不适用"];
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("agent-t-account-session") : null;
   const show = (id, yes) => $(id).classList.toggle("hidden", !yes);
   const notice = (text) => { $("message").textContent = text; };
