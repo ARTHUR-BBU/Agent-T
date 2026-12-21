@@ -406,15 +406,15 @@ def test_p2_02_residual_hierarchical_numbering():
 
 def test_scoring_prompt_excludes_mc_items():
     """P1-07：短合同评分 Prompt 不含 mc 注记。"""
-    from app.services import scorecard as sc_mod
     from app.services.scorecard_prompts import build_user_prompt
     cfg = _cfg("procurement")
     items = _mc_items("首部。", cfg)
     assert any(i["tag_source"] == "missing_clause" for i in items)
-    prompt = build_user_prompt("正文。", items)
-    # 全量条目直接喂=过渡期隔离破坏；评分入口应传 scoring_items
+    # 全量条目直接喂=过渡期隔离破坏（对照：喂全量会命中 mc 名，喂规则条目不会）
+    prompt_full = build_user_prompt("正文。", items)
     scoring = [i for i in items if i.get("tag_source") != "missing_clause"]
     prompt_clean = build_user_prompt("正文。", scoring)
+    assert "质保金留存" in prompt_full
     assert "质保金留存" not in prompt_clean
 
 
