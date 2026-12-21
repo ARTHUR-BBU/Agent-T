@@ -3,8 +3,14 @@
     {
       "file": "gov-procurement-goods-mof-2024.docx",
       "category": "procurement",
-      "diffs": {},
+      "diffs": {
+        "signature": {
+          "was": "未找到",
+          "now": "需关注"
+        }
+      },
       "extra_flips": {},
+      "mc_notes": 6,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -17,7 +23,7 @@
         "termination": "通过",
         "unfair_terms": "通过",
         "governing_law": "通过",
-        "signature": "未找到"
+        "signature": "需关注"
       },
       "breach_note": "条款基本可接受"
     },
@@ -31,6 +37,7 @@
         }
       },
       "extra_flips": {},
+      "mc_notes": 9,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -51,16 +58,17 @@
       "file": "food-procurement-xinjiang-2025.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "未找到"
+        },
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
+      "mc_notes": 6,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -80,8 +88,14 @@
     {
       "file": "house-lease-gf-2025-2614.docx",
       "category": "lease",
-      "diffs": {},
+      "diffs": {
+        "confidentiality": {
+          "was": null,
+          "now": "通过"
+        }
+      },
       "extra_flips": {},
+      "mc_notes": 9,
       "live": {
         "subject": "通过",
         "lessor_title": "通过",
@@ -94,6 +108,7 @@
         "renovation": "通过",
         "maintenance": "通过",
         "subletting": "通过",
+        "confidentiality": "通过",
         "jurisdiction": "通过",
         "governing_law": "本类不适用",
         "signature": "通过"
@@ -103,8 +118,14 @@
     {
       "file": "equipment-lease-construction-2000.docx",
       "category": "lease",
-      "diffs": {},
+      "diffs": {
+        "confidentiality": {
+          "was": null,
+          "now": "本类不适用"
+        }
+      },
       "extra_flips": {},
+      "mc_notes": 11,
       "live": {
         "subject": "通过",
         "lessor_title": "通过",
@@ -117,6 +138,7 @@
         "renovation": "未找到",
         "maintenance": "未找到",
         "subletting": "通过",
+        "confidentiality": "本类不适用",
         "jurisdiction": "通过",
         "governing_law": "本类不适用",
         "signature": "通过"
@@ -128,6 +150,7 @@
       "category": "nda",
       "diffs": {},
       "extra_flips": {},
+      "mc_notes": 5,
       "live": {
         "subject": "通过",
         "confidentiality_scope": "通过",
@@ -149,6 +172,7 @@
       "category": "nda",
       "diffs": {},
       "extra_flips": {},
+      "mc_notes": 4,
       "live": {
         "subject": "通过",
         "confidentiality_scope": "通过",
@@ -175,6 +199,7 @@
         }
       },
       "extra_flips": {},
+      "mc_notes": 8,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -194,23 +219,33 @@
     {
       "file": "cement-sale-gf-2008.docx",
       "category": "procurement",
-      "diffs": {},
+      "diffs": {
+        "breach": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "signature": {
+          "was": "未找到",
+          "now": "需关注"
+        }
+      },
       "extra_flips": {},
+      "mc_notes": 10,
       "live": {
         "subject": "未找到",
         "subject_matter": "未找到",
         "payment": "未找到",
         "term": "未找到",
-        "breach": "未找到",
+        "breach": "需关注",
         "confidentiality": "未找到",
         "ip": "未找到",
         "jurisdiction": "通过",
         "termination": "未找到",
         "unfair_terms": "未找到",
         "governing_law": "需关注",
-        "signature": "未找到"
+        "signature": "需关注"
       },
-      "breach_note": "未在合同中找到相关约定"
+      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定"
     },
     {
       "file": "data-processing-service-2025.docx",
@@ -222,6 +257,7 @@
         }
       },
       "extra_flips": {},
+      "mc_notes": 8,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -248,6 +284,7 @@
         }
       },
       "extra_flips": {},
+      "mc_notes": 5,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -268,16 +305,17 @@
       "file": "energy-hosting-service-2026.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "未找到"
+        },
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
+      "mc_notes": 5,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -298,16 +336,21 @@
       "file": "raw-milk-purchase-2016.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "未找到"
+        },
+        "termination": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
+      "mc_notes": 8,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
@@ -317,7 +360,7 @@
         "confidentiality": "未找到",
         "ip": "未找到",
         "jurisdiction": "通过",
-        "termination": "未找到",
+        "termination": "需关注",
         "unfair_terms": "未找到",
         "governing_law": "需关注",
         "signature": "通过"
@@ -327,8 +370,14 @@
     {
       "file": "shanghai-residential-lease-2014.docx",
       "category": "lease",
-      "diffs": {},
+      "diffs": {
+        "confidentiality": {
+          "was": null,
+          "now": "本类不适用"
+        }
+      },
       "extra_flips": {},
+      "mc_notes": 8,
       "live": {
         "subject": "通过",
         "lessor_title": "通过",
@@ -341,6 +390,7 @@
         "renovation": "通过",
         "maintenance": "通过",
         "subletting": "通过",
+        "confidentiality": "本类不适用",
         "jurisdiction": "通过",
         "governing_law": "本类不适用",
         "signature": "需关注"
@@ -350,8 +400,14 @@
     {
       "file": "zhejiang-vehicle-lease-2024.docx",
       "category": "lease",
-      "diffs": {},
+      "diffs": {
+        "confidentiality": {
+          "was": null,
+          "now": "通过"
+        }
+      },
       "extra_flips": {},
+      "mc_notes": 10,
       "live": {
         "subject": "通过",
         "lessor_title": "需关注",
@@ -364,6 +420,7 @@
         "renovation": "未找到",
         "maintenance": "通过",
         "subletting": "通过",
+        "confidentiality": "通过",
         "jurisdiction": "通过",
         "governing_law": "本类不适用",
         "signature": "通过"
@@ -380,6 +437,7 @@
         }
       },
       "extra_flips": {},
+      "mc_notes": 7,
       "live": {
         "subject": "通过",
         "subject_matter": "未找到",
@@ -400,31 +458,44 @@
       "file": "work-contract-gf-2000.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "未找到"
+        },
+        "termination": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "breach": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "signature": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
+      "mc_notes": 9,
       "live": {
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
         "term": "未找到",
-        "breach": "未找到",
+        "breach": "需关注",
         "confidentiality": "未找到",
         "ip": "未找到",
         "jurisdiction": "通过",
-        "termination": "未找到",
+        "termination": "需关注",
         "unfair_terms": "未找到",
         "governing_law": "需关注",
-        "signature": "未找到"
+        "signature": "需关注"
       },
-      "breach_note": "未在合同中找到相关约定"
+      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定"
     }
   ],
   "flipped_non_target": 0,
@@ -434,6 +505,18 @@
       "subject_matter",
       "未找到",
       "通过"
+    ],
+    [
+      "cement-sale-gf-2008.docx",
+      "breach",
+      "未找到",
+      "需关注"
+    ],
+    [
+      "cement-sale-gf-2008.docx",
+      "signature",
+      "未找到",
+      "需关注"
     ],
     [
       "construction-work-contract-2017.docx",
@@ -460,6 +543,12 @@
       "未找到"
     ],
     [
+      "equipment-lease-construction-2000.docx",
+      "confidentiality",
+      null,
+      "本类不适用"
+    ],
+    [
       "food-procurement-xinjiang-2025.docx",
       "subject_matter",
       "未找到",
@@ -470,6 +559,18 @@
       "term",
       "通过",
       "未找到"
+    ],
+    [
+      "gov-procurement-goods-mof-2024.docx",
+      "signature",
+      "未找到",
+      "需关注"
+    ],
+    [
+      "house-lease-gf-2025-2614.docx",
+      "confidentiality",
+      null,
+      "通过"
     ],
     [
       "mandate-contract-samr-2025.docx",
@@ -490,10 +591,34 @@
       "未找到"
     ],
     [
+      "raw-milk-purchase-2016.docx",
+      "termination",
+      "未找到",
+      "需关注"
+    ],
+    [
       "school-uniform-procurement-guangzhou.docx",
       "term",
       "通过",
       "未找到"
+    ],
+    [
+      "shanghai-residential-lease-2014.docx",
+      "confidentiality",
+      null,
+      "本类不适用"
+    ],
+    [
+      "work-contract-gf-2000.docx",
+      "breach",
+      "未找到",
+      "需关注"
+    ],
+    [
+      "work-contract-gf-2000.docx",
+      "signature",
+      "未找到",
+      "需关注"
     ],
     [
       "work-contract-gf-2000.docx",
@@ -506,6 +631,18 @@
       "term",
       "通过",
       "未找到"
+    ],
+    [
+      "work-contract-gf-2000.docx",
+      "termination",
+      "未找到",
+      "需关注"
+    ],
+    [
+      "zhejiang-vehicle-lease-2024.docx",
+      "confidentiality",
+      null,
+      "通过"
     ]
   ]
 }

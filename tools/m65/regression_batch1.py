@@ -136,15 +136,23 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
 
     rows: list[dict] = []
     flipped_non_target = 0
+    mc_total = 0
     authorized_seen: set[tuple[str, str, str | None, str | None]] = set()
     for fname, category in manifest.items():
+        mc_notes = 0
         if live_override is not None:
             now = live_override[fname]
             note = ""
         else:
             text = _full_text(ROOT / "fixtures-real", fname)
             result = run_checklist(text, category)
-            now = {i["id"]: i["status"] for i in result["items"]}
+            # P2-2（128 条翻转验尸结论 2026-12-22）：mc 注记=新维度（缺失→未找到），
+            # 非规则行为回归——从靶外红线分离，mc 自己的行为回归等扣分切闸时
+            # 随显性呈现 PR 走独立翻转验尸；规则条目照旧逐项等于快照零容忍
+            now = {i["id"]: i["status"] for i in result["items"]
+                   if i.get("tag_source") != "missing_clause"}
+            mc_notes = sum(1 for i in result["items"]
+                           if i.get("tag_source") == "missing_clause")
             note = next((i.get("note") or "" for i in result["items"]
                          if i["id"] == "breach"), "")
         # 合同文件指纹（防语料漂移——快照针对的原文变了，快照对照即失效）
@@ -166,10 +174,12 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
             else:
                 extra[k] = v
         flipped_non_target += len(extra)
+        mc_total += mc_notes
         rows.append({
             "file": fname, "category": category,
             "diffs": {k: {"was": v[0], "now": v[1]} for k, v in diffs.items()},
             "extra_flips": extra,
+            "mc_notes": mc_notes,
             "live": now,
             "breach_note": note,
         })
@@ -186,6 +196,8 @@ def run_regression(out_path: str | None, live_override: dict[str, dict[str, str]
     print(f"term 未找到（live 全量，待逐份定性）: {len(term_now)} {term_now}")
     print(f"breach 需关注（live 全量）: {len(breach_att)} {breach_att}")
     print(f"signature 需关注（live 全量）: {len(sig_att)} {sig_att}")
+    # mc 新维度计数（不计靶外红线，切闸时随显性呈现 PR 走独立翻转验尸）
+    print(f"mc 注记（新维度，不计靶外红线）: {mc_total} 条 / {len(rows)} 卷")
     print("=" * 70)
     for r in rows:
         if r["diffs"]:
