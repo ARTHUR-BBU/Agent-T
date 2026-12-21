@@ -1471,17 +1471,28 @@
               note.textContent = item.note; card.append(note);
             }
             if (item.quote_context) {
-              // 宽窗上下文+命中段高亮（老板反馈 2026-12-19：40 窗摘句读不懂
-              // 上下文；问题部分加粗/下划线/底色区分）。offset 定位不猜。
+              // 宽窗上下文+两层高亮（老板反馈 2026-12-21：关键词级高亮不完整，
+              // 范围应以「句」为界）。offset 定位不猜；句界=。；！？与换行。
+              // 两层：命中所在整句黄底（问题范围），命中词句内加粗下划线（触发点）。
               const quote = document.createElement("blockquote"); quote.className = "owned-card-quote";
               const ctx = String(item.quote_context);
               const hit = String(item.quote_hit || "");
               const off = Number(item.quote_hit_offset);
+              const BOUND = "。；！？!?;\n";
               if (hit && Number.isInteger(off) && off >= 0 && ctx.slice(off, off + hit.length) === hit) {
-                quote.append(`原文：${ctx.slice(0, off)}`);
-                const mark = document.createElement("mark"); mark.className = "owned-quote-hit";
-                mark.textContent = hit;
-                quote.append(mark, ctx.slice(off + hit.length));
+                const hitEnd = off + hit.length;
+                let sentStart = off;
+                while (sentStart > 0 && !BOUND.includes(ctx[sentStart - 1])) sentStart--;
+                let sentEnd = hitEnd;
+                while (sentEnd < ctx.length && !BOUND.includes(ctx[sentEnd])) sentEnd++;
+                if (sentEnd < ctx.length) sentEnd++;  // 句读符归入句子
+                quote.append(`原文：${ctx.slice(0, sentStart)}`);
+                const sentence = document.createElement("mark"); sentence.className = "owned-quote-sentence";
+                sentence.textContent = ctx.slice(sentStart, off);
+                const core = document.createElement("strong"); core.className = "owned-quote-hit";
+                core.textContent = hit;
+                sentence.append(core, ctx.slice(hitEnd, sentEnd));
+                quote.append(sentence, ctx.slice(sentEnd));
               } else {
                 quote.textContent = `原文：${ctx}`;
               }

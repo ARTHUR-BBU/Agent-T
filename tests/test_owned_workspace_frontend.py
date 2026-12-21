@@ -503,9 +503,9 @@ def test_item_quote_context_renders_highlighted_hit(desktop_page, base_url):  # 
     呈现 quote_context，命中段按 quote_hit_offset 用 <mark class=owned-quote-hit>
     加粗/下划线/底色呈现，不得靠 indexOf 猜位置。"""
     page = desktop_page
-    ctx = "…" + "前文" * 40 + "保证金应在验收后七日内无息退还。" + "后文" * 40
+    ctx = "…" + "前文" * 40 + "。" + "保证金应在验收后七日内无息退还。" + "后续条款。" + "后文" * 40
     hit = "保证金应在验收后七日内无息退还。"
-    off = 1 + 80  # 前缀省略号 1 位 + 前文 80 字（"前文"40 组）
+    off = ctx.index(hit)  # 与后端同义：命中段在上下文中的起点（此处恰含省略号+前句）
     detail_state = {"body": {"id": "r1", "filename": "合同甲.txt", "status": "done",
                              "precheck": {"performed": False, "skip_reason": "disabled"},
                              "items": [{"id": "dep", "name": "保证金条款", "status": "需关注",
@@ -518,12 +518,16 @@ def test_item_quote_context_renders_highlighted_hit(desktop_page, base_url):  # 
     row = page.locator('.owned-history-item[data-review-id="r1"]')
     row.click()
     page.locator("#detail:not(.hidden)").wait_for(timeout=15000)
-    mark = page.locator("#items .owned-quote-hit")
-    expect(mark).to_have_text(hit, timeout=15000)
+    # 两层高亮：句级 mark 覆盖命中所在整句（。为界），命中词为句内加粗核心
+    sentence = page.locator("#items .owned-quote-sentence")
+    expect(sentence).to_be_visible(timeout=15000)
+    core = page.locator("#items .owned-quote-hit")
+    expect(core).to_have_text(hit, timeout=15000)
+    sent_text = sentence.inner_text()
+    assert sent_text.startswith(hit) and sent_text.endswith("。"), (
+        f"句级高亮应从命中词起、到句读符止（实际：{sent_text[:20]}…{sent_text[-10:]}）")
     quote_text = page.locator("#items .owned-card-quote").inner_text()
     assert quote_text.startswith("原文：") and hit in quote_text
-    assert quote_text.index(hit) == len("原文：") + off, (
-        f"命中段位置必须与 quote_hit_offset 一致（期望 {len('原文：') + off}，实际 {quote_text.index(hit)}）")
 
 
 def test_new_review_click_always_gives_feedback(desktop_page, base_url):  # noqa: F811

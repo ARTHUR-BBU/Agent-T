@@ -33,8 +33,10 @@
 .owned-card-head { display:flex; align-items:center; gap:10px; }
 .owned-card-note { margin:8px 0 0; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
 .owned-card-quote { margin:10px 0 0; padding:8px 12px; border-left:3px solid var(--color-divider); background:#f7f8fa; color:var(--color-text-secondary); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
-/* 宽窗上下文里的命中段：加粗+下划线+底色（老板反馈 2026-12-19） */
-.owned-quote-hit { font-weight:700; text-decoration:underline; text-underline-offset:2px; background:#fff3bf; color:inherit; padding:0 1px; border-radius:2px; }
+/* 两层高亮（老板反馈 2026-12-21：范围以句为界）：整句黄底=问题范围；
+命中词加深底色+加粗+下划线=触发点。mark 默认底色清零由类接管 */
+.owned-quote-sentence { background:#fff3bf; color:inherit; padding:0 1px; border-radius:2px; }
+.owned-quote-hit { font-weight:700; text-decoration:underline; text-underline-offset:2px; background:#ffe066; color:inherit; padding:0 1px; border-radius:2px; }
 /* 审查分段进度条：四格映射真实阶段，零动画（无 transition，纪律同 jumpButton） */
 .owned-progress { margin:8px 0; display:flex; align-items:center; gap:10px; }
 .owned-progress-track { flex:1; max-width:420px; height:8px; background:var(--color-divider,#e3e6ea); border-radius:4px; overflow:hidden; }
