@@ -461,11 +461,20 @@ def run_checklist(text: str, category: str = "procurement", *,
     for item in cfg.get("items", []):
         if item.get("enabled", True) is not False:
             items_out.append(_eval_item(text, item))
+    # P2-2 缺失条款专章（老钱签认 2026-12-22）：必备条款缺失性检查，未命中
+    # 出项（severity 随签认口径）、命中记 debug 覆盖账（不进正册）。懒导入防
+    # 循环（missing_clauses 复用本模块检索原语）。
+    ledger: list[dict[str, Any]] = []
+    if cfg.get("missing_clauses"):
+        from app.services.missing_clauses import run_missing_clauses
+        mc_items, ledger = run_missing_clauses(text, cfg)
+        items_out.extend(mc_items)
     return {
         "category": cfg.get("category", category),
         "category_label": cfg.get("label", category),
         "policies": cfg.get("policies", []),
         "items": items_out,
+        "missing_clause_ledger": ledger,
     }
 
 
@@ -539,8 +548,47 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
             problems.append(f"{category}: 评分分段必须保留至少一项始终参与检查的项目 {sorted(empty_segments)}")
     if problems:
         raise ValueError("\n".join(problems))
+    if "missing_clauses" in cfg:
+        problems.extend(_missing_clause_problems(category, cfg["missing_clauses"]))
+        if problems:
+            raise ValueError("\n".join(problems))
     _validate_segment_mapping(cfg, category)
     _validate_rule_classes(category, cfg)
+
+
+def _missing_clause_problems(category: str, specs: Any) -> list[str]:
+    """missing_clauses fail-closed 校验（P2-2，与 signal_gate 同制度）：
+    结构/枚举/keywords 纪律（≥4 字主短语必须存在）/condition 注册名核对。"""
+    from app.services.missing_clauses import _CONDITION_PREDICATES
+    problems: list[str] = []
+    if not isinstance(specs, list) or not specs:
+        return [f"{category}: missing_clauses 必须为非空数组"]
+    seen: set[str] = set()
+    for spec in specs:
+        if not isinstance(spec, dict):
+            problems.append(f"{category}: missing_clauses 含非对象条目")
+            continue
+        mc_id = str(spec.get("id") or "")
+        if not mc_id:
+            problems.append(f"{category}: missing_clauses 存在无 id 条目")
+            continue
+        if mc_id in seen:
+            problems.append(f"{category}/{mc_id}: missing_clauses id 重复")
+        seen.add(mc_id)
+        if str(spec.get("severity") or "") not in ("需关注", "红线"):
+            problems.append(f"{category}/{mc_id}: severity 必须为 需关注|红线")
+        keywords = spec.get("keywords")
+        if not isinstance(keywords, list) or not keywords:
+            problems.append(f"{category}/{mc_id}: keywords 必须为非空字符串数组")
+            continue
+        if not any(isinstance(k, str) and len(k) >= 4 for k in keywords):
+            problems.append(f"{category}/{mc_id}: keywords 至少一个 ≥4 字主短语（裸泛词会把真缺失误判已写，老钱签认②）")
+        condition = spec.get("condition")
+        if condition is not None:
+            name = str(condition)
+            if name not in _CONDITION_PREDICATES:
+                problems.append(f"{category}/{mc_id}: condition 判据 {name!r} 未注册（签认前不得启用）")
+    return problems
 
 
 def _existence_fallback_problems(category: str, iid: str, spec: Any) -> list[str]:
