@@ -128,6 +128,35 @@ def _blind_view(data):
             "candidates": candidates}
 
 
+def _attach_anchor_warnings(data, findings):
+    """证据锚定对位警告（盲测整改 P0-3，2026-12-21）：发现条目声明指向的
+    条款（clause_id）与摘句在全文实际定位到的条款不一致时，随行下发
+    anchor_warning 供前端呈现——**只警告不改判**（证据坐标/evidence_id
+    不可变宪法：改坐标=ID 重算=跨层引用链断裂）。覆盖模型 clause_id 直通
+    的漏网面（materialize 不校验 quote 落点）。"""
+    try:
+        from app.services.clause_index import locate_quote_clauses
+        idx = data.get("clause_index") if isinstance(data.get("clause_index"), dict) else {}
+        text = str(data.get("text") or "")
+        if not idx.get("clauses") or not text:
+            return
+        for f in findings or []:
+            if not isinstance(f, dict) or f.get("anchor_warning"):
+                continue
+            ev = f.get("evidence") if isinstance(f.get("evidence"), dict) else None
+            quote = str((ev or {}).get("quote") or f.get("quote") or "").strip()
+            claimed = str(f.get("clause_id") or "").strip()
+            if not quote or not claimed:
+                continue
+            located = locate_quote_clauses(text, quote, idx)
+            if located and claimed not in located:
+                shown = "、".join(located[:2])
+                f["anchor_warning"] = (f"摘句定位在条款 {shown}，与条目指向条款 "
+                                       f"{claimed} 不一致，请人工核对证据是否错位")
+    except Exception:  # noqa: BLE001 — 警告派生失败不阻断详情读取
+        logger.exception("证据对位警告派生失败")
+
+
 def _ai_view(data, statuses):
     """账户详情的 AI 能力视图（第一批：只读呈现，写操作后续批次）。
     统一发现清单复用账户报告同款派生（ai_findings.review_findings，
@@ -137,6 +166,7 @@ def _ai_view(data, statuses):
         from app.services import ai_findings as ai_findings_service
         derived = ai_findings_service.review_findings(data, statuses=dict(statuses))
         findings = [f for f in (derived.get("findings") or []) if isinstance(f, dict)]
+        _attach_anchor_warnings(data, findings)
     except Exception:  # noqa: BLE001 — 派生失败不阻断详情读取
         logger.exception("账户详情 AI 发现派生失败")
         findings = None

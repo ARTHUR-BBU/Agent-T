@@ -528,6 +528,8 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
         seen_ids.add(iid)
         if "signal_gate" in item:
             problems.extend(_signal_gate_problems(category, iid, item["signal_gate"]))
+        if "existence_fallback" in item:
+            problems.extend(_existence_fallback_problems(category, iid, item["existence_fallback"]))
         for phase in ("need_attention", "pass"):
             for rule in (item.get("rules") or {}).get(phase) or []:
                 problems.extend(_regex_problems(category, iid, rule))
@@ -539,6 +541,29 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
         raise ValueError("\n".join(problems))
     _validate_segment_mapping(cfg, category)
     _validate_rule_classes(category, cfg)
+
+
+def _existence_fallback_problems(category: str, iid: str, spec: Any) -> list[str]:
+    """existence_fallback 字段 fail-closed 校验（P0-1）：结构/类型/规模坏
+    一律加载即报错——坏词表静默失效=兜底形同虚设（与 signal_gate 同制度）。"""
+    problems: list[str] = []
+    if not isinstance(spec, dict):
+        return [f"{category}/{iid}: existence_fallback 必须为对象（keywords/note）"]
+    keywords = spec.get("keywords")
+    if not isinstance(keywords, list) or not keywords:
+        return [f"{category}/{iid}: existence_fallback.keywords 必须为非空字符串数组"]
+    if len(keywords) > 32:
+        problems.append(f"{category}/{iid}: existence_fallback.keywords 超上限（≤32）")
+    for kw in keywords:
+        token = str(kw or "").strip()
+        if not token:
+            problems.append(f"{category}/{iid}: existence_fallback.keywords 含空关键词")
+        elif len(token) > 64:
+            problems.append(f"{category}/{iid}: existence_fallback 关键词超长（>64）: {token[:20]}…")
+    note = spec.get("note")
+    if note is not None and (not isinstance(note, str) or len(note) > 200):
+        problems.append(f"{category}/{iid}: existence_fallback.note 必须为 ≤200 字符字符串")
+    return problems
 
 
 def _validate_rule_classes(category: str, cfg: dict[str, Any]) -> None:
@@ -726,6 +751,31 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
                     note = str(rule.get("blank_flag_note") or note)
             except re.error:
                 pass  # load 期已 fail-closed，此处兜底不旗标
+    # P0-1 存在性兜底（盲测整改 PRD，2026-12-21）：词表全未命中、即将判
+    # 「未找到」时，若 item 配了 existence_fallback 兜底词表，先全文检索——
+    # 命中即升「需关注」交人工复核（命中≠实质存在，只升档不通过，fail-safe）。
+    # 仅默认未找到落点触发（missing_as=需关注 的条目行为零变化）；未配置
+    # 字段的存量 item 零变化（盲测病灶：违约/解除/签署在原文俱在仍判未找到）。
+    if missing_as == STATUS_NOT_FOUND:
+        fallback = _existence_fallback_evidence(text, item.get("existence_fallback"))
+        if fallback is not None:
+            note = str((item.get("existence_fallback") or {}).get("note")
+                       or f"词表未命中，但全文检索到「{fallback['text']}」，请人工复核该事项是否已有约定")
+            return {
+                **base,
+                "status": STATUS_ATTENTION,
+                "note": note,
+                "quote": _quote_from_evidence(text, fallback),
+                **_quote_context_fields(text, fallback),
+                "hits": [str(fallback["text"])],
+                "evidence_start": fallback["start"],
+                "evidence_end": fallback["end"],
+                "blank_flag": blank_flag,
+                # rule_id 保持 None：不带具体命中规则（与未找到同口径）；existence
+                # 类 + 需关注 + 无 rule_id 仍走 omission 异议资格（受理矩阵不变）
+                "rule_id": None,
+                "rule_class": _rule_class({}, item),
+            }
     return {
         **base,
         "status": missing_as,
@@ -739,7 +789,54 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _existence_fallback_evidence(text: str, spec: Any) -> Optional[dict[str, Any]]:
+    """P0-1 存在性兜底检索（盲测整改 PRD，2026-12-21）：item 级
+    `existence_fallback: {keywords: [...], note?}`——词表判定全未命中、
+    即将落「未找到」前，对全文做一次字面关键词检索；命中即禁止「未找到」，
+    升「需关注」交人工复核。命中≠条款实质存在（关键词可能出现在无关句），
+    所以只升档不通过——fail-safe 方向。返回首个命中的证据坐标，None=未命中。
+    目录行不算证据（P2-1 审计整改：与 _first_unprotected_occurrence 同款
+    TOC skip，continue 不 break）；大小写不敏感在原文上匹配（不用 lower()
+    切片——İ 等字符 lower 后长度漂移会错位坐标）。"""
+    if not isinstance(spec, dict):
+        return None
+    keywords = spec.get("keywords")
+    if not isinstance(keywords, list):
+        return None
+    for kw in keywords:
+        token = str(kw or "").strip()
+        if not token:
+            continue
+        try:
+            pattern = re.compile(re.escape(token), flags=re.IGNORECASE)
+        except re.error:
+            continue
+        for m in pattern.finditer(text):
+            if _is_toc_line_occurrence(text, m.start(), m.end()):
+                continue
+            return {"start": m.start(), "end": m.end(), "text": token}
+    return None
+
+
 _UNLESS_WINDOW = 60
+
+
+# 目录行排除（盲测整改 P0-3，2026-12-21）：命中所在行是「标题……页码」形态的
+# 目录条目时，该 occurrence 不作为证据（目录行不是条款正文——盲测五批实证
+# 「目录行当知产/签署证据」）。窄口径=行尾点线（……/.../···）+页码，且行长
+# ≤80：普通条款正文不以点线结尾，不受影响。先例=叙述形态排除门（_NARRATIVE_
+# SUFFIX）的逐 occurrence skip 模式——调用方必须 continue 而非 break。
+_TOC_PAGE_LINE = re.compile(r"(?:\.{2,}|…+|·{2,}|．{2,})\s*\d{1,3}\s*$")
+
+
+def _is_toc_line_occurrence(text: str, start: int, end: int) -> bool:
+    line_start = text.rfind("\n", 0, start) + 1
+    nl = text.find("\n", end)
+    line_end = len(text) if nl == -1 else nl
+    line = text[line_start:line_end]
+    if len(line) > 80:
+        return False
+    return bool(_TOC_PAGE_LINE.search(line))
 
 
 def _pass_matches(rules: dict[str, Any], text: str) -> bool:
@@ -799,6 +896,8 @@ def _first_unprotected_occurrence(text: str, rule: dict[str, Any]) -> Optional[d
             )
             continue
         for m in matches:
+            if _is_toc_line_occurrence(text, m.start(), m.end()):
+                continue  # 目录行不算证据（P0-3）；同一 pattern 后续 occurrence 照常评估
             lo = max(0, m.start() - _UNLESS_WINDOW)
             hi = min(len(text), m.end() + _UNLESS_WINDOW)
             if not _negative_evidence(text[lo:hi], rule):

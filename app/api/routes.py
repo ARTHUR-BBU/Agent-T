@@ -188,10 +188,11 @@ def categories(request: Request):
 _RULE_CATALOG_KEYS = frozenset({
     "id", "name", "description", "segment", "class", "missing_as", "missing_note",
     "na", "na_note", "na_reason", "pass_fulltext_fallback", "signal_gate", "rules",
+    "existence_fallback",
     "need_attention", "pass", "not_found", "note", "pattern", "patterns", "all_of",
     "any_of", "unless", "unless_window", "matcher", "require_hit_type",
     "hit_alternatives", "start_token", "neg_sensitive", "blank_flag_note",
-    "blank_flag_pattern",
+    "blank_flag_pattern", "keywords",
 })
 
 

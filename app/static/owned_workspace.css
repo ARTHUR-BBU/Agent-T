@@ -68,6 +68,8 @@
 .owned-cap-row .owned-badge { margin-right: 8px; }
 /* 点击持久亮显（区别于 owned-flash 的瞬时定位闪烁）：一次只亮一条 */
 .owned-cap-active { outline: 3px solid #176b5d; outline-offset: 1px; border-radius: 8px; }
+/* 证据对位警告（盲测整改 P0-3）：琥珀色提示条，只警告不改判 */
+.owned-anchor-warning { color: #8a5a06; background: #fdf3d8; border: 1px solid #ecd9a8; border-radius: 6px; padding: 6px 10px; margin-top: 8px; font-size: 13px; }
 .owned-cap-row strong { display: inline; }
 .owned-state-line { color: #8a6d3b; background: #fcf8e3; border: 1px solid #faebcc; border-radius: 6px; padding: 6px 10px; margin-top: 12px; font-size: 0.92em; }
 .owned-clause-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }

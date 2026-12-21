@@ -261,6 +261,7 @@
       const dimension = finding.source_type === "standalone" ? "需核实" : DIMENSION_LABEL[finding.dimension] || finding.dimension || "观察";
       row.append(capEl("strong", null, `${dimension}：${finding.title || "（无标题）"}`));
       if (finding.comment) row.append(capEl("p", "owned-card-note", finding.comment));
+      if (finding.anchor_warning) row.append(capEl("p", "owned-card-note owned-anchor-warning", finding.anchor_warning));
       if (finding.rule_link) {
         const link = capEl("p", "owned-muted", `关联规则：${finding.rule_link}`);
         // 带规则条目 id 时可点 → 跳到清单里该条（共享版「清单相关条目 ↗」）
@@ -406,6 +407,13 @@
           row.append(capEl("strong", null, heading));
           if (original) row.append(capEl("p", "owned-muted", `原规则结论：${original.status || ""}${original.note ? `（${original.note}）` : ""}`));
           if (objection.counter_evidence) row.append(capEl("p", "owned-card-note", `模型反证：${objection.counter_evidence}`));
+          // 反证四态透出（盲测整改 P0-2a：present 只证明原文存在，不等于反证
+          // 成立——档位永不因此改动，改档走「建议-确认」通道待老钱签认）
+          const ceNote = objection.counter_evidence_status === "present" ? "反证原文已定位并存档"
+            : objection.counter_evidence_status === "missing" ? "反证未能定位到原文"
+            : objection.counter_evidence_status === "absent" ? "模型声明未发现反证原文"
+            : "";
+          if (ceNote) row.append(capEl("p", "owned-muted", `反证核查：${ceNote}`));
           if (objection.legal_reasoning) row.append(capEl("p", "owned-card-note", `理由：${objection.legal_reasoning}`));
           if (objection.quote) row.append(capEl("blockquote", "owned-card-quote", `原文：${objection.quote}`));
           const evidenceId = objection.evidence && objection.evidence.evidence_id;

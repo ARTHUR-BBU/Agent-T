@@ -71,6 +71,19 @@ AUTHORIZED_FLIPS = frozenset({
     ("zhejiang-vehicle-lease-2024.docx", "confidentiality", None, "通过"),
     ("equipment-lease-construction-2000.docx", "confidentiality", None, "本类不适用"),
     ("shanghai-residential-lease-2014.docx", "confidentiality", None, "本类不适用"),
+    # P0-1 存在性兜底（盲测整改 PRD，PR #188）：existence_fallback 全文检索
+    # 兜底升「需关注」交人工复核——6 份授权翻转逐字验尸（2026-12-21）：
+    # cement=正文「9．违约责任：」+落款签字栏俱在（承揽卷病灶卷）；gov-
+    # procurement=「单位名称（公章或合同章）/法定代表人或其委托代理人（签章）」
+    # 签署栏俱全（盲测点名的「签署栏在眼皮底下判未找到」）；work-contract=
+    # 第十二条违约责任+第十条定作人解除权俱在；raw-milk=第八条变更和解除俱在。
+    # 方向全部升档（fail-safe），无通过→需关注 误伤；老钱同尺复判为最终验收。
+    ("cement-sale-gf-2008.docx", "breach", "未找到", "需关注"),
+    ("cement-sale-gf-2008.docx", "signature", "未找到", "需关注"),
+    ("gov-procurement-goods-mof-2024.docx", "signature", "未找到", "需关注"),
+    ("raw-milk-purchase-2016.docx", "termination", "未找到", "需关注"),
+    ("work-contract-gf-2000.docx", "breach", "未找到", "需关注"),
+    ("work-contract-gf-2000.docx", "termination", "未找到", "需关注"),
 })
 
 
