@@ -136,7 +136,29 @@
   // 核验 只读呈现 + 原文定位。铁律：DOM API + textContent，不拼 HTML；「跑过
   // 无命中」与「没跑/失败」必须能区分，不冒充「未发现风险」。写操作（确认/
   // 争议/再核/追问/建议）属第二批，本页只呈现状态。 ----------
-  const STAGE_LABEL = {triage: "分诊中", scanning: "逐条核查中", scoring: "评分中", done: "已完成", error: "失败"};
+  const STAGE_LABEL = {triage: "分诊中", scanning: "逐条核查中", scoring: "评分中", analyzing: "质量与核验中", done: "已完成", error: "失败"};
+  // 分段进度条（老板反馈 2026-12-19：审查 5-8 分钟只有一行字没感知）。
+  // 四步映射 pipeline 真实阶段（_emit_stage：scanning→scoring→analyzing→
+  // 异议层 fully_complete），不编百分比：走完第几步亮几格。
+  const PROGRESS_STEPS = [
+    {stage: "scanning", label: "逐条核查"},
+    {stage: "scoring", label: "模型评分"},
+    {stage: "analyzing", label: "质量与核验"},
+    {stage: "finalize", label: "异议层与收尾"},
+  ];
+  function renderProgress(status, stage, completion) {
+    const fill = $("detail-progress-fill"), text = $("detail-progress-text");
+    if (!fill) return;
+    // 用 .hidden 类而非 hidden 属性：.owned-progress 的 display:flex 特异性
+    // 会顶掉 hidden 属性的 UA display:none（回归实证）
+    show("detail-progress", status === "processing");
+    if (status !== "processing") return;
+    let step = PROGRESS_STEPS.findIndex((s) => s.stage === stage);
+    if (step === -1) step = 0;
+    if (completion === "fully_complete") step = PROGRESS_STEPS.length - 1;
+    fill.style.width = Math.round((step + 1) / PROGRESS_STEPS.length * 100) + "%";
+    text.textContent = `第 ${step + 1} / ${PROGRESS_STEPS.length} 步：${PROGRESS_STEPS[step].label}`;
+  }
   const REASON_LABEL = {disabled: "功能未开启", not_attempted: "未运行", no_llm_key: "未配置模型服务",
     llm_error: "模型调用失败", parse_failed: "模型输出解析失败", budget_exceeded: "预算已用尽",
     busy: "服务繁忙", error: "处理失败", incomplete_model_output: "模型输出不完整"};
@@ -1274,6 +1296,7 @@
     renderAllRevPanels(reviewId);
     await loadRevisionStates(reviewId);                   // 额度按合同汇总：全部检查项的状态一起重读
   }
+  // 已归档记录移入独立档案区（owned_archive.html，顶栏入口）；工作台列表只看在审
   async function loadHistory() {
     try {
       const data = await request("/contracts");
@@ -1293,6 +1316,68 @@
       }
     } catch (e) { error(e); }
   }
+  // 重新审查：复用原合同全文+品类+立场（与上传同管线）。intake 建议换类
+  // 时走既有 confirm 对话框（pending 机制与上传同源，带确认票重查）。
+  async function reReview(id, opts) {
+    opts = opts || {};
+    if (busy) { notice("有审查在提交中，请稍候。"); return; }
+    busy = true;
+    try {
+      const params = new URLSearchParams();
+      if (opts.token) params.set("confirmation_token", opts.token);
+      if (opts.category) params.set("category", opts.category);
+      const query = params.toString() ? `?${params.toString()}` : "";
+      const data = await request(`/contracts/${encodeURIComponent(id)}/rereview${query}`, {method:"POST"});
+      if (data.status === "category_confirm") {
+        pending = {rereview: id, token: data.confirmation_token, suggested: data.suggested_category,
+                   originalCategory: opts.originalCategory || opts.category || ""};
+        const proposed = categories.find((c) => c.id === data.suggested_category);
+        const proposedLabel = proposed ? (proposed.stances.labels?.neutral || "中性（未声明）") : "";
+        $("confirm-summary").textContent = (data.summary || "系统建议重新确认合同类型。") + (proposedLabel ? ` 切换类型后立场将变为“${proposedLabel}”。` : "");
+        show("confirm-switch", !!proposed); if (proposed) $("confirm-switch").textContent = `切换为${proposed.label}`;
+        $("confirm").showModal(); $("confirm-keep").focus();
+        return;
+      }
+      if (data.status !== "uploaded" || !data.review_id) throw new Error("重新审查结果无效，请稍后重试。");
+      notice("");
+      await loadHistory();
+      await openReview(data.review_id);
+    } catch (e) { error(e); }
+    finally { busy = false; }
+  }
+  async function archiveReview(id, archived) {
+    try {
+      await request(`/contracts/${encodeURIComponent(id)}/archive`, {method:"POST", body:{archived}});
+      notice(archived ? "已归档；在「已归档」里可以找回。" : "已恢复到列表。");
+      setManageBar(currentReview, true, archived);  // 就地更新按钮文案（归档↔取消归档）
+      await loadHistory();
+    } catch (e) { error(e); }
+  }
+  // 删除确认弹窗（老板反馈 2026-12-19：window.confirm 换页面内 dialog）。
+  let deleteTarget = null;
+  function askDelete(id, filename) {
+    deleteTarget = id;
+    $("delete-confirm-text").textContent = `确定删除「${filename || "未命名合同"}」吗？`;
+    $("delete-confirm").showModal(); $("delete-confirm-ok").focus();
+  }
+  async function deleteReview(id) {
+    try {
+      await request(`/contracts/${encodeURIComponent(id)}`, {method:"DELETE"});
+      notice("已删除。");
+      if (String(currentReview) === String(id)) {  // 正在看被删的那条：清场回上传页
+        currentReview = null; show("detail", false); show("upload-form", true);
+        setManageBar(null, false, false);
+      }
+      await loadHistory();
+    } catch (e) { error(e); }
+  }
+  // 管理动作条（老板反馈 2026-12-19：重审/归档/删除放审查主位上部，立体按钮）。
+  // 仅终态（done/error）可见；归档态按钮文案就地切换。
+  function setManageBar(id, terminal, archived) {
+    show("review-manage", !!id && terminal);
+    if (!id || !terminal) return;
+    $("btn-archive").textContent = archived ? "取消归档" : "归档";
+  }
   async function openReview(id, button) {
     const current = ++selection; clearTimeout(timer); show("upload-form", false); show("detail", true);
     document.querySelectorAll(".owned-history-item").forEach((b) => b.removeAttribute("aria-current"));
@@ -1301,9 +1386,11 @@
     closeEvidenceDialog();  // 切合同关原文弹窗并清内容（codex 组1）
     resetInteraction();  // 切合同：上一份的对话/草案/影响分析/提问草稿/展开态全部作废
     currentReview = id; show("export-actions", false); $("export-report").disabled = true;
+    setManageBar(null, false, false);  // 新详情：管理条等终态再亮
     $("items").replaceChildren(); $("capabilities").replaceChildren(); $("detail-title").textContent = "正在加载";
     $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
     $("detail-stage").textContent = ""; $("detail-stance").textContent = "";
+    if ($("detail-progress")) show("detail-progress", false);  // 切合同先收起进度条
     async function poll() {
       detailReload = poll;   // 登记当前读口：供补写等「刷新回看」类动作重读当前合同
       try {
@@ -1325,6 +1412,9 @@
         $("detail-precheck").textContent = pre?.performed === true ? "已执行预审" : pre?.performed === false ? `未执行预审（${pre.skip_reason || "原因未知"}）` : "预审状态未知";
         // 阶段进度（参考版阶段语义接回）：预审/分段节点级进度独立于完成态
         $("detail-stage").textContent = data.stage ? `进度：${STAGE_LABEL[data.stage] || data.stage}` : "";
+        renderProgress(data.status, data.stage, data.completion);
+        setManageBar(id, data.status === "done" || data.status === "error", !!data.archived);
+        $("review-manage").dataset.category = data.category || "";
         $("detail-stance").textContent = data.stance_declaration || "";
         // 导出入口仅对已完成条目开放（未完成不可点 = 不可导出）
         const exportable = data.status === "done";
@@ -1545,11 +1635,28 @@
   });
   function confirm(useSuggestion) {
     if (!pending) return; const current = pending; pending = null; $("confirm").close();
+    if (current.rereview) { reReview(current.rereview, {token: current.token, originalCategory: current.originalCategory, category: useSuggestion ? current.suggested : current.originalCategory}); return; }
     submit(current.snapshot, useSuggestion ? current.suggested : current.snapshot.category, current.token);
   }
   $("confirm-switch").addEventListener("click", () => confirm(true)); $("confirm-keep").addEventListener("click", () => confirm(false));
   $("confirm-cancel").addEventListener("click", () => $("confirm").close()); $("confirm").addEventListener("close", () => { pending = null; });
   // 「新审查」= 离开当前合同：与切合同同口径清场（对话/草案/影响分析/提问草稿不留在页面里）
+  // 审查主位管理条（老板反馈 2026-12-19：重审/归档/删除立体按钮+删除弹窗确认）
+  $("btn-rereview").addEventListener("click", () => {
+    if (currentReview) reReview(currentReview, {originalCategory: $("review-manage").dataset.category || ""});
+  });
+  $("btn-archive").addEventListener("click", () => {
+    if (currentReview) archiveReview(currentReview, $("btn-archive").textContent !== "取消归档");
+  });
+  $("btn-delete").addEventListener("click", () => {
+    if (currentReview) askDelete(currentReview, $("detail-title").textContent);
+  });
+  $("delete-confirm-cancel").addEventListener("click", () => $("delete-confirm").close());
+  $("delete-confirm").addEventListener("close", () => { deleteTarget = null; });
+  $("delete-confirm-ok").addEventListener("click", () => {
+    $("delete-confirm").close();
+    if (deleteTarget) deleteReview(deleteTarget);
+  });
   $("new-review").addEventListener("click", () => {
     invalidateExport(); selection++; clearTimeout(timer); resetInteraction(); currentReview = null;
     $("items").replaceChildren(); $("capabilities").replaceChildren();

@@ -6,7 +6,7 @@
   <link rel="stylesheet" href="/static/styles.css"><link rel="stylesheet" href="/static/owned_workspace.css">
 </head>
 <body class="owned-body">
-  <header class="owned-header"><strong>审 <span>合同审查</span></strong><a id="link-account" href="/account-management#account">我的账户</a><a id="link-rules" href="/account-management#rules">规则管理</a><span class="owned-header-spacer"></span><span id="header-identity" class="owned-header-identity hidden"></span><button id="logout" class="secondary hidden" type="button">退出</button></header>
+  <header class="owned-header"><strong>审 <span>合同审查</span></strong><a id="link-account" href="/account-management#account">我的账户</a><a id="link-rules" href="/account-management#rules">规则管理</a><a id="link-archive" href="/static/owned_archive.html">已归档</a><span class="owned-header-spacer"></span><span id="header-identity" class="owned-header-identity hidden"></span><button id="logout" class="secondary hidden" type="button">退出</button></header>
   <main class="owned-layout">
     <aside class="owned-sidebar"><h2>我的审查</h2><button id="new-review" class="primary" type="button">＋ 新审查</button><div id="identity" class="owned-muted"></div><div id="history" aria-live="polite"></div></aside>
     <section class="owned-content">
@@ -20,12 +20,13 @@
           <div class="owned-fields"><label>合同类型<select id="category" required></select></label><label>我代表哪一方<select id="stance" required></select></label></div>
           <button id="submit" class="primary" type="submit">开始审查</button>
         </form>
-        <section id="detail" class="hidden"><h1 id="detail-title"></h1><p id="detail-status" role="status"></p><p id="detail-stage" class="owned-muted"></p><p id="detail-precheck" class="owned-muted"></p><p id="detail-stance" class="owned-muted"></p><div class="owned-actions hidden" id="export-actions"><button id="export-report" class="secondary" type="button" disabled>导出审查报告（DOCX）</button></div><div id="items"></div><div id="capabilities"></div></section>
+        <section id="detail" class="hidden"><h1 id="detail-title"></h1><p id="detail-status" role="status"></p><div id="detail-progress" class="owned-progress hidden"><div class="owned-progress-track"><div id="detail-progress-fill" class="owned-progress-fill"></div></div><span id="detail-progress-text" class="owned-muted"></span></div><p id="detail-stage" class="owned-muted"></p><p id="detail-precheck" class="owned-muted"></p><p id="detail-stance" class="owned-muted"></p><div id="review-manage" class="hidden"><button id="btn-rereview" class="owned-manage-btn" type="button">重新审查</button><button id="btn-archive" class="owned-manage-btn" type="button">归档</button><button id="btn-delete" class="owned-manage-btn owned-manage-danger" type="button">删除</button></div><div class="owned-actions hidden" id="export-actions"><button id="export-report" class="secondary" type="button" disabled>导出审查报告（DOCX）</button></div><div id="items"></div><div id="capabilities"></div></section>
       </div>
     </section>
   </main>
   <dialog id="confirm" aria-labelledby="confirm-title"><h2 id="confirm-title">请确认合同类型</h2><p id="confirm-summary"></p><p>请选择使用哪类规则审查。</p><div class="owned-actions"><button id="confirm-switch" class="primary" type="button">使用建议类型</button><button id="confirm-keep" class="secondary" type="button">保留原类型</button><button id="confirm-cancel" class="secondary" type="button">取消</button></div></dialog>
   <dialog id="evidence-dialog" aria-labelledby="evidence-title"><h2 id="evidence-title">原文定位</h2><p id="evidence-meta" class="owned-muted"></p><blockquote id="evidence-quote" class="owned-card-quote"></blockquote><div id="evidence-context" class="owned-evidence-context"></div><div class="owned-actions"><button id="evidence-close" class="secondary" type="button">关闭</button></div></dialog>
+  <dialog id="delete-confirm" aria-labelledby="delete-confirm-title"><h2 id="delete-confirm-title">确认删除</h2><p id="delete-confirm-text"></p><p class="owned-muted">删除后不可恢复：该记录的审查结果、对话、草案与调用记录将一并清除。</p><div class="owned-actions"><button id="delete-confirm-ok" class="owned-manage-btn owned-manage-danger" type="button">确认删除</button><button id="delete-confirm-cancel" class="secondary" type="button">取消</button></div></dialog>
   <script src="/static/owned_workspace.js"></script>
 </body>
 </html>

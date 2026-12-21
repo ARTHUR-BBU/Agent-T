@@ -276,3 +276,56 @@ async def upload_owned_contract(request: Request):
     finally:
         if not transferred:
             _SLOTS.release()
+
+
+@router.post("/{review_id}/rereview")
+async def rereview_owned_contract(review_id: str, request: Request):
+    """重新审查（老板反馈 2026-12-19 列表管理）：复用原合同全文+品类+立场，
+    走与上传完全相同的管线（预审/预算/排队/白名单）。仅已完成记录可重审
+    （失败记录未存正文）。响应结构与 /upload 一致（含类型确认分支）。"""
+    if (not owned_llm_transport.enabled() or store_module._ACCOUNT_MODE != "1"
+            or os.getenv("CONTRACT_ACCOUNT_UPLOAD_TRIAL") != "1"
+            or os.getenv("CONTRACT_ACCOUNT_READ_TRIAL") != "1"
+            or os.getenv("RULE_EXECUTION_DB_TRIAL") != "1"):
+        raise HTTPException(404, "账户上传试验未开启")
+    try:
+        accounts, token, path, actor_id = await run_in_threadpool(_authenticate, request)
+    except (AuthenticationError, AuthorizationError, ValueError) as exc:
+        raise _error(exc) from exc
+    await rate_limit.upload_rate_limit(request)
+    if _USER_LIMITER.limit() > 0 and not _USER_LIMITER.allow(actor_id):
+        raise HTTPException(429, "上传过于频繁，请稍后重试", headers={"Retry-After": "60"})
+    if not _SLOTS.acquire(blocking=False):
+        raise HTTPException(429, "当前审查排队已满，请稍后重试")
+    transferred = False
+    try:
+        original = OwnedReviewStore(accounts, ReviewStore(str(path))).get(token, review_id)
+        if original is None:
+            raise HTTPException(404, "审查记录不存在")
+        if original.get("status") != "done" or not (original.get("text") or "").strip():
+            raise HTTPException(422, "仅已完成的审查支持重新审查")
+        # 类型确认闭环：首查不带票用原品类；intake 建议换类时前端带确认票+
+        # 选择的品类重查（与 /upload 的 confirm 分支同机制）
+        ticket = (request.query_params.get("confirmation_token") or "").strip()
+        if len(ticket) > 128:
+            raise HTTPException(422, "确认信息无效")
+        chosen = (request.query_params.get("category") or "").strip()
+        if ticket and not re.fullmatch(r"[a-z0-9_]{1,64}", chosen):
+            raise HTTPException(422, "确认信息无效")
+        category = chosen if (ticket and chosen) else str(original.get("category") or "")
+        payload = (original["text"].encode("utf-8"),
+                   str(original.get("filename") or "重新审查.txt"),
+                   "pasted_text",
+                   category,
+                   str(original.get("input_stance") or "neutral"),
+                   ticket)
+        result = await run_in_threadpool(_workflow, accounts, token, path, payload, threading.Event())
+        transferred = result.get("status") in ("uploaded", "category_confirm")
+        return JSONResponse(result, headers={"Cache-Control": "no-store"})
+    except HTTPException:
+        raise
+    except (AuthenticationError, AuthorizationError, ValueError) as exc:
+        raise _error(exc) from exc
+    finally:
+        if not transferred:
+            _SLOTS.release()

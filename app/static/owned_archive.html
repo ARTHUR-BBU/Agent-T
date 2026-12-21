@@ -1,0 +1,24 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>已归档 · 合同审查</title>
+  <link rel="stylesheet" href="/static/styles.css"><link rel="stylesheet" href="/static/owned_workspace.css">
+</head>
+<body class="owned-body">
+  <header class="owned-header"><strong>审 <span>合同审查</span></strong><a id="link-workspace" href="/static/owned_workspace.html">返回工作台</a><span class="owned-header-spacer"></span><span id="header-identity" class="owned-header-identity hidden"></span></header>
+  <main class="owned-layout">
+    <section class="owned-content">
+      <p id="message" role="status" aria-live="polite"></p>
+      <section id="archive-pane" class="owned-form">
+        <h1>已归档</h1>
+        <p class="owned-muted" style="margin:-8px 0 22px;">归档的审查不在工作区列表里；可在此调回工作区，或删除。</p>
+        <div id="archive-list" aria-live="polite"></div>
+      </section>
+      <section id="archive-login" class="owned-form hidden"><h1>请先登录</h1><p class="owned-muted">请先回到<a href="/static/owned_workspace.html">工作台</a>登录账户，再查看已归档的审查。</p></section>
+    </section>
+  </main>
+  <dialog id="delete-confirm" aria-labelledby="delete-confirm-title"><h2 id="delete-confirm-title">确认删除</h2><p id="delete-confirm-text"></p><p class="owned-muted">删除后不可恢复：该记录的审查结果、对话、草案与调用记录将一并清除。</p><div class="owned-actions"><button id="delete-confirm-ok" class="owned-manage-btn owned-manage-danger" type="button">确认删除</button><button id="delete-confirm-cancel" class="secondary" type="button">取消</button></div></dialog>
+  <script src="/static/owned_archive.js"></script>
+</body>
+</html>

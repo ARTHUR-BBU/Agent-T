@@ -182,3 +182,93 @@ print(json.dumps({'ok': True}))
                             text=True, encoding="utf-8", timeout=90)
     assert result.returncode == 0, result.stderr[-1500:]
     assert _json.loads(result.stdout.strip()) == {"ok": True}
+
+
+def test_account_http_review_management_delete_archive_rereview(tmp_path):
+    """列表管理三件套（老板反馈 2026-12-19）HTTP 集成：归档可逆+视图过滤、
+    所有者硬删（卫星表+任务链清干净+跨账号不可见）、重审复用原文走同管线。"""
+    path = tmp_path / "accounts.sqlite"
+    shared = tmp_path / "shared.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    create_active_account(accounts, admin, "bobby", "乙", "bobby-password-123", "user")
+    OwnedReviewStore(accounts, ReviewStore(str(path)))
+    versions = RuleVersionStore(accounts)
+    for category in ("procurement", "lease"):
+        versions.initialize(admin, category, capture_rule_snapshot(category).config_bytes)
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+                                              "APPDATA", "LOCALAPPDATA", "USERPROFILE") if key in os.environ}
+    env.update(OWNED_LLM_EXECUTION="1", ACCOUNT_LOCAL_ENABLED="1", ACCOUNT_DB_PATH=str(path), STORE_DB_PATH=str(shared),
+               RULE_EXECUTION_DB_TRIAL="1", CONTRACT_ACCOUNT_READ_TRIAL="1", CONTRACT_ACCOUNT_UPLOAD_TRIAL="1",
+               PRECHECK_ENABLED="true", CATEGORY_SUGGEST_ENABLED="false", QUALITY_ENABLED="false", OBJECTIONS_ENABLED="false",
+               RATE_LIMIT_UPLOAD_PER_MINUTE="0", PYTHONIOENCODING="utf-8")
+    script = r'''
+import json, time
+from fastapi.testclient import TestClient
+from app.main import app
+from app.services import precheck
+from app.services.account_store import AccountStore
+precheck.run_precheck = lambda *args, **kwargs: precheck.PrecheckOutcome(skip_reason="disabled")
+def client(): return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 12345))
+origin = {"Origin": "http://127.0.0.1:8000"}
+with client() as alice, client() as bob:
+    a = alice.post("/api/local-accounts/login", json={"username":"alice", "password":"alice-password-123"}, headers=origin)
+    b = bob.post("/api/local-accounts/login", json={"username":"bobby", "password":"bobby-password-123"}, headers=origin)
+    assert a.status_code == b.status_code == 200
+    ah = {**origin, "X-CSRF-Token": a.json()["csrf_token"]}
+    bh = {**origin, "X-CSRF-Token": b.json()["csrf_token"]}
+    url = "/api/local-accounts/contracts/upload"
+    up = alice.post(url, data={"pasted_text":"虚构采购合同：甲方向乙方购买设备，验收后付款。", "category":"procurement", "stance":"neutral"}, headers=ah)
+    assert up.status_code == 200 and up.json()["status"] == "uploaded", up.text
+    rid = up.json()["review_id"]
+    detail = "/api/local-accounts/contracts/" + rid
+    for _ in range(150):
+        result = alice.get(detail, headers=ah)
+        if result.json().get("status") in ("done", "error"): break
+        time.sleep(.1)
+    assert result.json()["status"] == "done", result.text
+    # -- 归档可逆 + 视图过滤 --
+    arch = "/api/local-accounts/contracts/" + rid + "/archive"
+    assert bob.post(arch, json={"archived": True}, headers=bh).status_code == 404
+    assert alice.post(arch, json={"archived": True}, headers=ah).json() == {"ok": True, "archived": True}
+    active = alice.get("/api/local-accounts/contracts", headers=ah).json()["reviews"]
+    archived = alice.get("/api/local-accounts/contracts?view=archived", headers=ah).json()["reviews"]
+    assert rid not in [r["id"] for r in active] and rid in [r["id"] for r in archived]
+    assert alice.post(arch, json={"archived": False}, headers=ah).json()["archived"] is False
+    active = alice.get("/api/local-accounts/contracts", headers=ah).json()["reviews"]
+    assert rid in [r["id"] for r in active]
+    # -- 重审：复用原文同管线，新记录完成且文件名保留 --
+    reup = alice.post("/api/local-accounts/contracts/" + rid + "/rereview", headers=ah)
+    assert reup.status_code == 200 and reup.json()["status"] == "uploaded", reup.text
+    new_rid = reup.json()["review_id"]
+    assert new_rid != rid
+    for _ in range(150):
+        new_result = alice.get("/api/local-accounts/contracts/" + new_rid, headers=ah)
+        if new_result.json().get("status") in ("done", "error"): break
+        time.sleep(.1)
+    assert new_result.json()["status"] == "done", new_result.text
+    assert new_result.json()["filename"] == result.json()["filename"]
+    assert bob.post("/api/local-accounts/contracts/" + rid + "/rereview", headers=bh).status_code == 404
+    # -- 删除：跨账号 404、所有者硬删、详情 404、再删 404 --
+    assert bob.delete("/api/local-accounts/contracts/" + rid, headers=bh).status_code == 404
+    assert alice.delete("/api/local-accounts/contracts/" + rid, headers=ah).json() == {"ok": True}
+    assert alice.get(detail, headers=ah).status_code == 404
+    assert alice.delete("/api/local-accounts/contracts/" + rid, headers=ah).status_code == 404
+    from pathlib import Path
+    with AccountStore(Path(__import__("os").environ["ACCOUNT_DB_PATH"]))._connect() as conn:
+        names = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        assert conn.execute("SELECT 1 FROM owned_review_jobs WHERE review_id=?", (rid,)).fetchone() is None
+        if "revision_drafts" in names:
+            assert conn.execute("SELECT 1 FROM revision_drafts WHERE review_id=?", (rid,)).fetchone() is None
+        if "owned_ask_attempts" in names:
+            assert conn.execute("SELECT 1 FROM owned_ask_attempts WHERE review_id=?", (rid,)).fetchone() is None
+    # 删重审卷，收尾清场
+    assert alice.delete("/api/local-accounts/contracts/" + new_rid, headers=ah).json() == {"ok": True}
+    print(json.dumps({"ok": True}))
+'''
+    result = subprocess.run([sys.executable, "-X", "utf8", "-c", script], env=env,
+                            capture_output=True, text=True, encoding="utf-8", timeout=180)
+    assert result.returncode == 0, result.stderr[-2000:]
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == {"ok": True}

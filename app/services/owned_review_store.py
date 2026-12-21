@@ -116,9 +116,11 @@ class OwnedReviewStore:
                 return None
             return json.loads(row["data"])
 
-    def list_reviews(self, token: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def list_reviews(self, token: str, *, limit: int = 50, view: str = "active") -> list[dict[str, Any]]:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 50:
             raise ValueError("列表数量无效")
+        if view not in ("active", "archived"):
+            raise ValueError("列表视图无效")
         with closing(self.accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = self.accounts._session(conn, token)
@@ -130,10 +132,42 @@ class OwnedReviewStore:
             result = []
             for row in rows:
                 data = json.loads(row["data"])
+                # 归档管理（老板反馈 2026-12-19）：active 视图隐藏归档、archived 视图只看归档
+                if bool(data.get("archived")) != (view == "archived"):
+                    continue
                 result.append({"id": row["id"], "created_at": row["created_at"],
                                "filename": data.get("filename") or "", "category": data.get("category") or "",
                                "category_label": data.get("category_label") or "", "status": data.get("status") or "pending"})
             return result
+
+    def delete_review(self, token: str, review_id: str) -> bool:
+        """所有者硬删审查记录（老板反馈 2026-12-19 列表管理能力）：单事务清
+        卫星表+审查行。任务链（owned_review_jobs→调用账本/预审/worker 声明）
+        经 reviews 行外键 ON DELETE CASCADE 连坐清除；无外键的 owned 卫星表
+        （追问尝试/补写调用/修订草案/选定/影响/请求）显式删除，缺表跳过。
+        进行中的审查不可删（先等终态）。返回是否删除（不属于你=False）。"""
+        if not isinstance(review_id, str) or not review_id:
+            raise ValueError("审查编号无效")
+        with closing(self.accounts._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            actor = self.accounts._session(conn, token)
+            row = conn.execute("SELECT data FROM reviews WHERE id=? AND owner_user_id=?",
+                               (review_id, actor["id"])).fetchone()
+            if row is None:
+                return False
+            job = conn.execute("SELECT status FROM owned_review_jobs WHERE review_id=?",
+                               (review_id,)).fetchone()
+            if job is not None and job["status"] == "running":
+                raise ValueError("审查进行中，暂不能删除；请等它结束后再试。")
+            existing = {r["name"] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            for table in ("owned_ask_attempts", "remediation_calls", "revision_drafts",
+                          "selected_drafts", "impact_reports", "owned_revision_requests"):
+                if table in existing:
+                    conn.execute(f"DELETE FROM {table} WHERE review_id=?", (review_id,))
+            conn.execute("DELETE FROM reviews WHERE id=?", (review_id,))
+            self.accounts._session(conn, token)
+        return True
 
     def mutate(self, token: str, review_id: str, change: Callable[[dict[str, Any]], None]) -> dict[str, Any] | None:
         with closing(self.accounts._connect()) as conn, conn:

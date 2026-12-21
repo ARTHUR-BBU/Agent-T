@@ -357,6 +357,147 @@ def test_empty_history_shows_friendly_hint(desktop_page, base_url):  # noqa: F81
     assert page.locator("#history .owned-history-item").count() == 0
 
 
+def test_history_rows_have_management_actions(desktop_page, base_url):  # noqa: F811
+    """管理动作条钉（老板反馈 UI 返工版）：重审/归档/删除在审查主位上部
+    （立体按钮），终态亮起；侧栏行纯净无行内动作；删除走页面内 dialog
+    确认（可取消）；归档后按钮文案就地切换、已归档视图可找回。"""
+    page = desktop_page
+    detail_state = {"body": {"id": "r1", "filename": "合同甲.txt", "status": "done", "category": "lease",
+                             "precheck": {"performed": False, "skip_reason": "disabled"}, "items": [],
+                             "archived": False}}
+    list_state = {"archived": False, "deleted": False}
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        method = route.request.method
+        if path == "/session":
+            body = {"csrf_token": "t", "user": {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}}
+        elif path.startswith("/contracts/r1/archive"):
+            archived = json.loads(route.request.post_data or "{}").get("archived", True)
+            list_state["archived"] = archived
+            detail_state["body"]["archived"] = archived
+            body = {"ok": True, "archived": archived}
+        elif path.startswith("/contracts/r1") and method == "DELETE":
+            list_state["deleted"] = True
+            body = {"ok": True}
+        elif path == "/contracts" or path.startswith("/contracts?"):
+            view = "archived" if "view=archived" in path else "active"
+            gone = list_state["deleted"] or (list_state["archived"] != (view == "archived"))
+            rows = [] if gone else [{"id": "r1", "filename": "合同甲.txt", "status": "done"}]
+            body = {"reviews": rows}
+        elif path.startswith("/contracts/r1"):
+            body = detail_state["body"]
+        else:
+            body = {}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+    page.route("**/api/local-accounts/**", accounts)
+    page.route("**/api/categories", lambda route: route.fulfill(
+        status=200, content_type="application/json", body=json.dumps({"categories": []})))
+    page.goto(base_url + "/static/owned_workspace.html", wait_until="domcontentloaded")
+    row = page.locator('.owned-history-item[data-review-id="r1"]')
+    row.wait_for(timeout=30000)
+    # 侧栏行纯净：无行内管理动作
+    expect(page.locator(".owned-history-action")).to_have_count(0)
+    # 打开详情 → 管理条亮起（主位上部），归档文案初始
+    row.click()
+    page.locator("#detail:not(.hidden)").wait_for(timeout=15000)
+    bar = page.locator("#review-manage")
+    expect(bar).to_be_visible(timeout=15000)
+    expect(page.locator("#btn-archive")).to_have_text("归档")
+    # 归档：文案就地切换；行从工作区列表消失（档案区独立页承接，另有钉）
+    page.click("#btn-archive")
+    expect(page.locator("#btn-archive")).to_have_text("取消归档", timeout=15000)
+    expect(page.locator(".owned-history-item")).to_have_count(0, timeout=30000)
+    # 删除：先取消（行还在……本例归档态列表为空，改为直接确认路径验证弹窗流）
+    page.click("#btn-delete")
+    expect(page.locator("#delete-confirm")).to_be_visible(timeout=15000)
+    page.click("#delete-confirm-cancel")
+    page.click("#btn-delete")
+    expect(page.locator("#delete-confirm")).to_be_visible(timeout=15000)
+    page.click("#delete-confirm-ok")
+    expect(page.locator("#upload-form")).to_be_visible(timeout=30000)
+
+
+def test_archive_page_lists_and_restores(desktop_page, base_url):  # noqa: F811
+    """档案区页钉（老板反馈 UI 返工）：顶栏「已归档」入口指向独立档案区；
+    页面列归档记录，「调回工作区」解除归档，「删除」走 dialog 确认流。"""
+    page = desktop_page
+    list_state = {"archived_set": {"r1", "r2"}, "deleted": set()}
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        method = route.request.method
+        if path == "/session":
+            body = {"csrf_token": "t", "user": {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}}
+        elif path.startswith("/contracts/r1/archive"):
+            if json.loads(route.request.post_data or "{}").get("archived") is False:
+                list_state["archived_set"].discard("r1")
+            body = {"ok": True, "archived": False}
+        elif path.startswith("/contracts/r2/archive"):
+            if json.loads(route.request.post_data or "{}").get("archived") is False:
+                list_state["archived_set"].discard("r2")
+            body = {"ok": True, "archived": False}
+        elif path.startswith("/contracts/r1") and method == "DELETE":
+            list_state["deleted"].add("r1")
+            body = {"ok": True}
+        elif path.startswith("/contracts/r2") and method == "DELETE":
+            list_state["deleted"].add("r2")
+            body = {"ok": True}
+        elif path == "/contracts" or path.startswith("/contracts?"):
+            view = "archived" if "view=archived" in path else "active"
+            rows = []
+            if view == "archived":
+                rows = [{"id": rid, "filename": f"合同{rid}.txt", "status": "done"}
+                        for rid in ("r1", "r2") if rid in list_state["archived_set"] and rid not in list_state["deleted"]]
+            body = {"reviews": rows}
+        else:
+            body = {}
+        route.fulfill(status=200, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+    page.route("**/api/local-accounts/**", accounts)
+    page.goto(base_url + "/static/owned_archive.html", wait_until="domcontentloaded")
+    expect(page.locator(".owned-archive-row")).to_have_count(2, timeout=30000)
+    # 调回工作区：r1 行消失（档案区只剩 r2）
+    page.locator(".owned-archive-row", has_text="合同r1.txt").locator(
+        ".owned-manage-btn", has_text="调回工作区").click()
+    expect(page.locator(".owned-archive-row")).to_have_count(1, timeout=30000)
+    expect(page.locator(".owned-archive-row", has_text="合同r2.txt")).to_have_count(1)
+    # 删除：dialog 确认流——先取消（行还在），再确认（行消失）
+    page.locator(".owned-archive-row", has_text="合同r2.txt").locator(
+        ".owned-manage-danger", has_text="删除").click()
+    expect(page.locator("#delete-confirm")).to_be_visible(timeout=15000)
+    page.click("#delete-confirm-cancel")
+    expect(page.locator(".owned-archive-row")).to_have_count(1)
+    page.locator(".owned-archive-row", has_text="合同r2.txt").locator(
+        ".owned-manage-danger", has_text="删除").click()
+    expect(page.locator("#delete-confirm")).to_be_visible(timeout=15000)
+    page.click("#delete-confirm-ok")
+    expect(page.locator(".owned-archive-row")).to_have_count(0, timeout=30000)
+    expect(page.locator(".owned-archive-name", has_text="没有已归档")).to_have_count(0)
+    expect(page.locator("#archive-list")).to_contain_text("没有已归档的审查记录")
+
+
+def test_processing_shows_stage_progress_bar(desktop_page, base_url):  # noqa: F811
+    """分段进度条（老板反馈回归钉）：processing+scoring → 条可见、四格亮第 2
+    格（宽 50%）、步数文字在场；终态 done → 条隐藏。映射 pipeline 真实阶段
+    （scanning→scoring→analyzing→收尾），不编百分比。"""
+    page = desktop_page
+    detail_state = {"body": {"id": "r1", "filename": "合同甲.txt", "status": "processing",
+                             "stage": "scoring",
+                             "precheck": {"performed": False, "skip_reason": "disabled"}, "items": []}}
+    _terminal_session_stub(
+        page, rows=[{"id": "r1", "filename": "合同甲.txt", "status": "processing"}], detail_state=detail_state)
+    _login_workspace(page, base_url)
+    row = page.locator('.owned-history-item[data-review-id="r1"]')
+    row.click()
+    page.locator("#detail:not(.hidden)").wait_for(timeout=15000)
+    expect(page.locator("#detail-progress")).to_be_visible(timeout=15000)
+    page.wait_for_function(
+        "document.getElementById('detail-progress-fill').style.width === '50%'", timeout=15000)
+    expect(page.locator("#detail-progress-text")).to_contain_text("第 2 / 4 步：模型评分")
+    detail_state["body"]["status"] = "done"
+    detail_state["body"]["stage"] = "done"
+    expect(page.locator("#detail-progress")).to_be_hidden(timeout=15000)
+
+
 def test_item_quote_context_renders_highlighted_hit(desktop_page, base_url):  # noqa: F811
     """宽窗上下文+命中段高亮（老板反馈 2026-12-19 摘录增强回归钉）：条目原文
     呈现 quote_context，命中段按 quote_hit_offset 用 <mark class=owned-quote-hit>
@@ -425,7 +566,7 @@ def _terminal_session_stub(page, rows, detail_state):
         path = route.request.url.split("/api/local-accounts", 1)[1]
         if path == "/session":
             body = {"csrf_token": "test-token", "user": {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}}
-        elif path == "/contracts":
+        elif path == "/contracts" or path.startswith("/contracts?"):
             body = {"reviews": rows}
         elif path.startswith("/contracts/") and path != "/contracts/upload":
             body = detail_state["body"]
@@ -487,7 +628,7 @@ def test_late_response_after_switching_review_does_not_touch_page(desktop_page, 
         path = route.request.url.split("/api/local-accounts", 1)[1]
         if path == "/session":
             body = {"csrf_token": "test-token", "user": {"id": "alice", "display_name": "甲", "role": "user", "must_change_password": False}}
-        elif path == "/contracts":
+        elif path == "/contracts" or path.startswith("/contracts?"):
             body = {"reviews": [{"id": "r1", "filename": "合同甲.txt", "status": "processing"},
                                 {"id": "r2", "filename": "合同乙.txt", "status": "done"}]}
         elif path == "/contracts/r2":

@@ -228,7 +228,7 @@ def _locate_evidence(text, ref):
         ("ambiguous" if status == "ambiguous" else "verified")
 
 
-def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
+def _read(request: Request, *, review_id: str | None = None, limit: int = 50, view: str = "active"):
     if os.getenv("CONTRACT_ACCOUNT_READ_TRIAL") != "1":
         raise HTTPException(404, "账户合同试验未开启")
     try:
@@ -265,6 +265,9 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
                 result = []
                 for row in rows:
                     data = json.loads(row["data"])
+                    # 归档管理（老板反馈 2026-12-19）：active 隐藏归档、archived 只看归档
+                    if bool(data.get("archived")) != (view == "archived"):
+                        continue
                     result.append({"id": row["id"], "created_at": row["created_at"],
                                    **{key: data.get(key) for key in ("filename", "category", "category_label", "status")}})
                 return {"reviews": result, "scope": "isolated_read_trial"}
@@ -294,13 +297,73 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50):
 
 
 @router.get("")
-def list_owned_reviews(request: Request, limit: int = Query(default=50, ge=1, le=50)):
-    return JSONResponse(_read(request, limit=limit), headers={"Cache-Control": "no-store"})
+def list_owned_reviews(request: Request, limit: int = Query(default=50, ge=1, le=50),
+                       view: str = Query(default="active")):
+    if view not in ("active", "archived"):
+        raise HTTPException(422, "列表视图无效")
+    return JSONResponse(_read(request, limit=limit, view=view), headers={"Cache-Control": "no-store"})
 
 
 @router.get("/{review_id}")
 def get_owned_review(review_id: str, request: Request):
     return JSONResponse(_read(request, review_id=review_id), headers={"Cache-Control": "no-store"})
+
+
+# ---------- 列表管理：删除 / 归档（老板反馈 2026-12-19） ----------
+
+def _write_owned(request: Request):
+    """写语义边界（Origin/host/代理头全套+CSRF），返回 (owned store, token)。"""
+    if os.getenv("ACCOUNT_LOCAL_ENABLED") != "1" or os.getenv("CONTRACT_ACCOUNT_READ_TRIAL") != "1":
+        raise HTTPException(404, "账户合同试验未开启")
+    try:
+        path = _guard(request, write=True)
+        if not path.is_file():
+            raise HTTPException(503, "账户合同试验数据库不可用")
+    except OSError as exc:
+        raise HTTPException(503, "账户合同试验数据库不可用") from exc
+    token = _token(request)
+    _csrf_or_403(request, path, token)
+    from app.services.owned_review_store import OwnedReviewStore
+    from app.services.store import ReviewStore
+    accounts = AccountStore(path)
+    owned = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    return owned, token
+
+
+class OwnedArchiveBody(BaseModel):
+    archived: bool
+
+
+@router.delete("/{review_id}")
+def delete_owned_review(review_id: str, request: Request):
+    """删除审查记录：所有者硬删，卫星数据（追问/补写/修订/影响）与任务链
+    （经外键级联含调用账本）单事务清干净；进行中不可删。删除不可恢复。"""
+    owned, token = _write_owned(request)
+    try:
+        deleted = owned.delete_review(token, review_id)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (AuthenticationError, AuthorizationError) as exc:
+        raise _error(exc) from exc
+    if not deleted:
+        raise HTTPException(404, "审查记录不存在")
+    return JSONResponse({"ok": True}, headers={"Cache-Control": "no-store"})
+
+
+@router.post("/{review_id}/archive")
+def archive_owned_review(review_id: str, body: OwnedArchiveBody, request: Request):
+    """归档/取消归档（可逆）：归档行在默认列表隐藏，「已归档」视图可见。"""
+    owned, token = _write_owned(request)
+    try:
+        data = owned.mutate(token, review_id, lambda d: d.update(archived=bool(body.archived)))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    except (AuthenticationError, AuthorizationError) as exc:
+        raise _error(exc) from exc
+    if data is None:
+        raise HTTPException(404, "审查记录不存在")
+    return JSONResponse({"ok": True, "archived": bool(data.get("archived"))},
+                        headers={"Cache-Control": "no-store"})
 
 
 # ---------- M2：本人报告导出（仅 owner；管理员不得越权） ----------
