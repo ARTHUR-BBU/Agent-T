@@ -672,7 +672,11 @@ def evidence_context(review_id: str, request: Request,
     refs = [r for r in _iter_evidence_refs(data) if r.get("evidence_id") == evidence_id]
     if not refs:
         raise HTTPException(404, "证据不存在或已过期")
-    versions = {str(r.get("document_version") or "") for r in refs}
+    # 主张实例（claims）里的证据副本不带 document_version（方案C 生产实证
+    # 2026-12-21：同一证据票 3 权威+3 存根 → 版本集合判等恒 409，查看原文
+    # 按钮静默失效）。空版本引用是存根不是票据：版本判等只看权威票据；
+    # 全员无版本仍 409（fail-closed 不放行）。
+    versions = {str(r["document_version"]) for r in refs if r.get("document_version")}
     if versions != {doc_version}:
         raise HTTPException(409, "证据与当前文档版本不符，请刷新后重试")
     ref = refs[0]

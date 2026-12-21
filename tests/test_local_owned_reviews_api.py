@@ -374,6 +374,15 @@ def test_evidence_context_binds_document_version_and_multiple_hits(tmp_path, mon
                                   items=[{"id": "i1", "evidence": {
                                       "evidence_id": "ev-z", "document_version": "dv-1",
                                       "quote": "存档中不存在的一句话", "verification": "missing"}}])
+    # 主张实例存根（无 document_version）与权威票据同 id 并存（方案C 生产
+    # 实证 2026-12-21：存根把版本集合判等搅浑 → 查看原文按钮静默 409）
+    stub_prone = owned.create(tok, filename="存根同票", status="done", text=twice_text,
+                              document_version="dv-1",
+                              items=[{"id": "i1", "evidence": {
+                                  "evidence_id": "ev-ok", "document_version": "dv-1",
+                                  "quote": "特殊条款出现", "verification": "verified"}}])
+    owned.mutate(tok, stub_prone, lambda d: d.update(
+        claims=[{"claim_id": "c1", "claim_instance": "i1", "evidence_id": "ev-ok"}]))
     monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
     monkeypatch.setenv("ACCOUNT_DB_PATH", str(path))
     monkeypatch.setenv("CONTRACT_ACCOUNT_READ_TRIAL", "1")
@@ -391,6 +400,11 @@ def test_evidence_context_binds_document_version_and_multiple_hits(tmp_path, mon
         assert multi["ambiguous"] is True and 2 <= len(multi["snippets"]) <= 3
         for snippet in multi["snippets"]:
             assert "特殊条款出现" in snippet["text"]
+        # 存根同票：无版本的副本不搅浑版本判等 → 200 给正文（方案C 生产实证）
+        stub_ok = a.get(f"{url}/{stub_prone}/evidence/context",
+                        params={"evidence_id": "ev-ok"}, headers=ah)
+        assert stub_ok.status_code == 200, stub_ok.text
+        assert any("特殊条款出现" in sn["text"] for sn in stub_ok.json()["snippets"])
         # 锚点缺失：如实返回引用本身，不冒充已定位
         missing = a.get(f"{url}/{anchor_missing}/evidence/context",
                         params={"evidence_id": "ev-z"}, headers=ah).json()
