@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 from app.services.account_store import AccountStore
 from app.services.owned_review_store import OwnedReviewStore
@@ -251,6 +252,39 @@ with client() as alice, client() as bob:
     assert new_result.json()["status"] == "done", new_result.text
     assert new_result.json()["filename"] == result.json()["filename"]
     assert bob.post("/api/local-accounts/contracts/" + rid + "/rereview", headers=bh).status_code == 404
+    # -- codex P1 钉（槽位所有权）：带确认票的重审走 _workflow 失败路径——
+    #    槽位由 _workflow finally 自释放；端点若再释放即双释放
+    #    （BoundedSemaphore ValueError→500）。另钉 codex P2：票分支立场必须
+    #    为空（旧码恒带原立场，确认请求永远 422「确认时立场…」）。
+    bad = alice.post(detail + "/rereview?confirmation_token=" + "x" * 43 + "&category=lease", headers=ah)
+    assert bad.status_code != 500, bad.text
+    assert "确认已失效" in str(bad.json().get("detail")), bad.text
+    again = alice.post("/api/local-accounts/contracts/" + rid + "/rereview", headers=ah)
+    assert again.status_code == 200 and again.json()["status"] == "uploaded", again.text
+    again_rid = again.json()["review_id"]
+    # -- codex P2 钉（文件名改缀）：原卷是 PDF 名——raw 已是提取好的纯文本，
+    #    重审必须以 .txt 名走 extract_text，不得按 .pdf 走二进制解析器二次提取
+    uid = (a.json().get("user") or {}).get("id")
+    assert uid, a.text
+    from pathlib import Path as _p
+    with AccountStore(_p(__import__("os").environ["ACCOUNT_DB_PATH"]))._connect() as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO reviews (id, created_at, data, owner_user_id) VALUES (?,?,?,?)",
+                     (rid + "-pdf", time.time(), json.dumps({"filename": "采购合同.pdf", "status": "done",
+                      "category": "procurement", "input_stance": "neutral",
+                      "text": "虚构采购合同：甲方向乙方购买设备，验收后付款。"}), uid))
+    pdf_re = alice.post("/api/local-accounts/contracts/" + rid + "-pdf/rereview", headers=ah)
+    assert pdf_re.status_code == 200 and pdf_re.json()["status"] == "uploaded", pdf_re.text
+    pdf_rid = pdf_re.json()["review_id"]
+    for _ in range(150):
+        pdf_result = alice.get("/api/local-accounts/contracts/" + pdf_rid, headers=ah)
+        if pdf_result.json().get("status") in ("done", "error"):
+            break
+        time.sleep(.1)
+    assert pdf_result.json()["filename"] == "采购合同.txt", pdf_result.text
+    # 清场：本段新起的重审卷
+    assert alice.delete("/api/local-accounts/contracts/" + again_rid, headers=ah).json() == {"ok": True}
+    assert alice.delete("/api/local-accounts/contracts/" + pdf_rid, headers=ah).json() == {"ok": True}
+    assert alice.delete("/api/local-accounts/contracts/" + rid + "-pdf", headers=ah).json() == {"ok": True}
     # -- 删除：跨账号 404、所有者硬删、详情 404、再删 404 --
     # 先种卫星行（审计 P2-2：空表守卫会让清理断言变假钉——必须真种真断言）
     from pathlib import Path
@@ -286,3 +320,31 @@ with client() as alice, client() as bob:
                             capture_output=True, text=True, encoding="utf-8", timeout=180)
     assert result.returncode == 0, result.stderr[-2000:]
     assert json.loads(result.stdout.strip().splitlines()[-1]) == {"ok": True}
+
+
+def test_list_reviews_archive_filter_applied_before_limit(tmp_path):
+    """codex P2：归档过滤必须在 SQL LIMIT 之前——先 LIMIT 后过滤会让「最新
+    50 条全在工作区」的账号档案区永远看不到更老的归档卷（归档功能失明）。"""
+    path = tmp_path / "accounts.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    alice = accounts.login("alice", "alice-password-123")
+    store = OwnedReviewStore(accounts, ReviewStore(str(path)))
+    with accounts._connect() as conn, conn:
+        actor = accounts._session(conn, alice)
+        uid = actor["id"]
+        now = time.time()
+        for i in range(55):
+            conn.execute("INSERT INTO reviews (id, created_at, data, owner_user_id) VALUES (?,?,?,?)",
+                         (f"act-{i:02d}", now - 1000 + i,
+                          json.dumps({"filename": f"act{i}.txt", "status": "done"}), uid))
+        for i in range(3):
+            conn.execute("INSERT INTO reviews (id, created_at, data, owner_user_id) VALUES (?,?,?,?)",
+                         (f"arc-{i}", now - 5000 + i,
+                          json.dumps({"filename": f"arc{i}.txt", "status": "done", "archived": True}), uid))
+    archived = store.list_reviews(alice, view="archived")
+    assert [r["id"] for r in archived] == ["arc-2", "arc-1", "arc-0"]
+    active = store.list_reviews(alice, limit=50)
+    assert len(active) == 50 and all(r["id"].startswith("act-") for r in active)

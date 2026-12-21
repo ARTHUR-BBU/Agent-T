@@ -125,16 +125,19 @@ class OwnedReviewStore:
             conn.execute("BEGIN IMMEDIATE")
             actor = self.accounts._session(conn, token)
             cutoff = time.time() - self.reviews.ttl_seconds if self.reviews.ttl_seconds > 0 else None
+            # codex P2：归档过滤必须在 SQL 侧先于 LIMIT——先 LIMIT 再 Python
+            # 过滤会让「最新 50 条全是在工作区」的账号档案区永远看不到更老的
+            # 归档记录。archived 是 JSON 字段：COALESCE 兜底（无键=未归档）。
             rows = conn.execute(
-                "SELECT id, created_at, data FROM reviews WHERE owner_user_id=? AND (? IS NULL OR created_at>=?) "
-                "ORDER BY created_at DESC, id DESC LIMIT ?", (actor["id"], cutoff, cutoff, limit),
+                "SELECT id, created_at, data FROM reviews WHERE owner_user_id=? "
+                "AND (? IS NULL OR created_at>=?) "
+                "AND COALESCE(json_extract(data,'$.archived'),0) = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (actor["id"], cutoff, cutoff, 1 if view == "archived" else 0, limit),
             ).fetchall()
             result = []
             for row in rows:
                 data = json.loads(row["data"])
-                # 归档管理（老板反馈 2026-12-19）：active 视图隐藏归档、archived 视图只看归档
-                if bool(data.get("archived")) != (view == "archived"):
-                    continue
                 result.append({"id": row["id"], "created_at": row["created_at"],
                                "filename": data.get("filename") or "", "category": data.get("category") or "",
                                "category_label": data.get("category_label") or "", "status": data.get("status") or "pending"})

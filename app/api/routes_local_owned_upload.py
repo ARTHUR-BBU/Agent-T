@@ -297,7 +297,12 @@ async def rereview_owned_contract(review_id: str, request: Request):
         raise HTTPException(429, "上传过于频繁，请稍后重试", headers={"Retry-After": "60"})
     if not _SLOTS.acquire(blocking=False):
         raise HTTPException(429, "当前审查排队已满，请稍后重试")
-    transferred = False
+    # 槽位所有权（codex P1）：进入 _workflow 之后释放权移交——其 finally 在
+    # 全部失败/确认路径自释放，uploaded 路径由后台 runner 线程收尾释放
+    # （_start）。本端点此后再释放即双释放（BoundedSemaphore 二次 release
+    # 直接 ValueError→500）。仅 _workflow 尚未接手的早退校验（404/422）由
+    # 本端点负责释放（workflow_started 守卫）。
+    workflow_started = False
     try:
         original = OwnedReviewStore(accounts, ReviewStore(str(path))).get(token, review_id)
         if original is None:
@@ -313,19 +318,26 @@ async def rereview_owned_contract(review_id: str, request: Request):
         if ticket and not re.fullmatch(r"[a-z0-9_]{1,64}", chosen):
             raise HTTPException(422, "确认信息无效")
         category = chosen if (ticket and chosen) else str(original.get("category") or "")
+        # codex P2 两处口径对齐 _workflow：
+        # ① 确认票分支立场必须为空（服务器按原选择自定，非空即 422）；
+        # ② 原文件可能是 PDF/DOCX——raw 已是提取好的 UTF-8 纯文本，文件名
+        #    必须改缀 .txt，否则 extract_text 按原扩展名走二进制解析器二次
+        #    「提取」纯文本（产出乱码/失败）。
+        stem = Path(str(original.get("filename") or "重新审查")).stem.strip() or "重新审查"
+        rereview_name = stem[:100] + ".txt"
         payload = (original["text"].encode("utf-8"),
-                   str(original.get("filename") or "重新审查.txt"),
+                   rereview_name,
                    "pasted_text",
                    category,
-                   str(original.get("input_stance") or "neutral"),
+                   "" if ticket else str(original.get("input_stance") or "neutral"),
                    ticket)
+        workflow_started = True
         result = await run_in_threadpool(_workflow, accounts, token, path, payload, threading.Event())
-        transferred = result.get("status") in ("uploaded", "category_confirm")
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
     except HTTPException:
         raise
     except (AuthenticationError, AuthorizationError, ValueError) as exc:
         raise _error(exc) from exc
     finally:
-        if not transferred:
+        if not workflow_started:
             _SLOTS.release()
