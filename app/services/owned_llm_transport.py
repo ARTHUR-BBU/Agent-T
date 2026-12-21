@@ -113,7 +113,7 @@ def _provider(url: str, model: str, *, decision: bool) -> str:
                 return "cloudflare"
         elif host == "api.deepseek.com" and path in {"/chat/completions", "/v1/chat/completions"} and model == "deepseek-v4-flash":
             return "deepseek"
-        elif host == "open.bigmodel.cn" and path in {"/api/paas/v4/chat/completions", "/api/coding/paas/v4/chat/completions"} and model == "glm-5.2":
+        elif host == "open.bigmodel.cn" and path in {"/api/paas/v4/chat/completions", "/api/coding/paas/v4/chat/completions"} and model in {"glm-5.2", "glm-5.3-flash"}:
             return "zhipu"
         elif host == "api.x.ai" and path == "/v1/chat/completions" and model == "grok-2-latest":
             return "xai"
