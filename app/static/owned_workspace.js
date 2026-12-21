@@ -1373,10 +1373,12 @@
   }
   // 管理动作条（老板反馈 2026-12-19：重审/归档/删除放审查主位上部，立体按钮）。
   // 仅终态（done/error）可见；归档态按钮文案就地切换。
-  function setManageBar(id, terminal, archived) {
+  function setManageBar(id, terminal, archived, canRereview) {
     show("review-manage", !!id && terminal);
     if (!id || !terminal) return;
     $("btn-archive").textContent = archived ? "取消归档" : "归档";
+    // error 卷未存正文，重审必 422——仅 done 亮重审（审计 P3-a）
+    $("btn-rereview").hidden = !canRereview;
   }
   async function openReview(id, button) {
     const current = ++selection; clearTimeout(timer); show("upload-form", false); show("detail", true);
@@ -1413,7 +1415,8 @@
         // 阶段进度（参考版阶段语义接回）：预审/分段节点级进度独立于完成态
         $("detail-stage").textContent = data.stage ? `进度：${STAGE_LABEL[data.stage] || data.stage}` : "";
         renderProgress(data.status, data.stage, data.completion);
-        setManageBar(id, data.status === "done" || data.status === "error", !!data.archived);
+        setManageBar(id, data.status === "done" || data.status === "error", !!data.archived,
+                     data.status === "done");
         $("review-manage").dataset.category = data.category || "";
         $("detail-stance").textContent = data.stance_declaration || "";
         // 导出入口仅对已完成条目开放（未完成不可点 = 不可导出）

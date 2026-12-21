@@ -252,14 +252,28 @@ with client() as alice, client() as bob:
     assert new_result.json()["filename"] == result.json()["filename"]
     assert bob.post("/api/local-accounts/contracts/" + rid + "/rereview", headers=bh).status_code == 404
     # -- 删除：跨账号 404、所有者硬删、详情 404、再删 404 --
+    # 先种卫星行（审计 P2-2：空表守卫会让清理断言变假钉——必须真种真断言）
+    from pathlib import Path
+    with AccountStore(Path(__import__("os").environ["ACCOUNT_DB_PATH"]))._connect() as conn, conn:
+        # 两表懒建（首次实写才建）——种行前先建，DDL 与生产同构
+        conn.execute("CREATE TABLE IF NOT EXISTS ai_finding_status (review_id TEXT NOT NULL, finding_key TEXT NOT NULL, status TEXT NOT NULL, updated_at REAL NOT NULL, PRIMARY KEY (review_id, finding_key))")
+        conn.execute("CREATE TABLE IF NOT EXISTS llm_calls (call_id TEXT PRIMARY KEY, review_id TEXT, node TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL)")
+        conn.execute("INSERT OR REPLACE INTO ai_finding_status VALUES (?,?,?,?)",
+                     (rid, "seed-key", "viewed", time.time()))
+        conn.execute("INSERT INTO llm_calls (call_id,review_id,node,provider,model) VALUES (?,?,?,?,?)",
+                     ("seed-call-1", rid, "precheck", "zhipu", "glm-5.3-flash"))
     assert bob.delete("/api/local-accounts/contracts/" + rid, headers=bh).status_code == 404
     assert alice.delete("/api/local-accounts/contracts/" + rid, headers=ah).json() == {"ok": True}
     assert alice.get(detail, headers=ah).status_code == 404
     assert alice.delete("/api/local-accounts/contracts/" + rid, headers=ah).status_code == 404
     from pathlib import Path
     with AccountStore(Path(__import__("os").environ["ACCOUNT_DB_PATH"]))._connect() as conn:
-        names = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         assert conn.execute("SELECT 1 FROM owned_review_jobs WHERE review_id=?", (rid,)).fetchone() is None
+        # 种过行的两张表（审计 P2-1 原漏）无条件断言——真钉不留退路；
+        # 未种行的懒建表按存在性守卫（有表必清）
+        assert conn.execute("SELECT 1 FROM ai_finding_status WHERE review_id=?", (rid,)).fetchone() is None
+        assert conn.execute("SELECT 1 FROM llm_calls WHERE review_id=?", (rid,)).fetchone() is None
+        names = {r["name"] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "revision_drafts" in names:
             assert conn.execute("SELECT 1 FROM revision_drafts WHERE review_id=?", (rid,)).fetchone() is None
         if "owned_ask_attempts" in names:

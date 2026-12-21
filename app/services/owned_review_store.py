@@ -161,8 +161,9 @@ class OwnedReviewStore:
                 raise ValueError("审查进行中，暂不能删除；请等它结束后再试。")
             existing = {r["name"] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type='table'")}
-            for table in ("owned_ask_attempts", "remediation_calls", "revision_drafts",
-                          "selected_drafts", "impact_reports", "owned_revision_requests"):
+            # 清理清单复用既有 TTL 口径 _RELATED_TABLES（审计 P2-1：另起清单
+            # 漏了 ai_finding_status/llm_calls）∪ owned 卫星 owned_ask_attempts
+            for table in (*_RELATED_TABLES, "owned_ask_attempts"):
                 if table in existing:
                     conn.execute(f"DELETE FROM {table} WHERE review_id=?", (review_id,))
             conn.execute("DELETE FROM reviews WHERE id=?", (review_id,))
