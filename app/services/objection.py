@@ -300,6 +300,23 @@ def _candidates_block(candidates: list[dict[str, Any]], text: str, clause_index:
     return "\n".join(lines)
 
 
+def _loads_obj(text: str) -> Optional[Any]:
+    """严格解析优先；失败做一次**尾逗号修复**后重试。
+
+    背景（2026-12-21 线上 parse_failed 诊断）：glm-5.3-flash 间歇性输出带
+    尾逗号的 JSON（`"item_id": "x",}`），严格 json.loads 两次都拒绝 → 整单
+    parse_failed。只放宽语法层这一处：对象结构、字段白名单与五要件受理
+    校验一律不变（不构成受理语义放宽）。"""
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    try:
+        return json.loads(re.sub(r",\s*([}\]])", r"\1", text))
+    except json.JSONDecodeError:
+        return None
+
+
 def _parse_objections(raw: str) -> Optional[list[dict[str, Any]]]:
     if not raw:
         return None
@@ -307,15 +324,13 @@ def _parse_objections(raw: str) -> Optional[list[dict[str, Any]]]:
     fence = re.match(r"^```(?:json)?\s*([\s\S]*?)\s*```$", text)
     if fence:
         text = fence.group(1).strip()
-    try:
-        obj = json.loads(text)
-    except json.JSONDecodeError:
+    obj = _loads_obj(text)
+    if obj is None:
         m = re.search(r"\{[\s\S]*\}", text)
         if not m:
             return None
-        try:
-            obj = json.loads(m.group(0))
-        except json.JSONDecodeError:
+        obj = _loads_obj(m.group(0))
+        if obj is None:
             return None
     obs = obj.get("objections") if isinstance(obj, dict) else None
     if not isinstance(obs, list):

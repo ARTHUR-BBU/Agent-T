@@ -810,6 +810,77 @@ def test_capability_cards_render_and_evidence_dialog_opens(desktop_page, base_ur
     assert page.locator("#capabilities").inner_text().count("合同正文第一段") == 0
 
 
+_IMPACT_AI = {
+    "findings": [
+        {"finding_key": "kf1", "source_type": "observ", "fact_type": True,
+         "dimension": "consistency", "title": "金额矛盾", "comment": "两处金额不一致",
+         "quote": "唯一句子在此", "clause_id": None, "evidence": None,
+         "status": "pending", "check_state": None, "question_id": "q1",
+         "rule_link": None, "materialized": False, "item_id": None},
+        {"finding_key": "ko1", "source_type": "observ", "fact_type": False,
+         "dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
+         "quote": "", "clause_id": None, "evidence": None,
+         "status": "viewed", "check_state": None, "question_id": None,
+         "rule_link": None, "materialized": False, "item_id": None},
+    ],
+    "findings_state": None,
+    "blind": {"enabled": True, "skipped_reason": None, "state": "empty", "reason": None,
+              "skipped_messages": [], "candidates": []},
+    "quality": {"available": True, "reason": None, "state": "found",
+                "observations": [{"dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
+                                  "quote": "唯一句子在此", "clause_id": None, "evidence": None}],
+                "facts": [], "pending_questions": [], "disclaimer": None},
+    "objections": {"available": True, "reason": None, "state": "empty",
+                   "objections": [], "disclaimer": "异议只是候选线索。"},
+    "verify": {"available": True, "reason": None, "state": "found",
+               "questions": [{"id": "q1", "title": "金额是否含税", "status": "pending",
+                              "quote": "唯一句子在此", "evidence": None, "clause_id": None}],
+               "disclaimer": "核验只是线索。"},
+}
+
+
+def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
+    """老板反馈 2026-12-21 四问：①核验索引卡有「去确认 ↗」跳回可操作发现行；
+    ②观点类（对您的影响）独立分区+作用说明；③同一观察不再重复渲染两遍；
+    ④左栏「本页目录」树状定位+侧栏 sticky 固定。"""
+    page = desktop_page
+    detail = dict(_DETAIL_FULL)
+    detail["ai"] = _IMPACT_AI
+    _capability_workspace(page, base_url, {"r1": detail})
+    page.locator(".owned-history-item[data-review-id=\"r1\"]").click()
+    page.locator("#detail-status").get_by_text("审查已完成").wait_for()
+    # ② 拆卡：事实类在 AI 发现卡；观点类独立卡+作用说明
+    fact_card = page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现")
+    expect(fact_card).to_contain_text("金额矛盾")
+    assert "违约金上限" not in fact_card.inner_text()
+    impact = page.locator("#cap-impact")
+    expect(impact).to_contain_text("违约金上限")
+    expect(impact).to_contain_text("没有逐字原文锚点")
+    expect(impact).to_contain_text("讨论这个观点")   # 观点类入口是讨论，不是确认
+    # ③ 统一发现卡已合并观察：AI 观察整卡撤除，同一观察全文只出现一次
+    assert "一致性 / 完整性 / 影响" not in page.locator("#capabilities").inner_text()
+    assert page.locator("#capabilities").inner_text().count("未见上限约定") == 1
+    # ① 核验索引卡：去确认 ↗ → 跳回发现行（owned-flash 轮廓闪烁）
+    row = page.locator('[data-finding-anchor="kf1"]')
+    page.locator("#cap-verify").get_by_role("button", name="去确认 ↗").click()
+    expect(row).to_have_class(re.compile(r"owned-flash"))
+    # ④ 左栏本页目录：分区齐全；点目录项同样闪烁定位
+    toc = page.locator("#detail-toc")
+    expect(toc).to_be_visible()
+    toc_text = toc.inner_text()
+    for section in ("清单逐条", "AI 发现", "对您的影响（观点）", "需要你确认", "合同条款目录"):
+        assert section in toc_text
+    assert "交付条款" in toc_text and "金额矛盾" in toc_text and "金额是否含税" in toc_text
+    toc.get_by_role("button", name="金额矛盾").click()
+    expect(row).to_have_class(re.compile(r"owned-flash"))
+    impact_card = page.locator("#cap-impact")
+    toc.get_by_role("button", name="对您的影响（观点）").click()
+    expect(impact_card).to_have_class(re.compile(r"owned-flash"))
+    # 侧栏 sticky：滚动右栏时左栏钉住（getComputedStyle 实测，不查样式表源码）
+    assert page.evaluate(
+        "() => getComputedStyle(document.querySelector('.owned-sidebar')).position") == "sticky"
+
+
 def test_capability_states_distinguish_checked_empty_from_not_run(desktop_page, base_url):  # noqa: F811
     """首批验收实物③失败对照：「AI 已检查、没有发现」与「AI 没有完成检查」必须可区分。"""
     page = desktop_page
@@ -1170,7 +1241,7 @@ def test_ai_finding_decisions_submit_status_and_refresh_cards(desktop_page, base
     for label in ("确认无误", "有异议"):
         expect(fact.get_by_role("button", name=label)).to_be_visible()
     assert fact.get_by_role("button", name="讨论这个观点").count() == 0   # 事实类：入口是确认
-    assert "以下包含 AI 的分析观点，仅供参考" in page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现").inner_text()
+    assert "以下发现带原文锚点，仅供参考" in page.locator("#capabilities .owned-cap-card").filter(has_text="AI 发现").inner_text()
 
     fact.get_by_role("button", name="确认无误").click()
     expect(fact.locator(".owned-badge")).to_have_text("已确认")
