@@ -116,16 +116,24 @@ class OwnedReviewStore:
                 return None
             return json.loads(row["data"])
 
-    def list_reviews(self, token: str, *, limit: int = 50) -> list[dict[str, Any]]:
+    def list_reviews(self, token: str, *, limit: int = 50, view: str = "active") -> list[dict[str, Any]]:
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 50:
             raise ValueError("列表数量无效")
+        if view not in ("active", "archived"):
+            raise ValueError("列表视图无效")
         with closing(self.accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
             actor = self.accounts._session(conn, token)
             cutoff = time.time() - self.reviews.ttl_seconds if self.reviews.ttl_seconds > 0 else None
+            # codex P2：归档过滤必须在 SQL 侧先于 LIMIT——先 LIMIT 再 Python
+            # 过滤会让「最新 50 条全是在工作区」的账号档案区永远看不到更老的
+            # 归档记录。archived 是 JSON 字段：COALESCE 兜底（无键=未归档）。
             rows = conn.execute(
-                "SELECT id, created_at, data FROM reviews WHERE owner_user_id=? AND (? IS NULL OR created_at>=?) "
-                "ORDER BY created_at DESC, id DESC LIMIT ?", (actor["id"], cutoff, cutoff, limit),
+                "SELECT id, created_at, data FROM reviews WHERE owner_user_id=? "
+                "AND (? IS NULL OR created_at>=?) "
+                "AND COALESCE(json_extract(data,'$.archived'),0) = ? "
+                "ORDER BY created_at DESC, id DESC LIMIT ?",
+                (actor["id"], cutoff, cutoff, 1 if view == "archived" else 0, limit),
             ).fetchall()
             result = []
             for row in rows:
@@ -134,6 +142,36 @@ class OwnedReviewStore:
                                "filename": data.get("filename") or "", "category": data.get("category") or "",
                                "category_label": data.get("category_label") or "", "status": data.get("status") or "pending"})
             return result
+
+    def delete_review(self, token: str, review_id: str) -> bool:
+        """所有者硬删审查记录（老板反馈 2026-12-19 列表管理能力）：单事务清
+        卫星表+审查行。任务链（owned_review_jobs→调用账本/预审/worker 声明）
+        经 reviews 行外键 ON DELETE CASCADE 连坐清除；无外键的 owned 卫星表
+        （追问尝试/补写调用/修订草案/选定/影响/请求）显式删除，缺表跳过。
+        进行中的审查不可删（先等终态）。返回是否删除（不属于你=False）。"""
+        if not isinstance(review_id, str) or not review_id:
+            raise ValueError("审查编号无效")
+        with closing(self.accounts._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            actor = self.accounts._session(conn, token)
+            row = conn.execute("SELECT data FROM reviews WHERE id=? AND owner_user_id=?",
+                               (review_id, actor["id"])).fetchone()
+            if row is None:
+                return False
+            job = conn.execute("SELECT status FROM owned_review_jobs WHERE review_id=?",
+                               (review_id,)).fetchone()
+            if job is not None and job["status"] == "running":
+                raise ValueError("审查进行中，暂不能删除；请等它结束后再试。")
+            existing = {r["name"] for r in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'")}
+            # 清理清单复用既有 TTL 口径 _RELATED_TABLES（审计 P2-1：另起清单
+            # 漏了 ai_finding_status/llm_calls）∪ owned 卫星 owned_ask_attempts
+            for table in (*_RELATED_TABLES, "owned_ask_attempts"):
+                if table in existing:
+                    conn.execute(f"DELETE FROM {table} WHERE review_id=?", (review_id,))
+            conn.execute("DELETE FROM reviews WHERE id=?", (review_id,))
+            self.accounts._session(conn, token)
+        return True
 
     def mutate(self, token: str, review_id: str, change: Callable[[dict[str, Any]], None]) -> dict[str, Any] | None:
         with closing(self.accounts._connect()) as conn, conn:

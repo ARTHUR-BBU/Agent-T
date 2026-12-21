@@ -221,9 +221,14 @@ def _conclusion(doc: Any, row: dict[str, Any]) -> None:
             # 未知/变体档位不许静默吞掉（遗留项①，肉饼 P2-2）：计数守恒，
             # 且从严往风险侧倒，绝不落进「全部通过」的错误背书
             unknown += 1
+    # AI 补充发现分类计数（老板拍板 2026-12-21：AI 发现与规则核查分类呈现，
+    # 是否采纳由用户自行判断）
+    ai_extra = sum(1 for it in items
+                   if it.get("tag_source") == "ai_finding" and it.get("status") != _WITHDRAWN)
     doc.add_paragraph(
         f"共核查 {len(items)} 项：通过 {counts['通过']} · 需关注 {counts[_ATTENTION]}"
         f" · 未找到 {counts[_NOT_FOUND]} · 本类不适用 {counts[_NA]}"
+        + (f" · 其中 AI 补充发现 {ai_extra} 项" if ai_extra else "")
         + (f" · 已争议撤回 {withdrawn} 项（AI 发现已撤回，历史留痕，不计入风险）"
            if withdrawn else "")
         + (f" · 无法识别档位 {unknown} 项" if unknown else "")
@@ -301,8 +306,14 @@ def _item_details(doc: Any, row: dict[str, Any]) -> None:
         doc.add_paragraph("无适用清单项。")
         return
     for it in shown:
-        doc.add_heading(f"【{it.get('status') or '未判定'}】{it.get('name') or ''}", level=2)
+        is_ai = it.get("tag_source") == "ai_finding"
+        doc.add_heading(f"【{it.get('status') or '未判定'}】{it.get('name') or ''}"
+                        + ("（AI 补充发现）" if is_ai else ""), level=2)
         doc.add_paragraph(_scrub(it.get("note")) or "（无说明）")
+        if is_ai:
+            # 老板拍板 2026-12-21：AI 补充发现与规则核查分类呈现，采纳自担
+            doc.add_paragraph("来源：AI 补充发现（经您确认列入清单，非品类规则核查结论）；"
+                              "是否采纳由您自行判断，重要事项请咨询专业律师。")
         # 原文摘句不做禁语清洗——保真是证据义务：清洗合同原文等于篡改证据。
         # 禁语清洗只作用于模型自由文本（note/summary/comment/policy）。
         quote = it.get("quote") or ""

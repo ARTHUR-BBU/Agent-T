@@ -33,8 +33,14 @@
 .owned-card-head { display:flex; align-items:center; gap:10px; }
 .owned-card-note { margin:8px 0 0; font-size:14px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
 .owned-card-quote { margin:10px 0 0; padding:8px 12px; border-left:3px solid var(--color-divider); background:#f7f8fa; color:var(--color-text-secondary); font-size:13px; line-height:1.6; white-space:pre-wrap; overflow-wrap:anywhere; }
-/* 宽窗上下文里的命中段：加粗+下划线+底色（老板反馈 2026-12-19） */
-.owned-quote-hit { font-weight:700; text-decoration:underline; text-underline-offset:2px; background:#fff3bf; color:inherit; padding:0 1px; border-radius:2px; }
+/* 两层高亮（老板反馈 2026-12-21：范围以句为界）：整句黄底=问题范围；
+命中词加深底色+加粗+下划线=触发点。mark 默认底色清零由类接管 */
+.owned-quote-sentence { background:#fff3bf; color:inherit; padding:0 1px; border-radius:2px; }
+.owned-quote-hit { font-weight:700; text-decoration:underline; text-underline-offset:2px; background:#ffe066; color:inherit; padding:0 1px; border-radius:2px; }
+/* 审查分段进度条：四格映射真实阶段，零动画（无 transition，纪律同 jumpButton） */
+.owned-progress { margin:8px 0; display:flex; align-items:center; gap:10px; }
+.owned-progress-track { flex:1; max-width:420px; height:8px; background:var(--color-divider,#e3e6ea); border-radius:4px; overflow:hidden; }
+.owned-progress-fill { height:100%; background:#2f6f3f; width:0; }
 /* FB-06：登录失败表单内联错误行（红字醒目；输入即清空） */
 .owned-login-error { margin:12px 0 0; padding:10px 12px; color:#9b2c25; background:#fbeeed; border-radius:8px; font-size:14px; font-weight:600; }
 .owned-actions { display:flex; flex-wrap:wrap; gap:10px; }.owned-content #message { color:#9b2c25; }
@@ -101,3 +107,18 @@
 .owned-rev-version-title { margin: 0 0 6px; font-size: 14px; font-weight: 600; }
 .owned-rev-finding .owned-evidence-btn { margin: 0 0 6px; }
 .owned-flash { outline: 3px solid var(--color-attention); outline-offset: 2px; }
+/* 审查主位管理条（老板反馈 2026-12-19）：立体按钮=渐变面+下厚边+按压位移；
+零动画纪律（无 transition，按压态是静态样式切换） */
+#review-manage { margin:10px 0 2px; display:flex; gap:8px; }
+.owned-manage-btn { appearance:none; border:1px solid #b9c2cb; border-bottom:3px solid #8d99a5; border-radius:6px; padding:6px 16px; font-size:13px; cursor:pointer; color:#24313d; background:linear-gradient(180deg,#ffffff 0%,#e9edf1 100%); box-shadow:0 1px 2px rgba(20,32,45,.18); }
+.owned-manage-btn:hover { background:linear-gradient(180deg,#ffffff 0%,#dde3e9 100%); }
+.owned-manage-btn:active { border-bottom-width:1px; transform:translateY(2px); box-shadow:none; }
+.owned-manage-danger { color:#8c2f2f; border-color:#d8b4b4; border-bottom-color:#b07d7d; background:linear-gradient(180deg,#fff 0%,#f3dfdf 100%); }
+.owned-manage-danger:hover { background:linear-gradient(180deg,#fff 0%,#ecd2d2 100%); }
+.owned-manage-btn:focus-visible { outline:2px solid #4a7a9d; outline-offset:1px; }
+/* 档案区（owned_archive.html）：卡片化行，与工作台清单同风格（分隔线+留白） */
+.owned-archive-row { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:14px 4px; border-top:1px solid var(--color-divider); }
+.owned-archive-row:first-child { border-top:0; }
+.owned-archive-name { font-size:15px; color:var(--color-text-secondary,#3d4854); overflow-wrap:anywhere; }
+.owned-archive-actions { display:flex; gap:10px; flex-shrink:0; }
+@media (max-width:700px) { .owned-archive-row { flex-direction:column; align-items:stretch; } .owned-archive-actions { justify-content:flex-end; } }
