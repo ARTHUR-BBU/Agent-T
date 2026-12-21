@@ -311,7 +311,124 @@ def review_findings(row: dict[str, Any], *,
             "item_status": (item_by_finding.get(key) or {}).get("status"),
         })
 
+    # —— P0-2b 改档建议（盲测整改，老钱签认 2026-12-21）——
+    # 受理异议的反证 present 时，向用户提交「升档建议」：模型提议、用户裁决、
+    # 永不自动改档（异议层宪法同构）。四约束逐条落资格闸：
+    # ①条目不设白名单（闸门在反证质量）；②方向单向=只受理 omission 升档，
+    # false_positive（建议降档）连提都不许提；③反证与原摘句非同一处（条款
+    # 归属判定——摘句真实指向错位是五批最高频病灶，字符串匹配挡不住）；
+    # ④观察层降级即禁言（accepted 异议只可能产自异议层成功轮，失败轮整单
+    # unavailable，结构上天然满足）+ 拒绝记忆（disputed 落状态表即不再弹出）。
+    findings.extend(_ce_suggest_findings(row, statuses, item_by_finding))
+
     return {"available": True, "findings": findings}
+
+
+def _clauses_for_span(clause_index: Any, start: int, end: int) -> set[str]:
+    """span 覆盖的条款 id 集合（坐标→条款归属，clause_index 结构唯一权威）。"""
+    out: set[str] = set()
+    clauses = (clause_index or {}).get("clauses") if isinstance(clause_index, dict) else None
+    for c in clauses or []:
+        if isinstance(c, dict) and isinstance(c.get("start"), int) and isinstance(c.get("end"), int):
+            if c["start"] < end and start < c["end"]:  # 区间相交即归属
+                out.add(str(c.get("id")))
+    return out
+
+
+def _ce_suggest_findings(
+    row: dict[str, Any],
+    statuses: dict[str, str],
+    item_by_finding: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """受理异议反证 → 升档建议发现。资格闸见 review_findings 内注释；
+    disputed（用户已驳回）落状态表即「拒绝记忆」，不再重复弹出。"""
+    text = str(row.get("text") or "")
+    clause_index = row.get("clause_index") if isinstance(row.get("clause_index"), dict) else None
+    # 约束④观察层降级即禁言（codex P2 实锤补闸）：质量层跑了但失败
+    # （llm_error/parse_failed/error/budget_exceeded/incomplete_model_output）
+    # → 禁止产出任何改档建议——异议腿成功不代表观察层健康，两腿独立降级。
+    # quality 未跑（disabled/not_attempted/no key）不算降级：异议腿自跑自证。
+    quality = row.get("quality")
+    if isinstance(quality, dict) and quality.get("available") is False and \
+            str(quality.get("reason") or "") in {
+                "llm_error", "parse_failed", "error", "budget_exceeded",
+                "incomplete_model_output"}:
+        return []
+    item_quote_clause: dict[str, set[str]] = {}
+    if clause_index and text:
+        from app.services.clause_index import locate_quote_clauses
+        for it in row.get("items") or []:
+            if isinstance(it, dict) and it.get("id") and it.get("quote"):
+                item_quote_clause[str(it["id"])] = set(
+                    locate_quote_clauses(text, str(it["quote"]), clause_index))
+    out: list[dict[str, Any]] = []
+    for obj in (row.get("objections") or {}).get("objections") or []:
+        if not isinstance(obj, dict):
+            continue
+        item_id = str(obj.get("item_id") or "")
+        direction = str(obj.get("direction") or "")
+        if obj.get("accepted") is not True or direction != "omission":
+            continue  # 约束②：降档方向（false_positive）禁止产出建议
+        if str(obj.get("counter_evidence_status") or "") != "present":
+            continue  # 约束③闸门：反证未定位/声明无 → 不够格
+        ref = obj.get("counter_evidence_ref")
+        if not isinstance(ref, dict) or not str(ref.get("evidence_id") or ""):
+            continue  # 反证票据缺失 → 不够格
+        start, end = ref.get("start"), ref.get("end")
+        if not (type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
+            continue
+        counter_clauses = _clauses_for_span(clause_index, start, end) if clause_index else set()
+        original_clauses = item_quote_clause.get(item_id) or set()
+        if clause_index and not original_clauses:
+            # codex P2 补口：未找到条目的规则摘句为空 → 以异议自带 quote 的
+            # 定位为「原结论位置」；两者都定位不到 = 无法验证非同一处 →
+            # fail-closed 拒收（宁缺毋滥）
+            obj_quote = str(obj.get("quote") or "").strip()
+            if obj_quote:
+                from app.services.clause_index import locate_quote_clauses
+                original_clauses = set(locate_quote_clauses(text, obj_quote, clause_index))
+        if clause_index and counter_clauses and original_clauses and \
+                counter_clauses <= original_clauses:
+            continue  # 约束③非同一处：反证与原摘句同条款 = 摘句指向错位嫌疑
+        if clause_index and not (counter_clauses - original_clauses) and original_clauses:
+            continue  # 反证全部落在原摘句条款内（无独立新位置）→ 同上拒收
+        item = next((it for it in row.get("items") or []
+                     if isinstance(it, dict) and str(it.get("id")) == item_id), {}) or {}
+        item_name = str(item.get("name") or item_id)
+        key = f"ce:{_sha(_SEP.join((item_id, direction, str(ref.get('evidence_id')))))[:16]}"
+        if statuses.get(key) == "disputed":
+            continue  # 拒绝记忆：驳回过的不再弹出（审计留存状态表）
+        located = sorted(counter_clauses)
+        out.append({
+            "finding_key": key,
+            "source_type": "ce_suggest",
+            "fact_type": True,
+            "dimension": "",
+            "title": f"改档建议：{item_name}（未找到 → 需关注）",
+            "comment": (
+                f"模型反证该事项已作约定：{(obj.get('counter_evidence') or '')[:120]}"
+                f"（理由：{(obj.get('legal_reasoning') or '')[:160]}）。"
+                "采纳后作为补充检查项列入清单；原条目档位不变，是否成立由您裁决。"),
+            "quote": str(ref.get("quote") or obj.get("counter_evidence") or "").strip(),
+            "clause_id": located[0] if len(located) == 1 else "",
+            "verification": None,
+            "evidence": {
+                "evidence_id": str(ref.get("evidence_id")),
+                "document_version": str(ref.get("document_version") or row.get("document_version") or ""),
+                "quote": str(ref.get("quote") or ""),
+                "start": start, "end": end,
+                "verification": "verified", "parse_source": "objection",
+            },
+            "status": statuses.get(key, "pending"),
+            "check_state": None,
+            "question_id": None,
+            "rule_link": f"关联规则：{item_name}",
+            "rule_item_id": item_id or None,
+            "materialized": key in item_by_finding,
+            "item_id": (item_by_finding.get(key) or {}).get("id"),
+            "item_status": (item_by_finding.get(key) or {}).get("status"),
+        })
+    return out
 
 
 def materialize(

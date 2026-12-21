@@ -825,6 +825,13 @@ _IMPACT_AI = {
          "quote": "", "clause_id": None, "evidence": None,
          "status": "viewed", "check_state": None, "question_id": None,
          "rule_link": None, "materialized": False, "item_id": None},
+        {"finding_key": "kc1", "source_type": "ce_suggest", "fact_type": True,
+         "dimension": "", "title": "改档建议：交付条款（未找到 → 需关注）",
+         "comment": "模型反证该事项已作约定（理由：正文另有等价安排）。采纳后作为补充检查项列入清单；原条目档位不变。",
+         "quote": "唯一句子在此", "clause_id": "cl-1", "evidence": None,
+         "status": "pending", "check_state": None, "question_id": None,
+         "rule_link": "关联规则：交付条款", "rule_item_id": "rule-1",
+         "materialized": False, "item_id": None},
     ],
     "findings_state": None,
     "blind": {"enabled": True, "skipped_reason": None, "state": "empty", "reason": None,
@@ -833,8 +840,15 @@ _IMPACT_AI = {
                 "observations": [{"dimension": "impact", "title": "违约金上限", "comment": "未见上限约定",
                                   "quote": "唯一句子在此", "clause_id": None, "evidence": None}],
                 "facts": [], "pending_questions": [], "disclaimer": None},
-    "objections": {"available": True, "reason": None, "state": "empty",
-                   "objections": [], "disclaimer": "异议只是候选线索。"},
+    "objections": {"available": True, "reason": None, "state": "found",
+                   "objections": [{"item_id": "rule-1", "direction": "omission",
+                                   "accepted": True, "counter_evidence": "唯一句子在此",
+                                   "counter_evidence_status": "present",
+                                   "counter_evidence_ref": {"evidence_id": "ev-ce-9", "quote": "唯一句子在此",
+                                                            "start": 8, "end": 14, "verification": "verified"},
+                                   "legal_reasoning": "正文另有等价安排承载该事项约定，词表未覆盖。",
+                                   "quote": "唯一句子在此", "clause_id": None, "evidence": None}],
+                   "disclaimer": "异议只是候选线索。"},
     "verify": {"available": True, "reason": None, "state": "found",
                "questions": [{"id": "q1", "title": "金额是否含税", "status": "pending",
                               "quote": "唯一句子在此", "evidence": None, "clause_id": None}],
@@ -862,6 +876,11 @@ def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
     expect(impact).to_contain_text("违约金上限")
     expect(impact).to_contain_text("没有逐字原文锚点")
     expect(impact).to_contain_text("讨论这个观点")   # 观点类入口是讨论，不是确认
+    # P0-2b 改档建议：琥珀候选卡+来源徽标+采纳/驳回按钮文案（老钱签认口径）
+    ce_row = page.locator('[data-finding-anchor="kc1"]')
+    expect(ce_row).to_contain_text("改档建议")
+    expect(ce_row.get_by_role("button", name="采纳建议（列入清单）")).to_be_visible()
+    expect(ce_row.get_by_role("button", name="驳回建议")).to_be_visible()
     # ③ 统一发现卡已合并观察：AI 观察整卡撤除，同一观察全文只出现一次
     assert "一致性 / 完整性 / 影响" not in page.locator("#capabilities").inner_text()
     assert page.locator("#capabilities").inner_text().count("未见上限约定") == 1
