@@ -1193,9 +1193,9 @@ def test_ai_finding_decisions_submit_status_and_refresh_cards(desktop_page, base
     expect(fact.locator(".owned-badge")).to_have_text("已确认")
     assert [body["status"] for body in api.posts("ai-finding/status")] == ["confirmed", "disputed", "confirmed"]
 
-    # 观点类：讨论 / 确认并列入清单 / 有异议；恢复走「已阅」
+    # 观点类：讨论 / 确认并生成修改建议（直达）/ 有异议；恢复走「已阅」
     opinion = _finding_row(page, "违约金上限")
-    for label in ("讨论这个观点", "确认并列入清单", "有异议"):
+    for label in ("讨论这个观点", "确认并生成修改建议", "有异议"):
         expect(opinion.get_by_role("button", name=label)).to_be_visible()
     opinion.get_by_role("button", name="讨论这个观点").click()
     discuss = opinion.locator("[data-role='ask-panel']")
@@ -1212,10 +1212,10 @@ def test_ai_finding_decisions_submit_status_and_refresh_cards(desktop_page, base
                                                    {"finding_key": "k2", "status": "viewed"}]
 
     # 服务端拒绝（HTTP 200 + ok:false）：原因原样进顶部提示，按钮恢复可点
-    opinion.get_by_role("button", name="确认并列入清单").click()
+    opinion.get_by_role("button", name="确认并生成修改建议").click()
     expect(page.locator("#message")).to_have_text("该发现无原文引句与坐标，不能作为清单条目（无原文依据）")
     expect(opinion.locator(".owned-badge")).to_have_text("已阅")
-    expect(opinion.get_by_role("button", name="确认并列入清单")).to_be_enabled()
+    expect(opinion.get_by_role("button", name="确认并生成修改建议")).to_be_enabled()
     # 争议撤回中的观点：只给恢复入口
     withdrawn = _finding_row(page, "影响类观点丙")
     assert withdrawn.get_by_role("button").count() == 1

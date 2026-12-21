@@ -2,6 +2,7 @@
 (() => {
   const $ = (id) => document.getElementById(id);
   let session = null, generation = 0, selection = 0, categories = [], pending = null, busy = false, timer = null;
+  let pendingAutoPanel = null;  // 确认后自动展开面板（老板拍板：AI 发现直达修改建议）
   let currentReview = null, exportingId = null, exportSeq = 0, exportCtl = null, reportUrl = null, reportTimer = null;
   // 第二批能力写口（AI 发现人工决定/追问/修改建议）的页内状态：只存内存，
   // 随 clearPrivate/resetInteraction 整体清空（对话、草案、输入框一律不落浏览器存储）
@@ -284,6 +285,11 @@
         const button = evidenceButton(reviewId, finding.evidence && finding.evidence.evidence_id, finding.clause_id);
         if (button) row.append(button);
         // 物化状态：确认后已列入逐条清单（本页清单在 AI 发现卡上方）
+        if (pendingAutoPanel && pendingAutoPanel.key === finding.finding_key && finding.item_id) {
+          expandedPanels.add(pendingAutoPanel.role + ":" + finding.item_id);
+          collapsedPanels.delete(pendingAutoPanel.role + ":" + finding.item_id);
+          pendingAutoPanel = null;
+        }
         if (finding.materialized) {
           const materialized = capEl("p", "owned-muted");
           materialized.append(finding.status === "disputed"
@@ -546,12 +552,39 @@
         buttons.forEach((b) => { b.disabled = false; });
       }
     };
+    // 确认+直达：先记下自动展开意图再确认，重渲后清单条目的修改建议面板自动亮起
+    const submitAuto = (status, role) => async (event) => {
+      const row = event.currentTarget.closest(".owned-cap-row");
+      const buttons = Array.from(row.querySelectorAll("button"));
+      const snap = takeSnap();
+      buttons.forEach((b) => { b.disabled = true; });
+      pendingAutoPanel = { key: finding.finding_key, role };
+      try {
+        const data = await request(ownedPath(reviewId, "/ai-finding/status"),
+          {method: "POST", body: {finding_key: finding.finding_key, status}});
+        if (!snapCurrent(snap)) return;
+        if (!data.ok) {
+          notice(data.error || "操作失败，请重试");
+          pendingAutoPanel = null;
+          buttons.forEach((b) => { b.disabled = false; });
+          return;
+        }
+        await reload();
+      } catch (e) {
+        if (!snapCurrent(snap)) return;
+        pendingAutoPanel = null;
+        error(e);
+        buttons.forEach((b) => { b.disabled = false; });
+      }
+    };
     const fact = !!finding.fact_type, status = finding.status;
     if (!fact && status !== "disputed") {
       // 观点类（对您的影响）无原文可核：入口是讨论，不是确认
       actions.append(toggleButton("讨论这个观点", "ask", "opinion:" + finding.finding_key, reviewId));
       if (!finding.materialized && finding.anchor_verified) {
-        actions.append(actionButton("确认并列入清单", "owned-btn owned-btn-primary", submit("confirmed")));
+        // 老板拍板 2026-12-21：AI 发现直达修改建议——确认后自动展开清单条目
+        // 的修改建议面板（pendingAutoPanel 在重渲时挂载）
+        actions.append(actionButton("确认并生成修改建议", "owned-btn owned-btn-primary", submitAuto("confirmed", "rev")));
       }
     }
     if (fact && status !== "confirmed" && status !== "disputed") {
