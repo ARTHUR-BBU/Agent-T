@@ -22,7 +22,7 @@ _SCHEMA = """CREATE TABLE owned_llm_attempts (
 )"""
 _NODES = frozenset({"precheck", "category_suggest", "model_review", "quality", "objection", "ask", "revision", "impact", "remediate"})
 _PROVIDERS = frozenset({"deepseek", "zhipu", "xai", "cloudflare", "typesafe"})
-_MODELS = {"deepseek": frozenset({"deepseek-v4-flash"}), "zhipu": frozenset({"glm-5.2"}),
+_MODELS = {"deepseek": frozenset({"deepseek-v4-flash"}), "zhipu": frozenset({"glm-5.2", "glm-5.3-flash"}),
            "xai": frozenset({"grok-2-latest"}), "cloudflare": frozenset({"clef-flash"}), "typesafe": frozenset()}
 _TERMINAL = frozenset({"success", "timeout", "provider_error"})
 
