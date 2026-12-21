@@ -29,7 +29,7 @@ def test_technical_service_category_visible_to_users() -> None:
 def test_engine_entry_works_behind_flag() -> None:
     """引擎测试入口照常（13 项全量）。"""
     out = checklist.run_checklist("乙方应开发系统。", category="technical_service")
-    assert len(out["items"]) == 13
+    assert len([i for i in out["items"] if i.get("tag_source") != "missing_clause"]) == 13
 
 
 def test_hidden_bad_config_still_fails_startup(tmp_path, monkeypatch) -> None:

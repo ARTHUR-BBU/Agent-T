@@ -42,8 +42,9 @@ def annotate_rule_items(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for it in items:
         row = dict(it)
-        # 需关注 from rules get explicit 「规则」 source; others stay null
-        if row.get("status") == STATUS_ATTENTION:
+        # 需关注 from rules get explicit 「规则」 source; others stay null。
+        # P2-2：已有专属来源标记（如 missing_clause）不得覆盖——标注只补空，不夺章
+        if row.get("status") == STATUS_ATTENTION and not row.get("tag_source"):
             row["tag_source"] = "rule"
         else:
             row.setdefault("tag_source", None)

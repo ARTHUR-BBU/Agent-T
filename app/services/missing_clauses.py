@@ -93,9 +93,21 @@ def _clause_segments(text: str) -> list[str]:
 
 def _keyword_hit(text: str, keywords: list[str]) -> Optional[dict[str, Any]]:
     """主/辅双轨匹配（老钱签认②）：≥4 字短语任一命中即"已写"；<4 字泛词
-    须与任一 ≥4 字短语同段共现才计命中。返回首个命中证据或 None。"""
-    phrases = [k for k in keywords if len(k) >= 4]
-    aux = [k for k in keywords if len(k) < 4]
+    须与任一 ≥4 字短语同段共现才计命中；"A+B" 形态=两词同段全现才计"已写"
+    （老钱签认③：nda-4 返还+销毁、proc-3 质保金+比例/返还）。返回首个命中证据或 None。"""
+    and_groups = [[p.strip() for p in k.split("+") if p.strip()]
+                  for k in keywords if "+" in k]
+    and_groups = [g for g in and_groups if g]
+    phrases = [k for k in keywords if "+" not in k and len(k) >= 4]
+    aux = [k for k in keywords if "+" not in k and len(k) < 4]
+    partners = phrases + [p for g in and_groups for p in g]
+    for parts in and_groups:
+        for seg in _clause_segments(text):
+            if all(p in seg for p in parts):
+                pos = text.find(parts[0])
+                if pos >= 0:
+                    return {"keyword": "+".join(parts), "start": pos,
+                            "end": pos + len(parts[0]), "cooccur": True}
     for kw in phrases:
         for m in re.finditer(re.escape(kw), text):
             if _is_toc_line_occurrence(text, m.start(), m.end()):
@@ -103,12 +115,18 @@ def _keyword_hit(text: str, keywords: list[str]) -> Optional[dict[str, Any]]:
             return {"keyword": kw, "start": m.start(), "end": m.end(), "cooccur": False}
     if aux:
         segments = _clause_segments(text)
-        for kw in aux:
-            for seg in segments:
-                if kw in seg and any(p in seg for p in phrases):
-                    pos = text.find(kw)
-                    if pos >= 0:
-                        return {"keyword": kw, "start": pos, "end": pos + len(kw), "cooccur": True}
+        offset = 0
+        for seg in segments:
+            start = text.find(seg, offset)
+            if start < 0:
+                continue
+            offset = start + len(seg)
+            for kw in aux:
+                if kw in seg and any(p in seg for p in partners):
+                    pos = text.find(kw, start)
+                    if pos >= 0 and not _is_toc_line_occurrence(text, pos, pos + len(kw)):
+                        return {"keyword": kw, "start": pos,
+                                "end": pos + len(kw), "cooccur": True}
     return None
 
 
@@ -130,6 +148,25 @@ def run_missing_clauses(text: str, config: dict[str, Any]) -> tuple[list[dict[st
             line_no = text.count("\n", 0, hit["start"]) + 1
             ledger.append({"id": mc_id, "keyword": hit["keyword"],
                            "line": line_no, "cooccur": hit["cooccur"]})
+            # 条件式红线复核（老钱签认③）：关键词已写≠安全——免责型/无但书型
+            # 判据恰恰需要"条款在场+坏形态措辞在场"才成立，命中分支漏检=红线漏报
+            condition = spec.get("condition")
+            if condition and _condition_hits(str(condition), text):
+                items.append({
+                    "id": mc_id,
+                    "name": name,
+                    "status": STATUS_REDLINE,
+                    "note": f"条款已写（第{line_no}行附近命中「{hit['keyword']}」）"
+                            "但条件触发成立（免责/无但书坏形态），升红线待人工确认",
+                    "quote": "",
+                    "hits": [],
+                    "category_na": False,
+                    "blank_flag": False,
+                    "rule_id": None,
+                    "rule_class": "existence",
+                    "tag_source": "missing_clause",
+                    "law_ref": str(spec.get("law_ref") or ""),
+                })
             continue
         severity = str(spec.get("severity") or STATUS_ATTENTION)
         condition = spec.get("condition")

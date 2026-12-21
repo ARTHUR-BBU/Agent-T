@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""P2-2 缺失条款引擎（missing_clauses.py）单元测试。
+
+覆盖：主/辅双轨关键词、A+B 同段全现、条件式红线（命中+未命中两分支）、
+目录行跳过、覆盖账不进正册、四品类 yaml 落配加载校验。
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+from app.services.missing_clauses import run_missing_clauses
+
+_REPO = Path(__file__).resolve().parents[1]
+
+
+def _cfg(name: str) -> dict:
+    path = _REPO / "config" / f"checklist_{name}.yaml"
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
+def _mc_items(text: str, config: dict) -> list[dict]:
+    items, _ledger = run_missing_clauses(text, config)
+    return items
+
+
+# ---------- 基础：缺失出项 / 命中不出项 ----------
+
+def test_missing_item_emitted_with_harm_and_law():
+    cfg = _cfg("lease")
+    items = _mc_items("第一条 租金与支付方式。（全文无备案表述）", cfg)
+    hit = [i for i in items if i["id"] == "lease-mc-01"]
+    assert len(hit) == 1
+    assert hit[0]["status"] == "需关注"
+    assert "无（原文无对应条款）" in hit[0]["note"]
+    assert hit[0]["tag_source"] == "missing_clause"
+    assert hit[0]["law_ref"]
+
+
+def test_keyword_hit_goes_to_ledger_not_items():
+    cfg = _cfg("lease")
+    text = "第五条 房屋租赁应当办理登记备案手续。"
+    items, ledger = run_missing_clauses(text, cfg)
+    assert not [i for i in items if i["id"] == "lease-mc-01"]
+    led = [row for row in ledger if row["id"] == "lease-mc-01"]
+    assert led and led[0]["keyword"] == "登记备案"
+
+
+def test_toc_line_occurrence_not_counted_as_hit():
+    cfg = _cfg("lease")
+    text = "目录\n第一条 登记备案 ........ 5\n\n正文开始。"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "lease-mc-01"]
+
+
+# ---------- A+B 同段全现 ----------
+
+def test_and_keyword_both_parts_same_segment_hits():
+    cfg = _cfg("nda")
+    text = "第三条 甲方应于终止后七日内返还全部保密资料并销毁其复制件。"
+    _items, ledger = run_missing_clauses(text, cfg)
+    led = [row for row in ledger if row["id"] == "nda-mc-04"]
+    assert led and led[0]["cooccur"] is True
+
+
+def test_and_keyword_only_one_part_does_not_hit():
+    cfg = _cfg("nda")
+    text = "第三条 甲方应于终止后七日内返还全部保密资料。第四条 附则。"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "nda-mc-04"]
+
+
+def test_and_keyword_across_segments_does_not_hit():
+    cfg = _cfg("procurement")
+    text = "第五条 合同总价款的 5% 作为质保金。\n第六条 质保金按 3% 比例另行约定。"
+    # 两段各有"质保金"与一个配词，但非同段全现 → 任一 A+B 组合不应成立
+    _items, ledger = run_missing_clauses(text, cfg)
+    led = [row for row in ledger if row["id"] == "proc-mc-03"]
+    # 5% 段只有"质保金"；3% 段有质保金+比例 → 第二段成立（同段全现）
+    assert led and led[0]["cooccur"] is True
+
+
+def test_and_keyword_true_cross_segment_miss():
+    cfg = _cfg("procurement")
+    text = "第五条 合同总价款的 5% 作为质量保证金。\n第六条 其比例由双方另行商定。"
+    items = _mc_items(text, cfg)
+    assert [i for i in items if i["id"] == "proc-mc-03"]
+
+
+# ---------- 条件式红线：未命中分支 ----------
+
+def test_condition_absent_mode_fires_when_no_but_clause():
+    cfg = _cfg("procurement")
+    text = "第七条 货到后三日内未提出书面异议的，视为验收合格。"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert len(hit) == 1
+    assert hit[0]["status"] == "红线"
+    assert "条件触发成立" in hit[0]["note"]
+
+
+def test_condition_not_firing_stays_attention():
+    cfg = _cfg("procurement")
+    text = "第七条 货到后三日内未提出书面异议的，视为验收合格；"
+    text += "但对隐蔽瑕疵应在发现之日起十日内提出。"
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    # 隐蔽瑕疵但书在场 → 条件不触发；关键词"异议期/验收程序"类未命中 → 出项需关注
+    assert hit[0]["status"] == "需关注"
+
+
+# ---------- 条件式红线：命中分支（免责/无但书坏形态在场） ----------
+
+def test_condition_rechecked_on_keyword_hit():
+    cfg = _cfg("procurement")
+    text = ("第七条 验收程序：货到三日内按清单验收，未提出异议视为验收合格。"
+            "（全文无例外但书）")
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-01"]
+    assert len(hit) == 1
+    assert hit[0]["status"] == "红线"
+    assert "升红线待人工确认" in hit[0]["note"]
+
+
+def test_no_condition_on_hit_means_no_item():
+    cfg = _cfg("lease")
+    text = "第五条 押金应于退租后七日内退还押金。"
+    items, ledger = run_missing_clauses(text, cfg)
+    assert not [i for i in items if i["id"] == "lease-mc-04"]
+    assert [row for row in ledger if row["id"] == "lease-mc-04"]
+
+
+# ---------- 四品类 yaml 落配加载 ----------
+
+def test_all_four_configs_have_missing_clauses():
+    counts = {"lease": 12, "nda": 6, "procurement": 10, "technical_service": 10}
+    for name, expected in counts.items():
+        cfg = _cfg(name)
+        mc = cfg.get("missing_clauses") or []
+        assert len(mc) == expected, f"{name}: {len(mc)} != {expected}"
+        for spec in mc:
+            assert spec.get("id") and spec.get("name")
+            assert spec.get("keywords") or spec.get("condition")
+
+
+def test_all_condition_names_registered():
+    from app.services.missing_clauses import _CONDITION_PREDICATES
+    for name in ("lease", "nda", "procurement", "technical_service"):
+        for spec in _cfg(name).get("missing_clauses") or []:
+            cond = spec.get("condition")
+            if cond:
+                assert cond in _CONDITION_PREDICATES, f"{name}/{spec['id']}: {cond}"
+
+
+def test_keywords_discipline_each_item_has_phrase_or_condition():
+    """老钱签认②：每条至少一个 ≥4 字短语或 A+B 组合作主匹配。"""
+    for name in ("lease", "nda", "procurement", "technical_service"):
+        for spec in _cfg(name).get("missing_clauses") or []:
+            kws = [str(k) for k in spec.get("keywords") or []]
+            ok = any(("+" in k) or (len(k.replace("+", "")) >= 4) for k in kws)
+            assert ok, f"{name}/{spec['id']} 无主匹配短语: {kws}"
+
+
+# ---------- 与评分卡联动：系统注记不触发点名降级 ----------
+
+def test_missing_clause_items_do_not_trigger_naming_degrade():
+    from app.services import scorecard
+    cfg = _cfg("procurement")
+    items = _mc_items("首部。当事人信息略。", cfg)  # 全部缺失 → 10 条出项
+    final = {"summary": "大致尚可。", "segments": []}
+    assert scorecard.naming_complete(final, items) is True

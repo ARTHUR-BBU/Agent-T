@@ -257,7 +257,7 @@ def test_rule_evaluation_and_version_do_not_reread_after_capture(tmp_path, monke
     pipeline.reset_graph()
     result = pipeline.run_review("a.txt", "技术服务合同。".encode(), category="technical_service")
     assert result["rule_pack"]["rule_pack_content_version"] == hashlib.sha256(raw).hexdigest()[:12]
-    assert len(result["items"]) == 13
+    assert len([i for i in result["items"] if i.get("tag_source") != "missing_clause"]) == 13
 
 
 def test_upload_keeps_the_snapshot_checked_before_worker(tmp_path, monkeypatch):
