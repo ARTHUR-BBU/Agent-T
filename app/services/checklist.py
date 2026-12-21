@@ -794,20 +794,27 @@ def _existence_fallback_evidence(text: str, spec: Any) -> Optional[dict[str, Any
     `existence_fallback: {keywords: [...], note?}`——词表判定全未命中、
     即将落「未找到」前，对全文做一次字面关键词检索；命中即禁止「未找到」，
     升「需关注」交人工复核。命中≠条款实质存在（关键词可能出现在无关句），
-    所以只升档不通过——fail-safe 方向。返回首个命中的证据坐标，None=未命中。"""
+    所以只升档不通过——fail-safe 方向。返回首个命中的证据坐标，None=未命中。
+    目录行不算证据（P2-1 审计整改：与 _first_unprotected_occurrence 同款
+    TOC skip，continue 不 break）；大小写不敏感在原文上匹配（不用 lower()
+    切片——İ 等字符 lower 后长度漂移会错位坐标）。"""
     if not isinstance(spec, dict):
         return None
     keywords = spec.get("keywords")
     if not isinstance(keywords, list):
         return None
-    lowered = text.lower()
     for kw in keywords:
         token = str(kw or "").strip()
         if not token:
             continue
-        pos = lowered.find(token.lower())
-        if pos >= 0:
-            return {"start": pos, "end": pos + len(token), "text": token}
+        try:
+            pattern = re.compile(re.escape(token), flags=re.IGNORECASE)
+        except re.error:
+            continue
+        for m in pattern.finditer(text):
+            if _is_toc_line_occurrence(text, m.start(), m.end()):
+                continue
+            return {"start": m.start(), "end": m.end(), "text": token}
     return None
 
 

@@ -265,3 +265,20 @@ def test_toc_line_occurrence_excluded_from_evidence():
     toc_only = "第五条 样例交付……4\n第六条 验收标准……5\n"
     out2 = cl.run_checklist(toc_only, "procurement", configuration=cfg)
     assert out2["items"][0]["status"] == "未找到"
+
+
+def test_existence_fallback_skips_toc_lines():
+    """审计 P2-1 回归：全文只有目录条目（「第九条 违约责任……6」）时兜底不得
+    以目录行为证据升「需关注」——目录-only 应保持「未找到」（P0-3 病灶不得
+    在兜底路径复活）。"""
+    text = (
+        "订购目录\n"
+        "第九条 违约责任……6\n"
+        "第十条 解除与终止……7\n"
+        "第十一条 签署与印章……8\n"
+    )
+    out = run_checklist(text, "procurement")
+    by = {it["id"]: it for it in out["items"]}
+    for iid in ("breach", "termination", "signature"):
+        assert by[iid]["status"] == "未找到", f"{iid} 不得以目录行为兜底证据升档"
+        assert "……" not in (by[iid]["quote"] or ""), f"{iid} 引句不得指向目录行"
