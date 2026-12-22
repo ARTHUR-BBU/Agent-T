@@ -234,9 +234,12 @@
   }
   // 独立缺失条款章节（P2-2 设计稿 §二：签署前补齐清单，逐条销号；
   // 老钱形态③：按段分组折叠，段头只透缺失计数，不混入各段展示）
-  function renderMissingClausesSection(ai) {
+  // 修复（2026-12-22 P1）：容器 box 由调用方传入——此前函数内裸引 box，
+  // 但 box 声明在 renderCapabilities 作用域里，带 mc 章节的详情页一进
+  // 本函数就 ReferenceError，整页渲染中断（无 mc 章节不触发=「偶发」假象）
+  function renderMissingClausesSection(ai, box) {
     const sec = ai && ai.missing_clauses_section;
-    if (!sec || !sec.available) return;
+    if (!sec || !sec.available || !box) return;
     const wrap = document.createElement("div");
     wrap.className = "owned-mc-section";
     const head = document.createElement("h2");
@@ -279,7 +282,7 @@
     const box = $("capabilities"); box.replaceChildren();
     const ai = data && data.ai;
     if (!ai) { renderToc([]); return; }
-    renderMissingClausesSection(ai);
+    renderMissingClausesSection(ai, box);
     const itemById = {};
     for (const it of (Array.isArray(data.items) ? data.items : [])) {
       if (it && it.id) itemById[it.id] = it;
