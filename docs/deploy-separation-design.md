@@ -45,16 +45,24 @@ cd /d F:\agent-t-deploy\Agent-T
 
 1. 前置：main CI 双绿 + PR 全合并 + 测试端放行（现有门禁不变）
 2. `taskkill` 停 uvicorn（按 8000 端口 OwningProcess）
-3. `git -C F:\agent-t-deploy\Agent-T fetch origin && git reset --hard origin/main`
+3. 更新生产目录（**每条 git 命令都显式带 -C**——#202 codex P1 整改：
+   `-C` 只作用于单条调用，`&&` 链里第二条会落到当前目录=开发区，
+   reset --hard 会清掉开发区改动且生产根本没更新）：
+   ```
+   git -C F:\agent-t-deploy\Agent-T fetch origin
+   git -C F:\agent-t-deploy\Agent-T reset --hard origin/main
+   ```
 4. `cmd /c start /min cmd /c F:\agent-t-data\start-server.cmd`
 5. 验收：`curl http://127.0.0.1:8000/health` 200 → 登录页 200 → 详情页打开
+   → `git -C F:\agent-t-deploy\Agent-T log --oneline -1` 核对 sha 与预期一致
 6. 留痕：追加一行到 `F:\agent-t-data\deploy-log.md`：
    `2026-12-22 HH:MM | <sha 前 7 位> | 更新 | 操作人`
 
 ## 五、回滚流程
 
 1. 停服（同上）
-2. `git reset --hard <上一个 sha>`（sha 从 deploy-log.md 上一行取）
+2. `git -C F:\agent-t-deploy\Agent-T reset --hard <上一个 sha>`
+   （sha 从 deploy-log.md 上一行取；同样显式带 -C，同 #202 codex P1 整改）
 3. 启动 + health 验收 + 留痕（操作列写「回滚」）
 
 回滚不依赖任何远端操作——生产目录自带完整 git 历史（clone 全量），
