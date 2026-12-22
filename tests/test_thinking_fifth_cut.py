@@ -43,6 +43,49 @@ def test_escape_hatch_restores_thinking(monkeypatch):
     assert captured["thinking"] is None
 
 
+def test_account_mode_payload_carries_thinking(monkeypatch):
+    """#204 codex P2 整改：账户模式分支（生产 OWNED_LLM_EXECUTION=1 路径）
+    payload 必须同样携带 thinking——漏带=第五刀在生产不生效。"""
+    from app.services import llm_client as lc
+    from app.services import owned_llm_transport as t
+
+    monkeypatch.setattr(t, "enabled", lambda: True)
+    monkeypatch.setattr(t, "post_review_flow", lambda: None)
+    captured: dict = {}
+
+    def fake_execute(**kwargs):
+        captured["payload"] = kwargs["payload"]
+        return ({"attempt_id": "x"}, "ok")
+
+    monkeypatch.setattr(t, "execute", fake_execute)
+    out = lc.chat_completion(
+        api_key="k", url="https://open.bigmodel.cn/api/paas/v4/chat/completions",
+        model="glm-5.3-flash", system="s", user="u", temperature=0, timeout=2,
+        thinking={"type": "disabled"})
+    assert out == "ok"
+    assert captured["payload"]["thinking"] == {"type": "disabled"}
+
+
+def test_account_mode_payload_omits_thinking_when_none(monkeypatch):
+    """thinking=None（逃生门开）时账户模式 payload 不带该键（供应商默认）。"""
+    from app.services import llm_client as lc
+    from app.services import owned_llm_transport as t
+
+    monkeypatch.setattr(t, "enabled", lambda: True)
+    monkeypatch.setattr(t, "post_review_flow", lambda: None)
+    captured: dict = {}
+
+    def fake_execute(**kwargs):
+        captured["payload"] = kwargs["payload"]
+        return ({"attempt_id": "x"}, "ok")
+
+    monkeypatch.setattr(t, "execute", fake_execute)
+    lc.chat_completion(api_key="k", url="https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                       model="glm-5.3-flash", system="s", user="u", temperature=0, timeout=2,
+                       thinking=None)
+    assert "thinking" not in captured["payload"]
+
+
 # ---------- ce_gate_ledger 观测面透出 ----------
 
 def test_ai_view_exposes_ce_gate_ledger(monkeypatch):

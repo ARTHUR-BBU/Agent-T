@@ -63,6 +63,11 @@ def chat_completion(
         node = llm_call_log.current_node()
         payload = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                    "temperature": temperature, "max_tokens": NODE_MAX_OUTPUT_TOKENS.get(node or "", DEFAULT_MAX_OUTPUT_TOKENS)}
+        if thinking is not None:
+            # #204 codex P2 整改：账户模式分支必须同样携带 thinking——生产
+            # （OWNED_LLM_EXECUTION=1）异议调用走本分支，漏带=第五刀在生产
+            # 不生效（截断行为原样保留）。与下方直连分支同一口径。
+            payload["thinking"] = thinking
         _, content = owned_llm_transport.execute(url=url, model=model, api_key=api_key, payload=payload, timeout=timeout,
                                                 node=node, review_id=llm_call_log.current_review_id(), decision=False,
                                                 fallback_reasoning=fallback_reasoning)
