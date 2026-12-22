@@ -54,6 +54,23 @@ def test_p3_blank_placeholder_rejected():
     assert "blank_placeholder" in g["features"]
 
 
+def test_p3b_adjacent_placeholder_rejected():
+    """P3b（#196 codex P2 正例）：证据即空栏标签（解除条件：____）→ reject。"""
+    text = "解除条件：____\n甲方享有解除权，具体依法律规定执行。"
+    st = text.index("解除条件")
+    g = _gate(text, st, st + 4)
+    assert g["verdict"] == "reject"
+    assert "blank_placeholder" in g["features"]
+
+
+def test_n4_unrelated_placeholder_on_same_line_passes():
+    """N4（#196 codex P2 反例）：同行远处无关空白栏不连坐实质条款。"""
+    text = "乙方享有解除权；通知送达地址为____。"
+    st = text.index("解除权")
+    g = _gate(text, st, st + 3)
+    assert g["verdict"] == "pass"
+
+
 # ---------- 接线：checklist 层行为 ----------
 
 def test_checklist_reject_falls_back_to_not_found():
@@ -82,3 +99,33 @@ def test_checklist_low_conf_flagged_and_ledgered():
     assert it["status"] == "需关注"
     assert it.get("semantic_gate") == "low_conf"
     assert any(row["id"] == "subject_matter" for row in r.get("semantic_gate_ledger") or [])
+
+
+def test_checklist_rejected_occurrence_continues_search():
+    """#196 codex P2-1：首个命中被拒后继续搜后续 occurrence/关键词——
+    「解除条件：____」被拒不丢弃第二行真证据（甲方享有解除权…）。"""
+    from app.services.checklist import run_checklist
+    text = "解除条件：____\n甲方享有解除权，具体依法律规定执行。"
+    cfg_data = {
+        "items": [{"id": "termination", "name": "解除条件", "segment": "E",
+                   "existence_fallback": {"keywords": ["解除条件", "解除权"], "note": "解除"}}],
+    }
+    r = run_checklist(text, "procurement", configuration=cfg_data)
+    it = next(i for i in r["items"] if i["id"] == "termination")
+    assert it["status"] == "需关注"
+    assert it.get("semantic_gate") == "pass"
+    assert "甲方享有解除权" in (it.get("quote") or "")
+
+
+def test_checklist_unrelated_placeholder_preserves_clause():
+    """#196 codex P2-2：同行无关地址空位不否定解除权约定（不降未找到）。"""
+    from app.services.checklist import run_checklist
+    text = "乙方享有解除权；通知送达地址为____。"
+    cfg_data = {
+        "items": [{"id": "termination", "name": "解除条件", "segment": "E",
+                   "existence_fallback": {"keywords": ["解除权"], "note": "解除"}}],
+    }
+    r = run_checklist(text, "procurement", configuration=cfg_data)
+    it = next(i for i in r["items"] if i["id"] == "termination")
+    assert it["status"] == "需关注"
+    assert it.get("semantic_gate") == "pass"

@@ -883,15 +883,11 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
     # 字段的存量 item 零变化（盲测病灶：违约/解除/签署在原文俱在仍判未找到）。
     if missing_as == STATUS_NOT_FOUND:
         fallback = _existence_fallback_evidence(text, item.get("existence_fallback"))
-        # 语义闸 L1（件二 spec v1.0）：兜底命中的第二道语义相关闸——
-        # reject（目录/空白占位）跳过该命中降回未找到；low_conf（标题形态）
-        # 放行+标记（宁放行勿误杀，17 卷 4 误杀教训）
-        gate = None
-        if fallback is not None:
-            from app.services.semantic_gate import gate_fallback_evidence
-            gate = gate_fallback_evidence(text, fallback)
-            if gate["verdict"] == "reject":
-                fallback = None
+        # 语义闸 L1（件二 spec v1.0）已并入 _existence_fallback_evidence 枚举：
+        # reject（目录/空白占位）只跳过该命中、继续搜后续 occurrence 与关键词
+        # （#196 codex P2：拒首个即弃全局会把真证据一并丢弃）；返回的 fallback
+        # 必然带 gate 判定（pass/low_conf），low_conf 放行+标记（宁放行勿误杀）
+        gate = (fallback or {}).get("gate")
         if fallback is not None:
             note = str((item.get("existence_fallback") or {}).get("note")
                        or f"词表未命中，但全文检索到「{fallback['text']}」，请人工复核该事项是否已有约定")
@@ -927,12 +923,20 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _existence_fallback_evidence(text: str, spec: Any) -> Optional[dict[str, Any]]:
+def _existence_fallback_evidence(
+    text: str, spec: Any,
+    toc_ranges: Optional[list[tuple[int, int]]] = None,
+) -> Optional[dict[str, Any]]:
     """P0-1 存在性兜底检索（盲测整改 PRD，2026-12-21）：item 级
     `existence_fallback: {keywords: [...], note?}`——词表判定全未命中、
     即将落「未找到」前，对全文做一次字面关键词检索；命中即禁止「未找到」，
     升「需关注」交人工复核。命中≠条款实质存在（关键词可能出现在无关句），
-    所以只升档不通过——fail-safe 方向。返回首个命中的证据坐标，None=未命中。
+    所以只升档不通过——fail-safe 方向。
+
+    语义闸 L1（件二）在枚举内逐 occurrence 应用（#196 codex P2 整改）：
+    reject（目录区间/紧邻空白占位）只跳过该命中、继续搜后续 occurrence 与
+    关键词，全部被拒才落 None；首个过闸命中连同 gate 判定一并返回
+    （dict 多带 "gate" 键），None=未命中或命中全被拒。
     目录行不算证据（P2-1 审计整改：与 _first_unprotected_occurrence 同款
     TOC skip，continue 不 break）；大小写不敏感在原文上匹配（不用 lower()
     切片——İ 等字符 lower 后长度漂移会错位坐标）。"""
@@ -941,6 +945,10 @@ def _existence_fallback_evidence(text: str, spec: Any) -> Optional[dict[str, Any
     keywords = spec.get("keywords")
     if not isinstance(keywords, list):
         return None
+    from app.services.missing_clauses import _toc_ranges
+    from app.services.semantic_gate import gate_fallback_evidence
+    if toc_ranges is None:
+        toc_ranges = _toc_ranges(text)  # 全文只圈一次，逐 occurrence 复用
     for kw in keywords:
         token = str(kw or "").strip()
         if not token:
@@ -952,7 +960,12 @@ def _existence_fallback_evidence(text: str, spec: Any) -> Optional[dict[str, Any
         for m in pattern.finditer(text):
             if _is_toc_line_occurrence(text, m.start(), m.end()):
                 continue
-            return {"start": m.start(), "end": m.end(), "text": token}
+            ev = {"start": m.start(), "end": m.end(), "text": token}
+            gate = gate_fallback_evidence(text, ev, toc_ranges=toc_ranges)
+            if gate["verdict"] == "reject":
+                continue  # 该命中不算，继续搜
+            ev["gate"] = gate
+            return ev
     return None
 
 

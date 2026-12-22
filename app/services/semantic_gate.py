@@ -22,6 +22,11 @@ from app.services.missing_clauses import _in_toc, _toc_ranges
 
 # 空白占位（P3 反例）：连续下划线/底线字符 ≥4（签署栏空位形态）
 _BLANK_PLACEHOLDER = re.compile(r"[_＿﹍﹎﹏]{4,}")
+# 占位符连坐半径（#196 codex P2）：占位符与命中证据紧邻（间隔 ≤6 字符）
+# 才判「证据本身是空栏标签」（「解除条件：____」/「甲方（签字/盖章）：____」
+# 形态）——同行远处的无关空白栏不连坐实质条款（「乙方享有解除权；通知送达
+# 地址为____」中地址空位距命中 8 字符，不否定解除权约定）
+_PLACEHOLDER_ADJACENCY = 6
 
 # 标题形态线索：无句读标点（。；！？，、）且行短
 _SENTENCE_PUNCT = re.compile(r"[。；！？，、]")
@@ -43,15 +48,18 @@ def gate_fallback_evidence(
         return {"verdict": "reject", "reason": "命中落在目录区间",
                 "features": ["toc_range"]}
 
-    # 2) 空白占位：命中行含连续下划线（签署栏空位不是条款约定）
+    # 2) 空白占位：命中与占位紧邻（证据本身是空栏标签，如「解除条件：____」）
     s_line = text.rfind("\n", 0, start) + 1
     e_line = text.find("\n", end)
     e_line = len(text) if e_line < 0 else e_line
     line = text[s_line:e_line]
-    if _BLANK_PLACEHOLDER.search(line):
-        features.append("blank_placeholder")
-        return {"verdict": "reject", "reason": "命中行为空白占位（签署栏空位）",
-                "features": features}
+    for pm in _BLANK_PLACEHOLDER.finditer(line):
+        p_s = s_line + pm.start()
+        p_e = s_line + pm.end()
+        if p_s < end + _PLACEHOLDER_ADJACENCY and p_e > start - _PLACEHOLDER_ADJACENCY:
+            features.append("blank_placeholder")
+            return {"verdict": "reject", "reason": "命中紧邻空白占位（证据即空栏标签）",
+                    "features": features}
 
     # 3) 标题形态：行短 + 无句读（「第二条 标的物」类短标签行）→ 降置信放行
     #    （宁放行勿误杀——17 卷 4 误杀教训：硬拦会错杀真证据）
