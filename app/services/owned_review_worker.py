@@ -26,7 +26,8 @@ _CLAIM_SCHEMA = """CREATE TABLE owned_review_worker_claims (
 )"""
 _RESULT_KEYS = frozenset({"text", "items", "policies", "error", "clause_index", "scorecard", "blind_candidates",
                           "blind_skipped_messages", "blind_skipped_reason", "blind_enabled", "quality", "objections",
-                          "document_version", "completion", "facts", "verify", "rule_pack", "evidence_index"})
+                          "document_version", "completion", "facts", "verify", "rule_pack", "evidence_index",
+                          "consistency_findings"})
 _PARTIAL_ALLOWED_KEYS = _RESULT_KEYS | {"stage", "completion"}
 # 租约心跳间隔（秒）：审查运行中周期性续租，防 300s 固定租约被回收器
 # 误杀慢模型长审查（owned_review_jobs.renew_lease docstring 有实证）。

@@ -72,6 +72,7 @@ def build_report_docx(row: dict[str, Any], warnings: list | None = None) -> byte
     _conclusion(doc, row)
     _attention_table(doc, row)
     _missing_clauses_section(doc, row)
+    _consistency_section(doc, row)
     _item_details(doc, row)
     # 章节编号顺延只在草案章节真正渲染时发生（codex #165 复批 P2）：
     # 无修订活动的旧报告保持 M4 原编号（四/五/六），字节契约不破
@@ -299,6 +300,31 @@ def _missing_clauses_section(doc: Any, row: dict[str, Any]) -> None:
         cells[1].text = str(it.get("status") or "")
         cells[2].text = str(it.get("note") or "")[:200]
         cells[3].text = str(it.get("law_ref") or "")
+
+
+def _consistency_section(doc: Any, row: dict[str, Any]) -> None:
+    """条款间一致性扫描（P2-1 体系冲突，盲测整改「最重」项）：同一事项
+    多条款数值/期限互斥的发现逐条呈现——观察素材，是否成立由您裁决。"""
+    findings = [f for f in (row.get("consistency_findings") or [])
+                if isinstance(f, dict) and f.get("topic")]
+    if not findings:
+        return
+    doc.add_heading("条款间一致性提示", level=1)
+    doc.add_paragraph(
+        f"扫描到 {len(findings)} 处同一事项在不同条款中出现不同数值/期限"
+        "——条款间疑似互斥，请对照原文裁决哪一处为准。")
+    table = doc.add_table(rows=1, cols=3)
+    table.style = "Table Grid"
+    header = table.rows[0].cells
+    for i, text in enumerate(("事项", "冲突详情", "原文位置")):
+        header[i].text = text
+    for f in findings:
+        cells = table.add_row().cells
+        cells[0].text = str(f.get("topic") or "")
+        cells[1].text = str(f.get("note") or "")[:200]
+        cells[2].text = " ｜ ".join(
+            f"（{e.get('value')}{e.get('unit')}）{str(e.get('quote') or '')[:60]}"
+            for e in (f.get("entries") or [])[:4])
 
 
 def _attention_table(doc: Any, row: dict[str, Any]) -> None:

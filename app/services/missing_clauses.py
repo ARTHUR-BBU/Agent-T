@@ -415,6 +415,7 @@ def run_missing_clauses(text: str, config: dict[str, Any]) -> tuple[list[dict[st
                     "blank_flag": False,
                     "rule_id": None,
                     "rule_class": "existence",
+                    "segment": str(spec.get("segment") or ""),
                     "tag_source": "missing_clause",
                     "law_ref": str(spec.get("law_ref") or ""),
                 })
@@ -455,6 +456,7 @@ def run_missing_clauses(text: str, config: dict[str, Any]) -> tuple[list[dict[st
             "blank_flag": False,
             "rule_id": None,
             "rule_class": "existence",
+            "segment": str(spec.get("segment") or ""),
             "tag_source": "missing_clause",
             "law_ref": str(spec.get("law_ref") or ""),
         }
