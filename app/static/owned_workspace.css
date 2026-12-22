@@ -147,3 +147,8 @@
 .owned-archive-name { font-size:15px; color:var(--color-text-secondary,#3d4854); overflow-wrap:anywhere; }
 .owned-archive-actions { display:flex; gap:10px; flex-shrink:0; }
 @media (max-width:700px) { .owned-archive-row { flex-direction:column; align-items:stretch; } .owned-archive-actions { justify-content:flex-end; } }
+
+.owned-mc-section { margin: 14px 0; }
+.owned-mc-section h2 { font-size: 16px; margin: 0 0 8px; }
+.owned-mc-group { margin: 6px 0; }
+.owned-mc-group summary { cursor: pointer; font-weight: 600; padding: 4px 0; }

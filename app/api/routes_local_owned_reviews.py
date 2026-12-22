@@ -157,6 +157,41 @@ def _attach_anchor_warnings(data, findings):
         logger.exception("证据对位警告派生失败")
 
 
+def _mc_section(data: dict) -> dict:
+    """缺失条款章节派生（设计稿 docs/missing-clauses-section-design.md §一）：
+    mc 注记按评分段分组；无 mc 出项返回 {"available": False}。只读展示，
+    无操作位（mc 不开追问/修订，资格规则不因新章节扩大）。"""
+    items = [i for i in (data.get("items") or [])
+             if isinstance(i, dict) and i.get("tag_source") == "missing_clause"]
+    if not items:
+        return {"available": False, "groups": [], "total": 0,
+                "redline_count": 0}
+    segments = {}
+    try:
+        from app.services.scorecard import load_scorecard_config
+        sc = load_scorecard_config(str(data.get("category") or "")) or {}
+        segments = {str(sg.get("key")): str(sg.get("name"))
+                    for sg in (sc.get("segments") or []) if isinstance(sg, dict)}
+    except Exception:  # noqa: BLE001 — 段名映射失败降级为 key 展示
+        segments = {}
+    groups: dict[str, dict] = {}
+    for it in items:
+        seg = str(it.get("segment") or "未归属")
+        g = groups.setdefault(seg, {"segment": seg,
+                                    "segment_name": segments.get(seg, seg),
+                                    "items": [], "count": 0})
+        g["items"].append({
+            "id": it.get("id"), "name": it.get("name"),
+            "status": it.get("status"), "note": it.get("note"),
+            "quote": it.get("quote"), "law_ref": it.get("law_ref"),
+        })
+        g["count"] += 1
+    ordered = [groups[k] for k in sorted(groups)]
+    return {"available": True, "groups": ordered,
+            "total": len(items),
+            "redline_count": sum(1 for i in items if i.get("status") == "红线")}
+
+
 def _ai_view(data, statuses):
     """账户详情的 AI 能力视图（第一批：只读呈现，写操作后续批次）。
     统一发现清单复用账户报告同款派生（ai_findings.review_findings，
@@ -183,9 +218,12 @@ def _ai_view(data, statuses):
                      extra=("objections", "disclaimer")).get("state") == "failed"
         or _module_view(data, "verify", "questions",
                         extra=("questions", "disclaimer")).get("state") == "failed")
+    mc_section = _mc_section(data)
     return {
         "findings": findings,
         "findings_state": "failed" if findings is None else None,
+        # 独立缺失条款章节（老钱形态③：独立章节为主+段内只透计数）
+        "missing_clauses_section": mc_section,
         "observation_degraded": observation_degraded,
         "observation_partial_degraded": partial_degraded,
         "blind": _blind_view(data),

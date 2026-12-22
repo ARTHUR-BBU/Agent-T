@@ -232,10 +232,54 @@
     });
     return button;
   }
+  // 独立缺失条款章节（P2-2 设计稿 §二：签署前补齐清单，逐条销号；
+  // 老钱形态③：按段分组折叠，段头只透缺失计数，不混入各段展示）
+  function renderMissingClausesSection(ai) {
+    const sec = ai && ai.missing_clauses_section;
+    if (!sec || !sec.available) return;
+    const wrap = document.createElement("div");
+    wrap.className = "owned-mc-section";
+    const head = document.createElement("h2");
+    head.textContent = `签署前补齐清单（缺失 ${sec.total} 项` +
+      (sec.redline_count ? `，其中红线 ${sec.redline_count} 项` : "") + "）";
+    wrap.append(head);
+    for (const g of sec.groups || []) {
+      const details = document.createElement("details");
+      details.className = "owned-mc-group";
+      const summary = document.createElement("summary");
+      summary.textContent = `${g.segment_name}：缺失 ${g.count} 项`;
+      details.append(summary);
+      for (const it of g.items || []) {
+        const card = document.createElement("div");
+        card.className = "owned-item owned-card " +
+          (it.status === "红线" ? "owned-card-redline" : "owned-card-notfound");
+        const name = document.createElement("strong");
+        name.textContent = it.name || it.id || "";
+        const badge = document.createElement("span");
+        badge.className = "owned-badge owned-badge-" +
+          (it.status === "红线" ? "redline" : "notfound");
+        badge.textContent = it.status || "";
+        const note = document.createElement("p");
+        note.textContent = it.note || "";
+        card.append(name, badge, note);
+        if (it.law_ref) {
+          const law = document.createElement("p");
+          law.className = "owned-muted";
+          law.textContent = `法律依据：${it.law_ref}`;
+          card.append(law);
+        }
+        details.append(card);
+      }
+      wrap.append(details);
+    }
+    box.append(wrap);
+  }
+
   function renderCapabilities(reviewId, data, reload) {
     const box = $("capabilities"); box.replaceChildren();
     const ai = data && data.ai;
     if (!ai) { renderToc([]); return; }
+    renderMissingClausesSection(ai);
     const itemById = {};
     for (const it of (Array.isArray(data.items) ? data.items : [])) {
       if (it && it.id) itemById[it.id] = it;

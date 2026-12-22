@@ -358,3 +358,28 @@ def test_redline_status_consistent_in_word_report():
     assert "无法识别档位" not in text
     assert "验收程序与时限" in text
     assert "红线（按需关注处理）" not in text
+
+
+def test_missing_clauses_section_in_word_report():
+    """P2-2 独立章节：mc 注记在 Word 里成「签署前补齐清单」独立章节，
+    红线原样呈现不降级；无 mc 出项不出章节。"""
+    row = _base_row()
+    row["items"] = [
+        _item("付款条件", "需关注", "付款过急。", "三日内支付。"),
+        {"id": "proc-mc-01", "name": "验收程序与时限", "status": "红线",
+         "note": "视为验收合格且无但书（条件触发成立）",
+         "quote": "逾期视为验收合格。", "hits": [],
+         "tag_source": "missing_clause", "law_ref": "民法典第620-621条"},
+        {"id": "proc-mc-03", "name": "质保金留存", "status": "未找到",
+         "note": "无（原文无对应条款）", "quote": "", "hits": [],
+         "tag_source": "missing_clause", "law_ref": "支付条例第9-11条"},
+    ]
+    text = _doc_text(build_report_docx(row))
+    assert "缺失条款清单（签署前补齐）" in text
+    assert "共缺失 2 项（其中红线 1 项）" in text
+    assert "民法典第620-621条" in text
+    # 无 mc 出项的合同不出该章节
+    row2 = _base_row()
+    row2["items"] = [_item("付款条件", "需关注", "付款过急。", "三日内支付。")]
+    text2 = _doc_text(build_report_docx(row2))
+    assert "缺失条款清单" not in text2
