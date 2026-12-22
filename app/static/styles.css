@@ -807,6 +807,18 @@ mark.kw,
   color: var(--color-text-secondary);
 }
 
+/* P2-3 双向立场对照（失衡段观察素材） */
+.score-seg-bias {
+  margin-top: 4px;
+  font-size: 0.92em;
+}
+.score-bias-dir {
+  font-weight: 600;
+}
+.score-bias-line {
+  color: var(--color-text-secondary);
+}
+
 /* ---------- M3.5 建议改写稿（复用 quote 面板视觉） ---------- */
 .rewrite-block {
   margin-top: var(--space-2);

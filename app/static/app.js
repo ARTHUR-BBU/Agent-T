@@ -1209,6 +1209,18 @@
           `<span class="score-seg-name">${escapeHtml(seg.name)}</span>` +
           `<span class="score-seg-score">${seg.score}/${seg.weight}</span>` +
           `<span class="score-seg-note">${escapeHtml(seg.comment || "")}</span>`;
+        // P2-3 双向立场对照（失衡段观察素材：铁律 3，只呈现不裁决）
+        const dir = seg.bias_direction;
+        if ((dir === "pro_a" || dir === "pro_b") && (seg.bias_impact_a || seg.bias_impact_b)) {
+          const bias = document.createElement("div");
+          bias.className = "score-seg-bias";
+          const dirLabel = dir === "pro_a" ? "该段约定偏向甲方" : "该段约定偏向乙方";
+          bias.innerHTML =
+            `<span class="score-bias-dir">${escapeHtml(dirLabel)}</span>` +
+            (seg.bias_impact_a ? `<div class="score-bias-line">【若你是甲方】${escapeHtml(seg.bias_impact_a)}</div>` : "") +
+            (seg.bias_impact_b ? `<div class="score-bias-line">【若你是乙方】${escapeHtml(seg.bias_impact_b)}</div>` : "");
+          li.appendChild(bias);
+        }
       }
       breakdown.appendChild(li);
     });

@@ -50,7 +50,7 @@ def build_system_prompt(segments: list[dict[str, Any]], policies: list[str]) -> 
   "scorecard": {{
     "summary": "一句话总评（≤60字，说人话，不盖章）",
     "segments": [
-      {{"key":"A","score":整数,"comment":"该段一句话评语，须点名该段内的需关注/未找到项","gap_item_ids":["该段内表述弱/有缺口条目的id，没有则[]"]}}
+      {{"key":"A","score":整数,"comment":"该段一句话评语，须点名该段内的需关注/未找到项","gap_item_ids":["该段内表述弱/有缺口条目的id，没有则[]"],"bias_direction":"pro_a|pro_b|neutral","bias_impact_a":"…","bias_impact_b":"…"}}
     ]
   }},
   "candidates": [
@@ -59,6 +59,7 @@ def build_system_prompt(segments: list[dict[str, Any]], policies: list[str]) -> 
 }}
 
 segments[].gap_item_ids 说明：该段内你认为「表述弱、有缺口、值得补盲」的条目 id（含规则已标「通过」但表述单薄的项），没有则输出 []。系统会把点名条目纳入定向补盲，供人工确认——这只是点名，不改规则档位。
+segments[].bias_* 说明（P2-3 双向立场对照）：仅 D/E 段（违约与退出/例外与对等类）需要填——bias_direction 判断该段约定偏向哪一方（pro_a=偏向甲方/pro_b=偏向乙方/neutral=对等或不适用），bias_impact_a/bias_impact_b 各用一句话（≤40字）写出该失衡对甲方/乙方的实际影响（有利的写有利在哪，受损的写受损在哪）；其余段一律 bias_direction="neutral" 且两个 impact 留空字符串。双向对照只是给用户的观察素材，禁止改变规则档位与分数，禁止代替用户下结论。
 candidates 说明：对「规则未标需关注、但你发现真实风险且能引用原文」的条目提出候选；quote 必须是合同原文连续摘录，没有原文依据就不要输出该项；无候选输出 []。禁止改写规则已有结论。"""
     return with_untrusted_guard(prompt)
 
