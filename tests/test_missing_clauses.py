@@ -611,3 +611,13 @@ def test_a12_generic_permanent_still_suppresses():
     text = "保密信息包含个人信息。\n保密义务永久有效。\n"
     items = _mc_items(text, cfg)
     assert not [i for i in items if i["id"] == "ts-mc-04" and i["status"] == "红线"]
+
+
+def test_a12_generic_protection_second_sentence_same_segment():
+    """codex 六轮反例：总括保护与对象限定保护同段时，逐匹配审查不得只看
+    首个命中（首句对象错位、次句总括保护=有效抵消）。"""
+    cfg = _cfg("technical_service")
+    text = ("保密信息包含个人信息。\n"
+            "商业秘密的保密义务永久有效。保密义务永久有效。")
+    items = _mc_items(text, cfg)
+    assert not [i for i in items if i["id"] == "ts-mc-04" and i["status"] == "红线"]

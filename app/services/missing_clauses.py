@@ -217,17 +217,20 @@ def _condition_result(name: str, text: str,
         A12 四轮整改：保护句显式限定**其他保密对象**（如「商业秘密的保密
         义务永久有效」）时不得抵消个人信息类失效风险——保护对象须与
         触发对象一致或为无对象限定的总括义务。"""
+        # A12 六轮整改：逐匹配审查（不得只看段内首个保护——总括保护句与
+        # 对象限定保护句同段时，首个命中是对象限定句，总括句被漏看）
         for seg_start, _e, seg_text in segments:
-            hit = _first_match(seg_text, seg_start, neg_res, guard=True)
-            if hit is None:
-                continue
-            if pos_word:
-                _m, abs_pos = hit
-                _s, _e2, prot_sent = _sentence_at(text, abs_pos)
-                other = re.search(r"商业秘密|技术秘密|客户名单|经营信息", prot_sent)
-                if other and pos_word not in prot_sent:
-                    continue  # 对象错位：别处的永久保护抵消不了本对象的失效
-            return False
+            for r in neg_res:
+                for m, abs_pos in _iter_non_toc_matches(seg_text, seg_start, r, ranges):
+                    _s, _e2, prot_sent = _sentence_at(text, abs_pos)
+                    if _NEGATION_GUARD.search(prot_sent):
+                        continue  # 失效/免责反转：保护句本体失效不是保护
+                    if pos_word:
+                        other = re.search(r"商业秘密|技术秘密|客户名单|经营信息",
+                                          prot_sent)
+                        if other and pos_word not in prot_sent:
+                            continue  # 对象错位：别处对象的保护不覆盖本对象
+                    return False  # 存在一个有效保护匹配即不缺席
         return True
 
     def _m_of(hit: tuple[re.Match, int]) -> str:
