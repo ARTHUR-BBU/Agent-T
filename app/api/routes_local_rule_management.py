@@ -34,6 +34,14 @@ class Initialize(BaseModel):
     category: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
 
 
+class UpgradeToCode(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    category: str = Field(min_length=1, max_length=64, pattern=r"^[a-z0-9_]+$")
+    expected_generation: int = Field(ge=1, strict=True)
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    acknowledged_backup: StrictBool
+
+
 class CandidateInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     draft: DraftInput
@@ -206,6 +214,29 @@ def initialize(body: Initialize, request: Request):
         snapshot = capture_rule_snapshot(body.category)
         version = RuleVersionStore(accounts).initialize(token, body.category, snapshot.config_bytes)
         return _response({**version, "generation": 1})
+    except (AuthenticationError, AuthorizationError, ValueError, RuntimeError, OSError, sqlite3.Error, yaml.YAMLError) as exc:
+        raise _failure(exc) from exc
+
+
+@router.post("/upgrade-to-code")
+def upgrade_to_code(body: UpgradeToCode, request: Request):
+    """升级维护通路（gen2 专项）：激活版本整体对齐当前代码侧规则文件。
+
+    用途与边界见 RuleVersionStore.upgrade_to_code docstring——内容不收
+    参数（只取仓库文件）、admin 双重校验、代次并发保护、审计留痕、
+    acknowledged_backup 强制确认（旧版本保留可 rollback，但升级本身
+    不可自动回退）。"""
+    accounts, token = _accounts(request, write=True)
+    try:
+        accounts.authenticate(token, admin=True)
+        if not body.acknowledged_backup:
+            raise HTTPException(422, "请确认已完成账户库备份后再升级（旧版本内容保留可 rollback，升级动作本身不可自动回退）")
+        if body.category not in {item["id"] for item in list_categories()}:
+            raise ValueError("请选择已开放的合同类型")
+        version = RuleVersionStore(accounts).upgrade_to_code(token, body.category, body.expected_generation)
+        return _response(version)
+    except HTTPException:
+        raise
     except (AuthenticationError, AuthorizationError, ValueError, RuntimeError, OSError, sqlite3.Error, yaml.YAMLError) as exc:
         raise _failure(exc) from exc
 
