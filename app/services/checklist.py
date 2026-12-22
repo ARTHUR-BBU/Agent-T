@@ -468,6 +468,7 @@ def run_checklist(text: str, category: str = "procurement", *,
     if cfg.get("missing_clauses"):
         from app.services.missing_clauses import run_missing_clauses
         mc_items, ledger = run_missing_clauses(text, cfg)
+        from app.services.evidence import attach_evidence_to_item
         for it in mc_items:
             q = it.get("quote")
             # P1-N01 整改：证据坐标与判断同源——引擎已带 evidence_start/end，
@@ -477,6 +478,9 @@ def run_checklist(text: str, category: str = "procurement", *,
             pos, end = it["evidence_start"], it["evidence_end"]
             # mc 红线触发原文同样挂宽窗三件套（凡有 quote 必带 quote_context/quote_hit）
             it.update(_quote_context_fields(text, {"start": pos, "end": end}))
+            # A11 整改：挂正式证据票据（坐标直传）——下游归一化/报告按坐标
+            # 走 verified，不再按 quote 首现重定位（重复前缀会回跳错误位置）
+            attach_evidence_to_item(it, text=text, parse_source="rules")
         items_out.extend(mc_items)
     return {
         "category": cfg.get("category", category),

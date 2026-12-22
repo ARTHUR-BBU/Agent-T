@@ -211,11 +211,10 @@ def _condition_result(name: str, text: str,
         return _first_match(seg_text, seg_start, res) is not None
 
     def _window_absent(idx: int) -> bool:
-        """反向窗口=命中段±1 邻段；反向词须通过目录排除+免责/失效守卫
-        （A14：「保密义务终止后立即失效」不是存续保护）。"""
-        lo, hi = max(0, idx - 1), min(len(segments), idx + 2)
-        for i in range(lo, hi):
-            seg_start, _e, seg_text = segments[i]
+        """反向保护扫描（A12 整改：改**全篇**——反向词已带业务语义锚+
+        免责/失效守卫，锚定后全篇扫描不会受无关条款干扰，而隔段保护
+        （「本条适用于双方。保密义务永久有效。」）±1 窗口会漏认）。"""
+        for seg_start, _e, seg_text in segments:
             if _first_match(seg_text, seg_start, neg_res, guard=True) is not None:
                 return False
         return True
@@ -295,8 +294,12 @@ def _condition_result(name: str, text: str,
                     a_sents[(s, e)] = sent
         if len(b_sents) >= 3 and not a_sents:
             (s, e), sent = sorted(b_sents.items())[0]
-            return {"quote": sent.strip()[:120], "start": s, "end": e,
-                    "reason": f"违约责任单向：乙方担责事件 {len(b_sents)} 处、甲方担责 0 处"}
+            # A10 整改：摘句走 _quote_of 居中截取（触发词在句中，坐标随摘句
+            # 同步）——前 120 硬切会把触发依据切掉还标已核验
+            trigger_abs = text.find("乙方违约", s) if "乙方违约" in sent else s
+            out = _quote_of(max(trigger_abs, s), sent.strip()[:40])
+            out["reason"] = f"违约责任单向：乙方担责事件 {len(b_sents)} 处、甲方担责 0 处"
+            return out
         return None
     return None
 
