@@ -436,6 +436,23 @@ def postprocess(
             comment = "存在需关注/未找到项：" + "、".join(seg_hard_names)
         comment = scrub_forbidden(comment)
 
+        # P2-3 双向立场对照（D/E 段观察素材）：方向必须是三值枚举，impact
+        # 过 scrub+截长；neutral 或残缺（有方向无内容）一律不下发——宁缺勿错，
+        # 不给用户看半截对照（铁律 3：素材不改档位，残缺素材更危险）
+        raw_seg = model_segments.get(key, {})
+        bias_dir = _as_text(raw_seg.get("bias_direction")).strip()
+        if bias_dir not in ("pro_a", "pro_b", "neutral"):
+            bias_dir = ""
+        bias_a = scrub_forbidden(_as_text(raw_seg.get("bias_impact_a"))).strip()[:80]
+        bias_b = scrub_forbidden(_as_text(raw_seg.get("bias_impact_b"))).strip()[:80]
+        if bias_dir == "neutral":
+            bias_a = bias_b = ""
+        elif bias_dir:
+            if not (bias_a or bias_b):
+                bias_dir, bias_a, bias_b = "", "", ""  # 方向性失衡必须有内容支撑
+        else:
+            bias_a = bias_b = ""  # 方向无效/缺省 → 任何 bias 内容都不下发
+
         out_segments.append(
             {
                 "key": key,
@@ -444,6 +461,9 @@ def postprocess(
                 "score": score,
                 "comment": comment,
                 "na": False,
+                "bias_direction": bias_dir or None,
+                "bias_impact_a": bias_a,
+                "bias_impact_b": bias_b,
             }
         )
 
@@ -516,6 +536,10 @@ def degrade_to_score_only(final: dict[str, Any]) -> dict[str, Any]:
     for s in out.get("segments") or []:
         if isinstance(s, dict):
             s["comment"] = ""
+            # P2-3：bias 双向对照同为 LLM 文本，禁语重复触发降级时一并清空
+            s["bias_direction"] = None
+            s["bias_impact_a"] = ""
+            s["bias_impact_b"] = ""
     out["summary"] = f"规则结果汇总评分 {out.get('total', 0)} 分。"
     out["degraded"] = True
     return out

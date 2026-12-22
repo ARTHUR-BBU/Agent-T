@@ -142,6 +142,11 @@ class ScoreSegment(BaseModel):
     score: int = 0
     comment: str = ""
     na: bool = False
+    # P2-3 双向立场对照（失衡段 D/E 观察素材，铁律 3：不改档位不替用户下结论；
+    # 向后兼容：旧数据缺省 None/空串不报错）
+    bias_direction: Optional[Literal["pro_a", "pro_b", "neutral"]] = None
+    bias_impact_a: str = ""
+    bias_impact_b: str = ""
 
 
 class ScorecardInfo(BaseModel):
