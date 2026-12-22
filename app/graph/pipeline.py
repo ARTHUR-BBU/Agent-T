@@ -140,6 +140,7 @@ def node_checklist(state: ReviewState) -> ReviewState:
     result = run_checklist(text, state.get("category") or "procurement",
                            configuration=snapshot.configuration() if snapshot else None)
     items = annotate_rule_items(result["items"])
+    _semantic_gate_llm_pass(items, text, result)
     clause_index = state.get("clause_index") or {}
     if clause_index:
         map_items_to_clauses(items, clause_index, text)
@@ -476,3 +477,32 @@ def run_review(
             "by_span": _index.get("by_span") or {},
         },
     }
+
+
+def _semantic_gate_llm_pass(items: list, text: str, result: dict) -> None:
+    """语义闸 L2 接线（件二第二步）：SEMANTIC_GATE_LLM=1 且存在 low_conf
+    兜底命中时，批量送 LLM 判实质约定；verdict 只做标记不改档位
+    （铁律 3：模型提议、用户裁决、永不自动改档；失败=放行原样）。"""
+    import os
+
+    from app.services.semantic_gate_llm import _default_chat, batch_judge
+    if os.getenv("SEMANTIC_GATE_LLM", "").strip().lower() not in {"1", "true", "on"}:
+        return
+    low = [i for i in items if i.get("semantic_gate") == "low_conf"]
+    if not low:
+        return
+    rows = [{"no": n + 1,
+             "text": (i.get("quote") or (i.get("note") or ""))[:200]}
+            for n, i in enumerate(low)]
+    verdicts = batch_judge(rows, chat_fn=_default_chat())
+    by_no = {v["no"]: v for v in verdicts}
+    judged: list[dict] = []
+    for n, i in enumerate(low):
+        v = by_no.get(n + 1)
+        if not v:
+            continue  # 判定缺席=放行原样
+        i["semantic_gate_llm"] = "substantive" if v["substantive"] else "non_substantive"
+        judged.append({"id": i.get("id"), "verdict": i["semantic_gate_llm"],
+                       "reason": v.get("reason")})
+    if judged:
+        result.setdefault("semantic_gate_llm_ledger", []).extend(judged)
