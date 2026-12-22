@@ -56,7 +56,7 @@ _ORPHAN_CHILD_QUOTED = {name: '"' + name + '"' for name in _ORPHAN_CHILD_TABLES}
 _RESULT_FIELDS = frozenset({"items", "scorecard", "text", "text_preview", "policies", "completion", "error",
                             "document_version", "clause_index", "facts", "verify", "quality", "objections",
                             "blind_candidates", "blind_skipped_messages", "blind_skipped_reason", "blind_enabled",
-                            "rule_pack", "evidence_index"})
+                            "rule_pack", "evidence_index", "consistency_findings"})
 _JOB_SCHEMA = """CREATE TABLE owned_review_jobs (
                 id TEXT PRIMARY KEY, review_id TEXT NOT NULL UNIQUE REFERENCES reviews(id) ON DELETE CASCADE,
                 owner_user_id TEXT NOT NULL REFERENCES account_users(id),
