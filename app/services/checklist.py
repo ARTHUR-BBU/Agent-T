@@ -488,6 +488,12 @@ def run_checklist(text: str, category: str = "procurement", *,
         "policies": cfg.get("policies", []),
         "items": items_out,
         "missing_clause_ledger": ledger,
+        # 语义闸审计计数（宁放行勿误杀——low_conf 放行决策必须留痕可复盘）
+        "semantic_gate_ledger": [
+            {"id": i["id"], "verdict": i.get("semantic_gate"),
+             "evidence": i.get("hits") or []}
+            for i in items_out if i.get("semantic_gate")
+        ],
     }
 
 
@@ -877,9 +883,20 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
     # 字段的存量 item 零变化（盲测病灶：违约/解除/签署在原文俱在仍判未找到）。
     if missing_as == STATUS_NOT_FOUND:
         fallback = _existence_fallback_evidence(text, item.get("existence_fallback"))
+        # 语义闸 L1（件二 spec v1.0）：兜底命中的第二道语义相关闸——
+        # reject（目录/空白占位）跳过该命中降回未找到；low_conf（标题形态）
+        # 放行+标记（宁放行勿误杀，17 卷 4 误杀教训）
+        gate = None
+        if fallback is not None:
+            from app.services.semantic_gate import gate_fallback_evidence
+            gate = gate_fallback_evidence(text, fallback)
+            if gate["verdict"] == "reject":
+                fallback = None
         if fallback is not None:
             note = str((item.get("existence_fallback") or {}).get("note")
                        or f"词表未命中，但全文检索到「{fallback['text']}」，请人工复核该事项是否已有约定")
+            if gate and gate["verdict"] == "low_conf":
+                note += "（语义闸提示：命中呈标题形态，请重点核对）"
             return {
                 **base,
                 "status": STATUS_ATTENTION,
@@ -890,6 +907,8 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
                 "evidence_start": fallback["start"],
                 "evidence_end": fallback["end"],
                 "blank_flag": blank_flag,
+                # 语义闸降置信标记（审计计数走 semantic_gate_ledger）
+                "semantic_gate": gate["verdict"] if gate else None,
                 # rule_id 保持 None：不带具体命中规则（与未找到同口径）；existence
                 # 类 + 需关注 + 无 rule_id 仍走 omission 异议资格（受理矩阵不变）
                 "rule_id": None,
