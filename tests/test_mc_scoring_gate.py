@@ -63,3 +63,21 @@ def test_naming_gate_on_pass_status_still_exempt():
     final = {"summary": "无要点。", "segments": []}
     assert scorecard.naming_complete(
         final, [_mc_item("通过")], include_missing_clauses=True) is True
+
+
+# ---------- codex P2 整改：segment 端到端透传 ----------
+
+def test_mc_items_carry_configured_segment():
+    """真实 run_checklist 产出的 mc 条目必须自带配置 segment——切闸开启后
+    postprocess 扣分下限按 segment 匹配，缺 segment=进评分却不受管束。"""
+    from app.services.checklist import run_checklist
+    cfg = {"items": [{"id": "nda-mc-x", "name": "样例缺失条款", "segment": "D",
+                      "missing_clause": {"harm": "缺了会吃亏"},
+                      "existence_fallback": {"keywords": ["样例交付条款"]}}],
+           "missing_clauses_scoring": True}
+    r = run_checklist("本合同没有约定样例交付条款相关内容。", "nda", configuration=cfg)
+    it = next(i for i in r["items"] if i["id"] == "nda-mc-x")
+    assert it.get("segment") == "D"
+    # 且能通过切闸进评分输入
+    out = model_review._scoring_items([it], cfg)
+    assert [i["id"] for i in out] == ["nda-mc-x"]
