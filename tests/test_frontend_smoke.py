@@ -19,6 +19,7 @@ ReferenceError，整页渲染中断——前端无测试网是真实风险面（
 """
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -98,14 +99,15 @@ const src = fs.readFileSync(process.argv[2], "utf8");
 
 def _run_node(script: str, js_path: Path = JS_PATH) -> str:
     assert NODE is not None  # pytestmark 已守卫；类型层面收窄
-    runner = ROOT / ".claude" / "_frontend_smoke_runner.cjs"
-    runner.parent.mkdir(exist_ok=True)
-    runner.write_text(script, encoding="utf-8")
-    p = subprocess.run(
-        [NODE, str(runner), str(js_path)],
-        capture_output=True, text=True, encoding="utf-8",
-        timeout=90, cwd=str(ROOT),
-    )
+    # runner 写系统临时目录（P3 整改：仓库内落运行产物会污染 git status）
+    with tempfile.TemporaryDirectory() as td:
+        runner = Path(td) / "_frontend_smoke_runner.cjs"
+        runner.write_text(script, encoding="utf-8")
+        p = subprocess.run(
+            [NODE, str(runner), str(js_path)],
+            capture_output=True, text=True, encoding="utf-8",
+            timeout=90, cwd=str(ROOT),
+        )
     assert p.returncode == 0, f"node 冒烟失败（rc={p.returncode}）:\n{p.stderr[-3000:]}"
     return p.stdout
 
