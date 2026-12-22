@@ -71,6 +71,7 @@ def build_report_docx(row: dict[str, Any], warnings: list | None = None) -> byte
     _cover(doc, row)
     _conclusion(doc, row)
     _attention_table(doc, row)
+    _missing_clauses_section(doc, row)
     _item_details(doc, row)
     # 章节编号顺延只在草案章节真正渲染时发生（codex #165 复批 P2）：
     # 无修订活动的旧报告保持 M4 原编号（四/五/六），字节契约不破
@@ -273,6 +274,31 @@ def _conclusion(doc: Any, row: dict[str, Any]) -> None:
     else:
         reason = sc.get("reason") or "未生成"
         doc.add_paragraph(f"参考评分未生成（{reason}），各项结论以逐条规则结果为准。")
+
+
+def _missing_clauses_section(doc: Any, row: dict[str, Any]) -> None:
+    """缺失条款清单（P2-2 独立章节，老钱形态③：签署前补齐清单逐条销号；
+    codex P1-06 同款口径——红线原样呈现不得降级）。"""
+    items = [i for i in (row.get("items") or [])
+             if isinstance(i, dict) and i.get("tag_source") == "missing_clause"]
+    if not items:
+        return
+    redline_n = sum(1 for i in items if i.get("status") == _REDLINE)
+    doc.add_heading("缺失条款清单（签署前补齐）", level=1)
+    doc.add_paragraph(
+        f"共缺失 {len(items)} 项" + (f"（其中红线 {redline_n} 项）" if redline_n else "")
+        + "——为结构性缺失，建议逐条补齐后再签署；是否成立由您裁决。")
+    table = doc.add_table(rows=1, cols=4)
+    table.style = "Table Grid"
+    header = table.rows[0].cells
+    for i, text in enumerate(("条目", "档位", "缺失危害", "法律依据")):
+        header[i].text = text
+    for it in items:
+        cells = table.add_row().cells
+        cells[0].text = str(it.get("name") or "")
+        cells[1].text = str(it.get("status") or "")
+        cells[2].text = str(it.get("note") or "")[:200]
+        cells[3].text = str(it.get("law_ref") or "")
 
 
 def _attention_table(doc: Any, row: dict[str, Any]) -> None:
