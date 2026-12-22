@@ -550,3 +550,64 @@ def test_b02_blank_member_combo_rejected():
             "keywords": ["违约金条款", "A+ +B"], "harm": "", "law_ref": ""}
     problems = _missing_clause_problems("cat", [spec])
     assert any("A+ +B" in p for p in problems)
+
+
+# ---------- codex 五轮最后施工卡（A10 五写法/A11 缩进/A12 对象错位） ----------
+
+def test_a10_all_five_liability_phrases_quote_carries_trigger():
+    """A10：五种担责写法摘句都必须含实际触发词（禁写死二次 find）。"""
+    cfg = _cfg("procurement")
+    prefix = "本合同约定" + "交付安排" * 30
+    for w in ("乙方违约。", "乙方应赔偿。", "向甲方支付违约金。",
+              "由乙方承担违约责任。", "乙方支付违约金。"):
+        text = prefix + w * 3
+        items = _mc_items(text, cfg)
+        hit = [i for i in items if i["id"] == "proc-mc-08"]
+        assert hit and hit[0]["status"] == "红线", w
+        assert w.rstrip("。") in hit[0]["quote"], f"{w} 摘句缺触发依据"
+
+
+def test_a10_greedy_dot_cannot_undercount_events():
+    """A10 底层：.{0,12} 贪婪吞相邻短语=事件漏计（×3 数成 ×2 不过阈值）。"""
+    cfg = _cfg("procurement")
+    text = "本合同约定" + "交付安排" * 30 + "向甲方支付违约金。" * 3
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "proc-mc-08"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_a11_indented_duplicate_prefix_coords_verified():
+    """A11：带缩进的重复前缀——归一化后坐标落正文不回跳、摘句含触发。"""
+    from app.services.evidence import normalize_review_evidence
+    from app.services.checklist import run_checklist
+    prefix = "本合同约定" + "交付安排" * 30
+    text = "  " + prefix + "。\n" + prefix + "乙方违约。" * 3
+    r = run_checklist(text, "procurement")
+    it = next(i for i in r["items"] if i["id"] == "proc-mc-08")
+    assert "乙方违约" in it["quote"]
+    row = {"text": text, "items": r["items"], "document_version": "v1"}
+    norm = normalize_review_evidence(row)
+    itn = next(i for i in norm["items"] if i["id"] == "proc-mc-08")
+    ev = itn.get("evidence") or {}
+    assert ev.get("verification") == "verified"
+    assert "乙方违约" in (ev.get("quote") or "")
+    # 坐标切片逐字一致（归一化不回跳目录）
+    assert text[ev["start"]:ev["end"]] == ev["quote"]
+
+
+def test_a12_object_mismatch_permanent_protection_not_suppress():
+    """A12：商业秘密永久保护不得抵消个人信息失效风险。"""
+    cfg = _cfg("technical_service")
+    text = ("个人信息的保密义务于合同终止后立即失效。\n"
+            "本条适用于双方。\n商业秘密的保密义务永久有效。\n")
+    items = _mc_items(text, cfg)
+    hit = [i for i in items if i["id"] == "ts-mc-04"]
+    assert hit and hit[0]["status"] == "红线"
+
+
+def test_a12_generic_permanent_still_suppresses():
+    """A12 反向钉：无对象限定的总括存续义务仍正常抵消（不回归）。"""
+    cfg = _cfg("technical_service")
+    text = "保密信息包含个人信息。\n保密义务永久有效。\n"
+    items = _mc_items(text, cfg)
+    assert not [i for i in items if i["id"] == "ts-mc-04" and i["status"] == "红线"]

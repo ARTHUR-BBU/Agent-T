@@ -64,10 +64,10 @@ _CONDITION_PREDICATES: dict[str, Any] = {
     # 责任语义（违约金/赔偿），普通付款「向甲方支付货款」不是担责事件；
     # (?<!向) 防受偿方（向甲方支付违约金里的「甲方支付违约金」尾巴）误判
     "proc_one_sided_liability": (
-        (r"乙方违约", r"乙方应(?:当|须)?赔偿", r"向甲方支付.{0,12}违约金",
-         r"由乙方(?:承担|支付).{0,8}违约", r"(?<!向)乙方支付的?违约金"),
-        (r"甲方违约", r"甲方应(?:当|须)?赔偿", r"向乙方支付.{0,12}违约金",
-         r"由甲方(?:承担|支付).{0,8}违约", r"(?<!向)甲方支付的?违约金"),
+        (r"乙方违约", r"乙方应(?:当|须)?赔偿", r"向甲方支付.{0,12}?违约金",
+         r"由乙方(?:承担|支付).{0,8}?违约", r"(?<!向)乙方支付的?违约金"),
+        (r"甲方违约", r"甲方应(?:当|须)?赔偿", r"向乙方支付.{0,12}?违约金",
+         r"由甲方(?:承担|支付).{0,8}?违约", r"(?<!向)甲方支付的?违约金"),
         "count_events",
     ),
     "ts_deemed_acceptance_double": (
@@ -210,31 +210,54 @@ def _condition_result(name: str, text: str,
     def _seg_has(seg_text: str, seg_start: int, res: list[re.Pattern[str]]) -> bool:
         return _first_match(seg_text, seg_start, res) is not None
 
-    def _window_absent(idx: int) -> bool:
+    def _window_absent(idx: int, pos_word: str = "") -> bool:
         """反向保护扫描（A12 整改：改**全篇**——反向词已带业务语义锚+
         免责/失效守卫，锚定后全篇扫描不会受无关条款干扰，而隔段保护
-        （「本条适用于双方。保密义务永久有效。」）±1 窗口会漏认）。"""
+        （「本条适用于双方。保密义务永久有效。」）±1 窗口会漏认）。
+        A12 四轮整改：保护句显式限定**其他保密对象**（如「商业秘密的保密
+        义务永久有效」）时不得抵消个人信息类失效风险——保护对象须与
+        触发对象一致或为无对象限定的总括义务。"""
         for seg_start, _e, seg_text in segments:
-            if _first_match(seg_text, seg_start, neg_res, guard=True) is not None:
-                return False
+            hit = _first_match(seg_text, seg_start, neg_res, guard=True)
+            if hit is None:
+                continue
+            if pos_word:
+                _m, abs_pos = hit
+                _s, _e2, prot_sent = _sentence_at(text, abs_pos)
+                other = re.search(r"商业秘密|技术秘密|客户名单|经营信息", prot_sent)
+                if other and pos_word not in prot_sent:
+                    continue  # 对象错位：别处的永久保护抵消不了本对象的失效
+            return False
         return True
 
+    def _m_of(hit: tuple[re.Match, int]) -> str:
+        try:
+            return hit[0].group(0)
+        except (IndexError, AttributeError):
+            return ""
+
     def _quote_of(abs_pos: int, fallback: str) -> dict[str, Any]:
-        s, e, sent = _sentence_at(text, abs_pos)
-        sent = sent.strip()
+        # A11 整改：strip 后坐标同步收缩——摘句必须与 text[start:end] 逐字
+        # 一致（含缩进场景），下游归一化切片比对才能 verified 不重定位
+        s, e, raw = _sentence_at(text, abs_pos)
+        lead = len(raw) - len(raw.lstrip())
+        trail = len(raw) - len(raw.rstrip())
+        s2, e2 = s + lead, e - trail
+        sent = text[s2:e2]
         # A10 整改：长句围绕触发位置截取（前 40 后 80），摘句与坐标同步——
         # 不得退化为裸关键词摘句（无依据显示已核验=消耗信任）
         if len(sent) > 120:
-            off = abs_pos - s
+            off = max(abs_pos, s2) - s2
             cs = max(0, off - 40)
             ce = min(len(sent), off + 80)
-            return {"quote": ("…" if cs > 0 else "") + sent[cs:ce].strip()
+            q = sent[cs:ce]
+            return {"quote": ("…" if cs > 0 else "") + q
                     + ("…" if ce < len(sent) else ""),
-                    "start": s + cs, "end": s + ce}
+                    "start": s2 + cs, "end": s2 + ce}
         if not sent:
             return {"quote": fallback, "start": abs_pos,
                     "end": abs_pos + len(fallback)}
-        return {"quote": sent, "start": s, "end": e}
+        return {"quote": sent, "start": s2, "end": e2}
 
     if mode == "cooccur":
         # A02/A09 整改：主题词与免责词必须**同句**（同段跨句的无关免责
@@ -256,10 +279,10 @@ def _condition_result(name: str, text: str,
     if mode == "absent":
         for idx, (seg_start, _e, seg_text) in enumerate(segments):
             hit = _first_match(seg_text, seg_start, pos_res)
-            if hit and _window_absent(idx):
+            if hit and _window_absent(idx, pos_word=_m_of(hit)):
                 _m, abs_pos = hit
                 out = _quote_of(abs_pos, _m.group(0))
-                out["reason"] = "正向形态在场且邻段窗口无例外/但书安排"
+                out["reason"] = "正向形态在场且全篇无对象一致的例外/存续安排"
                 return out
         return None
     if mode == "count2_absent":
@@ -276,7 +299,7 @@ def _condition_result(name: str, text: str,
     if mode == "count_events":
         # P1-04+复验整改：句级事件计数——同一句内命中多个表达式只计一次
         # （「乙方违约向甲方支付违约金」=1 个事件不是 2 个）
-        b_sents: dict[tuple[int, int], str] = {}
+        b_sents: dict[tuple[int, int], int] = {}  # 句区间 -> 实际命中坐标
         a_sents: dict[tuple[int, int], str] = {}
         for seg_start, _e, seg_text in segments:
             for r in pos_res:
@@ -284,7 +307,7 @@ def _condition_result(name: str, text: str,
                     s, e, sent = _sentence_at(text, abs_pos)
                     if _NEGATION_GUARD.search(sent):
                         continue  # A06：免责句不是担责事件
-                    b_sents[(s, e)] = sent
+                    b_sents[(s, e)] = abs_pos
         for r in neg_res:
             for seg_start, _e, seg_text in segments:
                 for _m, abs_pos in _iter_non_toc_matches(seg_text, seg_start, r, ranges):
@@ -293,11 +316,10 @@ def _condition_result(name: str, text: str,
                         continue  # A07：甲方免责不得抵消乙方单向担责
                     a_sents[(s, e)] = sent
         if len(b_sents) >= 3 and not a_sents:
-            (s, e), sent = sorted(b_sents.items())[0]
-            # A10 整改：摘句走 _quote_of 居中截取（触发词在句中，坐标随摘句
-            # 同步）——前 120 硬切会把触发依据切掉还标已核验
-            trigger_abs = text.find("乙方违约", s) if "乙方违约" in sent else s
-            out = _quote_of(max(trigger_abs, s), sent.strip()[:40])
+            # A10 四轮整改：直接用正则实际命中的 abs_pos（覆盖全部触发写法
+            # ——写死「乙方违约」二次 find 会让其他表达退回句首）
+            (_s, _e), trigger_abs = sorted(b_sents.items())[0]
+            out = _quote_of(trigger_abs, "")
             out["reason"] = f"违约责任单向：乙方担责事件 {len(b_sents)} 处、甲方担责 0 处"
             return out
         return None
