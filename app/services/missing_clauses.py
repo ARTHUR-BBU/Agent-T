@@ -432,6 +432,16 @@ def run_missing_clauses(text: str, config: dict[str, Any]) -> tuple[list[dict[st
                 status = STATUS_REDLINE
                 quote = cond_res["quote"]
                 note += f"（条件触发成立：{cond_res['reason']}，升红线待人工确认）"
+                # P2-3 双向立场对照（规则层确定性模板）：单向责任/免责型红线
+                # 的受影响方向是判据已知的，对照按方向出两行（模型不自由发挥）
+                if mc_id.endswith("proc-mc-08") or "one_sided" in str(condition):
+                    note += "；【若你是甲方】握单向追责权（对方担责你方免责）——" \
+                            "【若你是乙方】按单向条款担责且无对等豁免"
+                elif mc_id.endswith("lease-mc-06") or "waiver" in str(condition):
+                    note += "；【若你是乙方】质量免责后瑕疵损失自担——" \
+                            "【若你是甲方】免责条款降低你的售后风险敞口"
+                else:
+                    note += "；【若你是甲方】【若你是乙方】该失衡对双方影响请对照条款原文裁决"
             else:
                 note += "（未发现对应条款，未触发红线条件）"
         item = {
