@@ -342,6 +342,11 @@ def _scorecard_text(payload: Optional[dict[str, Any]]) -> str:
     for s in segs:
         if isinstance(s, dict):
             parts.append(scorecard._as_text(s.get("comment")))
+            # P2-3（#206 codex P2 整改）：bias 双向影响句同为新用户可见模型
+            # 文本，必须进同一道禁语重试/降级闸——漏扫=「可以放心签署」类
+            # 短语只被兜底清洗（【已过滤】），跳过了重试与降级纪律
+            parts.append(scorecard._as_text(s.get("bias_impact_a")))
+            parts.append(scorecard._as_text(s.get("bias_impact_b")))
     return " ".join(parts)
 
 

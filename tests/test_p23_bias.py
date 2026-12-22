@@ -92,6 +92,15 @@ def test_postprocess_bias_impact_scrubbed():
 
 # ---------- 降级路径 ----------
 
+def test_scorecard_text_scans_bias_impacts():
+    """#206 codex P2 整改：bias 影响句进禁语扫描面（与 comment 同闸）。"""
+    from app.services import model_review
+    text = model_review._scorecard_text({
+        "scorecard": {"summary": "", "segments": [
+            {"key": "D", "comment": "", "bias_impact_a": "可以放心签署", "bias_impact_b": ""}]}})
+    assert "可以放心签署" in text
+
+
 def test_degrade_clears_bias():
     """禁语重复触发降级 → bias 与 comment 一并清空（同为 LLM 文本）。"""
     final = {"total": 60, "summary": "s",
