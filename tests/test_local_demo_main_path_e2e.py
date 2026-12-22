@@ -765,10 +765,13 @@ def test_demo_file_upload_items_with_valid_synthetic_scorecard(
             "document.querySelectorAll('#items .owned-item').length >= 12", timeout=15000)
         expect(page.locator(".owned-report-summary")).to_contain_text("审查项", timeout=15000)
     else:
-        expect(items).to_have_count(12, timeout=15000)
-        # R4/FB-07 报告化：顶部档位汇总横幅（确定性口径：恰 1 需关注 + 11 通过）
+        expect(items).to_have_count(20, timeout=15000)  # 12 规则 + 8 mc 注记（P2-2）
+        # R4/FB-07 报告化：顶部档位汇总横幅（确定性口径：恰 1 需关注 + 11 通过
+        # + 8 未找到=mc 缺失注记，P2-2 起缺失走「未找到」非「需关注」）
+        # P1-05：汇总按 STATUS_ORDER 迭代（红线 0 也显式出现，合计=总数）
         expect(page.locator(".owned-report-summary")).to_contain_text(
-            "共 12 条审查项：通过 11 · 需关注 1", timeout=15000)
+            "共 20 条审查项：红线 0 · 需关注 1 · 未找到 8 · 通过 11 · 本类不适用 0",
+            timeout=15000)
 
     def _item_row(name: str):
         return items.filter(has=page.locator("strong", has_text=name))
@@ -792,8 +795,11 @@ def test_demo_file_upload_items_with_valid_synthetic_scorecard(
     detail_data = detail.json()
     by_id = {it.get("id"): it for it in detail_data.get("items") or []}
     # 候选回归沙箱内活配置=被测候选：条目数只钉基线下界（同 #items 行断言）
-    assert len(by_id) >= 12 if candidate_check() else len(by_id) == 12, (
-        f"审查条目应为 12 项：{sorted(by_id)}")
+    # P2-2：12 规则条目 + 8 mc 注记（缺失=未找到）；规则条目口径过滤 mc
+    # P2-7：候选/非候选两分支同口径排除 mc 后钉规则条目数
+    _rule_n = len([i for i in by_id.values() if i.get("tag_source") != "missing_clause"])
+    assert _rule_n >= 12 if candidate_check() else _rule_n == 12, (
+        f"审查条目应为 12 规则项+mc 注记：{sorted(by_id)}")
     payment = by_id.get("payment") or {}
     assert payment.get("status") == "需关注", f"payment 档位错误：{payment}"
     assert "法释〔2024〕11号" in (payment.get("note") or ""), (

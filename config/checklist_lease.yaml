@@ -534,3 +534,92 @@ policies:
   - 转租须经出租方同意（民法典716条）；禁止转租可约定，但叠加没收押金无据
   - 适用法律仅跨境合同需审查（纯境内租赁本项不适用，管辖条款独立有效即可）
   - 签署须签字（或签名/按指印，民法典490条等价）+盖章
+
+# P2-2 缺失条款专章（老钱签认 2026-12-22：keywords ≥4字主短语纪律；条件式
+# 红线 condition 字段，判据注册于 missing_clauses._CONDITION_PREDICATES）
+missing_clauses:
+  - id: lease-mc-01
+    segment: G
+    name: 登记备案条款
+    severity: 需关注
+    keywords: [登记备案, 办理备案, 备案手续, 备案]
+    harm: 未约定办理义务人与期限，双方推诿：乙方办不了居住证/落户/公积金，出租人另有行政风险
+    law_ref: 民法典第706条
+  - id: lease-mc-02
+    segment: A
+    name: 共有人/抵押权人同意出租的书面安排
+    severity: 红线
+    keywords: [共有人同意, 共有人无异议, 全体共有人签署, 抵押权人同意出租]
+    harm: 甲方非完全权利人时租赁稳定受威胁，乙方被腾退只能事后追责
+    law_ref: 民法典第301条、第725条
+  - id: lease-mc-03
+    segment: B
+    name: 交付验收依据（交割单+表底数+影像留证）
+    severity: 需关注
+    keywords: [交割单, 交接清单, 水电表底数, 验收交割]
+    harm: 退租时损坏、缺件、押金扣减无凭据
+    law_ref: 租赁合同司法解释举证要求
+  - id: lease-mc-04
+    segment: D
+    name: 押金返还时限与逾期责任
+    severity: 需关注
+    keywords: [押金退还, 押金返还, 退还押金]
+    harm: 只写"返还"无期限，出租人无限期占压
+    law_ref: 民法典第585条
+  - id: lease-mc-05
+    segment: E
+    name: 转租同意程序与默示同意规则
+    severity: 需关注
+    keywords: [转租同意, 同意转租, 转租须经]
+    harm: 仅写"须经同意"无答复期限，甲方沉默即构成乙方违约
+    law_ref: 民法典第716条、第718条
+  - id: lease-mc-06
+    segment: B
+    name: 房屋质量与隐蔽瑕疵（含空气质量/甲醛）
+    severity: 需关注
+    keywords: [空气质量, 甲醛, 隐蔽瑕疵]
+    harm: 健康类问题挤不进"维修"概念；反向免除甲方空气质量责任触红线
+    law_ref: 民法典第708条、第712-713条
+    condition: lease_air_quality_waiver
+  - id: lease-mc-07
+    segment: B
+    name: 实际居住人上限与禁止隔断群租
+    severity: 需关注
+    keywords: [居住人数, 隔断, 群租, 实际居住人]
+    harm: 群租隐患与行政责任无法追溯实际居住人
+    law_ref: 地方规定（最小出租单位、人均面积下限）
+  - id: lease-mc-08
+    segment: E
+    name: 买卖不破租赁与一房数租顺位
+    severity: 需关注
+    keywords: [买卖不破租赁, 一房数租, 房屋所有权变动]
+    harm: 新权利人不认租约、押金债权悬空；数租顺位无据
+    law_ref: 民法典第725-726条；租赁司法解释顺位规则
+  - id: lease-mc-09
+    segment: D
+    name: 不可抗力与租金/押金清算
+    severity: 需关注
+    keywords: [不可抗力, 租金退还, 押金清算]
+    harm: 毁损灭失解除后已付租金押金退还无据
+    law_ref: 民法典第180条、第590条、第563条
+  - id: lease-mc-10
+    segment: D
+    name: 违约金/押金抵扣/损失赔偿适用顺序
+    severity: 需关注
+    keywords: [适用顺序, 抵扣顺序, 冲抵]
+    harm: 同一违约重复追责或押金被"全扣"
+    law_ref: 民法典第585条
+  - id: lease-mc-11
+    segment: G
+    name: 通知与送达条款
+    severity: 需关注
+    keywords: [通知送达, 书面通知, 送达地址]
+    harm: 解除权生效时点悬空
+    law_ref: 民法典第565条
+  - id: lease-mc-12
+    segment: D
+    name: 户口学籍占用条款（住宅且有落户入学需求时）
+    severity: 需关注
+    keywords: [户口迁出, 学位占用, 学籍]
+    harm: 期满迁出、学位占用无约束手段
+    law_ref: 地方规定

@@ -461,11 +461,33 @@ def run_checklist(text: str, category: str = "procurement", *,
     for item in cfg.get("items", []):
         if item.get("enabled", True) is not False:
             items_out.append(_eval_item(text, item))
+    # P2-2 缺失条款专章（老钱签认 2026-12-22）：必备条款缺失性检查，未命中
+    # 出项（severity 随签认口径）、命中记 debug 覆盖账（不进正册）。懒导入防
+    # 循环（missing_clauses 复用本模块检索原语）。
+    ledger: list[dict[str, Any]] = []
+    if cfg.get("missing_clauses"):
+        from app.services.missing_clauses import run_missing_clauses
+        mc_items, ledger = run_missing_clauses(text, cfg)
+        from app.services.evidence import attach_evidence_to_item
+        for it in mc_items:
+            q = it.get("quote")
+            # P1-N01 整改：证据坐标与判断同源——引擎已带 evidence_start/end，
+            # 下游禁止 text.find 重定位（同名前安全词会把用户带到假位置）
+            if not q or "evidence_start" not in it:
+                continue
+            pos, end = it["evidence_start"], it["evidence_end"]
+            # mc 红线触发原文同样挂宽窗三件套（凡有 quote 必带 quote_context/quote_hit）
+            it.update(_quote_context_fields(text, {"start": pos, "end": end}))
+            # A11 整改：挂正式证据票据（坐标直传）——下游归一化/报告按坐标
+            # 走 verified，不再按 quote 首现重定位（重复前缀会回跳错误位置）
+            attach_evidence_to_item(it, text=text, parse_source="rules")
+        items_out.extend(mc_items)
     return {
         "category": cfg.get("category", category),
         "category_label": cfg.get("label", category),
         "policies": cfg.get("policies", []),
         "items": items_out,
+        "missing_clause_ledger": ledger,
     }
 
 
@@ -539,8 +561,105 @@ def _validate_category_config(category: str, cfg: dict[str, Any]) -> None:
             problems.append(f"{category}: 评分分段必须保留至少一项始终参与检查的项目 {sorted(empty_segments)}")
     if problems:
         raise ValueError("\n".join(problems))
+    if "missing_clauses" in cfg:
+        problems.extend(_missing_clause_problems(category, cfg["missing_clauses"],
+                                                 rule_ids=seen_ids))
+        problems.extend(_missing_clause_segment_problems(category, cfg["missing_clauses"], cfg))
+        if problems:
+            raise ValueError("\n".join(problems))
     _validate_segment_mapping(cfg, category)
     _validate_rule_classes(category, cfg)
+
+
+def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[str]] = None) -> list[str]:
+    """missing_clauses fail-closed 校验（P2-2，与 signal_gate 同制度）：
+    结构/枚举/keywords 纪律/condition 注册名核对 + codex P2-05 整改
+    （非法元素、畸形 A+B、跨集合 ID 冲突在加载期拒绝）。"""
+    from app.services.missing_clauses import _CONDITION_PREDICATES
+    problems: list[str] = []
+    if not isinstance(specs, list) or not specs:
+        return [f"{category}: missing_clauses 必须为非空数组"]
+    seen: set[str] = set()
+    for spec in specs:
+        if not isinstance(spec, dict):
+            problems.append(f"{category}: missing_clauses 含非对象条目")
+            continue
+        # P2-05 复验整改：先验原始类型再清理——str 强转会掩盖 name:123 类错误
+        raw_id = spec.get("id")
+        if not isinstance(raw_id, str) or not raw_id.strip():
+            problems.append(f"{category}: missing_clauses 存在无 id/非字符串/空白 id 条目")
+            continue
+        mc_id = raw_id
+        if mc_id in seen:
+            problems.append(f"{category}/{mc_id}: missing_clauses id 重复")
+        seen.add(mc_id)
+        if rule_ids and mc_id in rule_ids:
+            problems.append(f"{category}/{mc_id}: mc id 与普通规则 id 冲突（同 id 后写覆盖先写）")
+        raw_name = spec.get("name")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            problems.append(f"{category}/{mc_id}: name 必须为非空字符串")
+        if str(spec.get("severity") or "") not in ("需关注", "红线"):
+            problems.append(f"{category}/{mc_id}: severity 必须为 需关注|红线")
+        keywords = spec.get("keywords")
+        if not isinstance(keywords, list) or not keywords:
+            problems.append(f"{category}/{mc_id}: keywords 必须为非空字符串数组")
+            continue
+        valid_ands: list[list[str]] = []
+        for k in keywords:
+            if not isinstance(k, str) or not k.strip():
+                problems.append(f"{category}/{mc_id}: keywords 含空/非字符串元素")
+                continue
+            if "+" in k:
+                # B02 整改：raw 拆分逐成员校验——空白/填充成员（「A+ +B」）
+                # 与前后导 +、连续 ++ 一律拒绝（空成员是配置错误不是宽容对象）
+                raw_parts = k.split("+")
+                if (k.startswith("+") or k.endswith("+") or "++" in k
+                        or any(not pr.strip() or pr != pr.strip() for pr in raw_parts)):
+                    problems.append(f"{category}/{mc_id}: A+B 组合 {k!r} 含空/含空白成员（拒绝）")
+                    continue
+                parts = [p.strip() for p in raw_parts if p.strip()]
+                if len(parts) < 2 or len(set(parts)) != len(parts):
+                    problems.append(
+                        f"{category}/{mc_id}: A+B 组合 {k!r} 非法（须 ≥2 个互不相同的非空组成词）")
+                else:
+                    valid_ands.append(parts)
+                continue
+            if len(k.strip()) < 4:
+                continue  # 辅助词单独不构成主匹配
+        has_phrase = any(
+            isinstance(k, str) and "+" not in k and len(k.strip()) >= 4 for k in keywords)
+        if not has_phrase and not valid_ands:
+            problems.append(f"{category}/{mc_id}: keywords 至少一个 ≥4 字主短语或合法 A+B 组合"
+                            "（裸泛词会把真缺失误判已写，老钱签认②）")
+        condition = spec.get("condition")
+        if condition is not None:
+            name = str(condition)
+            if name not in _CONDITION_PREDICATES:
+                problems.append(f"{category}/{mc_id}: condition 判据 {name!r} 未注册（签认前不得启用）")
+    return problems
+
+
+def _missing_clause_segment_problems(category: str, specs: Any, cfg: dict) -> list[str]:
+    """mc segment 归属校验（老钱 38 条映射底稿 2026-12-22）：每条必须带
+    segment 且落在本品类评分卡段位枚举内——归属是法务语义判断，段位枚举
+    外的落点=扣分切闸后错段扣分，加载期即拦。"""
+    segments = {str(s.get("key")) for s in (cfg.get("scorecard") or {}).get("segments") or []
+                if isinstance(s, dict) and s.get("key")}
+    problems: list[str] = []
+    if not segments:
+        return [f"{category}: scorecard segments 缺失，无法核对 mc segment 归属"]
+    if not isinstance(specs, list):
+        return problems
+    for spec in specs:
+        if not isinstance(spec, dict):
+            continue
+        mc_id = str(spec.get("id") or "")
+        seg = spec.get("segment")
+        if seg is None:
+            problems.append(f"{category}/{mc_id}: 缺 segment 归属（老钱映射底稿）")
+        elif str(seg) not in segments:
+            problems.append(f"{category}/{mc_id}: segment {seg!r} 不在本品类段位枚举 {sorted(segments)}")
+    return problems
 
 
 def _existence_fallback_problems(category: str, iid: str, spec: Any) -> list[str]:

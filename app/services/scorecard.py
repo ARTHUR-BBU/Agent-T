@@ -500,6 +500,10 @@ def naming_complete(final: dict[str, Any], items: list[dict[str, Any]]) -> bool:
     for it in items:
         if it.get("status") in (STATUS_PASS, STATUS_NA):
             continue
+        # P2-2 缺失条款注记为系统生成（模型 payload 里不存在这些项），
+        # 不构成模型「评语点名」义务；计入评分卡 segment 待老钱归属表签认后启用
+        if it.get("tag_source") == "missing_clause":
+            continue
         name = str(it.get("name") or "")
         if name and name not in blob:
             return False

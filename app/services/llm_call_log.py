@@ -168,7 +168,7 @@ class LLMCallRecord:
     attempt: int = 1
     started_at: Optional[str] = None           # ISO 时间
     latency_ms: Optional[int] = None
-    outcome: str = "success"       # success | timeout | provider_error | parse_failed | gate_rejected | budget_exceeded
+    outcome: str = "success"       # success | timeout | provider_error | parse_failed | truncated | gate_rejected | budget_exceeded
     usage: dict[str, Any] = field(default_factory=dict)   # input_tokens/output_tokens/cost，provider 未返回填 null
     gate_counts: dict[str, Any] = field(default_factory=dict)  # {accepted, rejected}
     error_detail: Optional[str] = None         # 脱敏后的错误摘要（不含供应商内部细节）

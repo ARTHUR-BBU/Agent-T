@@ -143,3 +143,69 @@ def test_malformed_reasoning_and_usage_lands_provider_error_row() -> None:
     assert isinstance(err, AssertionError), f"合法 200 响应不应抛异常：{err!r}"
     assert len(emitted) == 1
     assert emitted[0].outcome == "success"
+
+
+def _run_success(resp_json, **kwargs) -> tuple[list, str]:
+    """直跑 chat_completion 成功路径，返回账本 emit 行与返回文本。"""
+    emitted: list = []
+    resp = mock.Mock()
+    resp.status_code = 200
+    resp.json = lambda: resp_json
+    with mock.patch.object(llm_client.httpx, "Client") as fake:
+        fake.return_value.__enter__ = lambda s: s
+        fake.return_value.__exit__ = lambda s, *a: False
+        fake.return_value.post = lambda url, headers=None, json=None, **kw: resp
+        with mock.patch.object(llm_client.llm_call_log, "emit",
+                               side_effect=emitted.append):
+            with llm_call_log.record_node("objection", prompt_version="pv"):
+                text = llm_client.chat_completion(
+                    api_key="k", url="https://open.bigmodel.cn/v1",
+                    model="m", system="s", user="u", temperature=0, timeout=5,
+                    **kwargs)
+    return emitted, text
+
+
+def test_length_truncation_lands_truncated_not_success() -> None:
+    """work-contract parse_failed ×3 根因的观测面：推理模型烧穿输出预算、
+    正文被 finish_reason=length 掐成碎片——按 success 落账=账本说谎，
+    必须记 truncated 让 parse_failed 死因可回查。"""
+    resp = {"choices": [{"message": {"content": "{\""}, "finish_reason": "length"}],
+            "usage": {"prompt_tokens": 2985, "completion_tokens": 16000}}
+    emitted, text = _run_success(resp)
+    assert text == "{\""
+    assert emitted[0].outcome == "truncated"
+    assert emitted[0].usage["output_tokens"] == 16000
+
+
+def test_normal_stop_stays_success() -> None:
+    resp = {"choices": [{"message": {"content": "{\"objections\":[]}"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 100, "completion_tokens": 10}}
+    emitted, text = _run_success(resp)
+    assert text == "{\"objections\":[]}"
+    assert emitted[0].outcome == "success"
+
+
+def test_thinking_param_injected_into_payload() -> None:
+    """P2-2 第五刀 A/B 门控：thinking 参数透传进供应商 payload；None=不传键。"""
+    payloads: list = []
+
+    def fake_post(url, headers=None, json=None, **kw):
+        payloads.append(dict(json or {}))
+        resp = mock.Mock()
+        resp.status_code = 200
+        resp.json = lambda: {"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}],
+                             "usage": {"prompt_tokens": 1, "completion_tokens": 1}}
+        return resp
+
+    with mock.patch.object(llm_client.httpx, "Client") as fake:
+        fake.return_value.__enter__ = lambda s: s
+        fake.return_value.__exit__ = lambda s, *a: False
+        fake.return_value.post = fake_post
+        with llm_call_log.record_node("objection"):
+            llm_client.chat_completion(api_key="k", url="https://open.bigmodel.cn/v1", model="m",
+                                       system="s", user="u", temperature=0, timeout=5,
+                                       thinking={"type": "disabled"})
+        assert payloads[0].get("thinking") == {"type": "disabled"}
+        llm_client.chat_completion(api_key="k", url="https://open.bigmodel.cn/v1", model="m",
+                                   system="s", user="u", temperature=0, timeout=5)
+        assert "thinking" not in payloads[1]

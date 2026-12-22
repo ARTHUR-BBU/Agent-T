@@ -406,7 +406,8 @@ def test_lease_all_items_mapped_to_segments():
     """老钱 L-1：每个 item 必须落到已定义分段（load 时已 fail-fast，这里再钉一层语义）。
     governing_law 自老钱裁决一（2026-09-07）起为品类内 NA 项；confidentiality 自
     保密四态回填（裁定残-1，2026-10-22）起无 signal_gate 命中即 NA，其余仍全段适用。"""
-    cfg_items = run_checklist(LEASE_BORING, "lease")["items"]
+    cfg_items = [it for it in run_checklist(LEASE_BORING, "lease")["items"]
+                 if it.get("tag_source") != "missing_clause"]  # P2-2：mc 注记另行成章
     valid = {"A", "B", "C", "D", "E", "F", "G"}
     assert len(cfg_items) == 15
     for it in cfg_items:

@@ -42,7 +42,8 @@ def test_upload_technical_service_runs_thirteen_items_without_live_model(monkeyp
     review = wait_review_done(client, upload.json()["review_id"])
     assert review["status"] == "done"
     assert review["category"] == "technical_service"
-    assert len(review["items"]) == 13
+    # P2-2：13 规则条目 + mc 注记（缺失=未找到，另行成章）
+    assert len([i for i in review["items"] if i.get("tag_source") != "missing_clause"]) == 13
     assert expected in review["stance_declaration"]
 
 

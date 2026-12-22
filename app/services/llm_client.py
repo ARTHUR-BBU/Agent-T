@@ -46,6 +46,7 @@ def chat_completion(
     temperature: float,
     timeout: float,
     fallback_reasoning: bool = False,
+    thinking: "dict | None" = None,
 ) -> str:
     """OpenAI 兼容 chat/completions 单轮调用，返回 assistant 文本。
 
@@ -106,6 +107,11 @@ def chat_completion(
         "max_tokens": NODE_MAX_OUTPUT_TOKENS.get(
             llm_call_log.current_node() or "", DEFAULT_MAX_OUTPUT_TOKENS),
     }
+    if thinking is not None:
+        # P2-2 第五刀 A/B 门控（work-contract parse_failed ×3 根因：思考链烧穿
+        # 输出预算正文被掐）：OBJECTION_THINKING_DISABLED=1 时由调用方传
+        # {"type": "disabled"}；默认不传=供应商默认行为，零行为变化
+        payload["thinking"] = thinking
     try:
         with httpx.Client(timeout=timeout) as client:
             resp = client.post(url, headers=headers, json=payload)
@@ -184,7 +190,14 @@ def chat_completion(
     content = (msg.get("content") or "").strip()
     if not content and fallback_reasoning:
         content = (msg.get("reasoning_content") or "").strip()
-    _rec.outcome = "success" if content else "parse_failed"
+    # length 截断不再记 success（work-contract parse_failed ×3 根因修复的观测面，
+    # 2026-12-22）：推理模型把输出预算烧在思考链、正文被 finish_reason=length
+    # 掐成碎片——按 success 落账=账本说谎，parse_failed 死因无法回查
+    finish_reason = str((data.get("choices") or [{}])[0].get("finish_reason") or "")
+    if finish_reason == "length":
+        _rec.outcome = "truncated"
+    else:
+        _rec.outcome = "success" if content else "parse_failed"
     llm_call_log.emit(_rec)
     return content
 

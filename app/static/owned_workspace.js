@@ -15,10 +15,11 @@
   let remediations = {}, remediationStates = {};
   const remBusy = new Map(), remNotices = new Map(), remSeqs = new Map();
   const DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-  // R4/FB-07 详情页报告化：档位四态常量（checklist.py 单一权威）→ 徽标
-  // 配色类名映射；排列风险优先（需关注→未找到→通过→本类不适用）
-  const STATUS_CLASS = {"通过": "pass", "需关注": "attention", "未找到": "notfound", "本类不适用": "na"};
-  const STATUS_ORDER = ["需关注", "未找到", "通过", "本类不适用"];
+  // R4/FB-07 详情页报告化：档位常量（checklist.py 单一权威）→ 徽标
+  // 配色类名映射；排列风险优先（红线→需关注→未找到→通过→本类不适用；
+  // P2-2 条件式红线为第五态，codex P1-05 整改：漏计/置底/错样式=风险降级）
+  const STATUS_CLASS = {"红线": "redline", "通过": "pass", "需关注": "attention", "未找到": "notfound", "本类不适用": "na"};
+  const STATUS_ORDER = ["红线", "需关注", "未找到", "通过", "本类不适用"];
   const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("agent-t-account-session") : null;
   const show = (id, yes) => $(id).classList.toggle("hidden", !yes);
   const notice = (text) => { $("message").textContent = text; };
@@ -1635,7 +1636,14 @@
             banner.append(badge);
           }
           const summary = document.createElement("p"); summary.className = "owned-report-summary";
-          summary.textContent = `共 ${items.length} 条审查项：通过 ${counts["通过"] || 0} · 需关注 ${counts["需关注"] || 0} · 未找到 ${counts["未找到"] || 0} · 本类不适用 ${counts["本类不适用"] || 0}`;
+          // P1-05 复验整改：汇总与徽标同源计数、按 STATUS_ORDER 迭代
+          // （红线进汇总；各档合计恒等于总数）。B01 整改：已争议撤回退出
+          // 当前风险统计（同 Word 口径），不计入总数避免合计不等
+          const active = items.filter((it) => it.status !== "已争议撤回");
+          const withdrawnN = items.length - active.length;
+          summary.textContent = `共 ${active.length} 条审查项：` + STATUS_ORDER.map(
+            (st) => `${st} ${counts[st] || 0}`).join(" · ")
+            + (withdrawnN ? ` · 已争议撤回 ${withdrawnN} 项（历史留痕）` : "");
           banner.append(summary);
           $("items").append(banner);
           items.sort((a, b) => {
@@ -1708,7 +1716,21 @@
           // P1-2 降级横幅（codex P2 移位）：置于详情头部（管理条上方），
           // 不随清单滚动沉底；仅终态终判
           const banner = $("degrade-banner");
-          if (banner) banner.classList.toggle("hidden", !(data.ai && data.ai.observation_degraded));
+          if (banner) {
+            const ai = data.ai || {};
+            if (ai.observation_degraded) {
+              banner.classList.remove("hidden", "owned-degrade-banner--partial");
+              banner.textContent = "本次审查 AI 观点层未完整产出（模型调用失败或解析失败），以下结果以规则底线检为准；建议稍后重新审查补全 AI 观察。";
+            } else if (ai.observation_partial_degraded) {
+              // 横幅分级（老钱聚焦令）：观察层健康但异议/核实单腿失败 → 黄横幅
+              banner.classList.add("owned-degrade-banner--partial");
+              banner.classList.remove("hidden");
+              banner.textContent = "部分 AI 模块本次未产出（异议或核实层失败），相关内容缺失；已产出的结果不受影响。";
+            } else {
+              banner.classList.add("hidden");
+              banner.classList.remove("owned-degrade-banner--partial");
+            }
+          }
           renderCapabilities(id, data, poll);
           if (pendingAutoMount) {  // codex P2：自动展开的消费晚于首次挂载，补挂一次
             pendingAutoMount = false;

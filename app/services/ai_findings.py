@@ -319,7 +319,9 @@ def review_findings(row: dict[str, Any], *,
     # 归属判定——摘句真实指向错位是五批最高频病灶，字符串匹配挡不住）；
     # ④观察层降级即禁言（accepted 异议只可能产自异议层成功轮，失败轮整单
     # unavailable，结构上天然满足）+ 拒绝记忆（disputed 落状态表即不再弹出）。
-    findings.extend(_ce_suggest_findings(row, statuses, item_by_finding))
+    ce_gate_ledger: list[dict[str, str]] = []
+    findings.extend(_ce_suggest_findings(row, statuses, item_by_finding,
+                                         gate_ledger=ce_gate_ledger))
 
     # —— P1-1 补盲候选升格桥（盲测整改 PRD）——
     # 补盲候选（引句已过原文核验+证据票据在册）从只读卡升级为可确认发现：
@@ -327,7 +329,8 @@ def review_findings(row: dict[str, Any], *,
     # 评分卡点名候选（named_by_scorecard）排前=高置信置顶提示。
     findings.extend(_blind_suggest_findings(row, statuses, item_by_finding))
 
-    return {"available": True, "findings": findings}
+    return {"available": True, "findings": findings,
+            "ce_gate_ledger": ce_gate_ledger}
 
 
 def _blind_suggest_findings(
@@ -403,11 +406,19 @@ def _ce_suggest_findings(
     row: dict[str, Any],
     statuses: dict[str, str],
     item_by_finding: dict[str, dict[str, Any]],
+    gate_ledger: Optional[list[dict[str, str]]] = None,
 ) -> list[dict[str, Any]]:
     """受理异议反证 → 升档建议发现。资格闸见 review_findings 内注释；
-    disputed（用户已驳回）落状态表即「拒绝记忆」，不再重复弹出。"""
+    disputed（用户已驳回）落状态表即「拒绝记忆」，不再重复弹出。
+    gate_ledger（P0-2b 复盘账）：每道资格闸拒收候选时落一条
+    {item_id, gate, reason}——闸门留痕，复判时不再靠猜死因。"""
     text = str(row.get("text") or "")
     clause_index = row.get("clause_index") if isinstance(row.get("clause_index"), dict) else None
+
+    def _drop(item_id: str, gate: str, reason: str) -> None:
+        if gate_ledger is not None:
+            gate_ledger.append({"item_id": item_id, "gate": gate, "reason": reason})
+
     # 约束④观察层降级即禁言（codex P2 实锤补闸）：质量层跑了但失败
     # （llm_error/parse_failed/error/budget_exceeded/incomplete_model_output）
     # → 禁止产出任何改档建议——异议腿成功不代表观察层健康，两腿独立降级。
@@ -417,6 +428,7 @@ def _ce_suggest_findings(
             str(quality.get("reason") or "") in {
                 "llm_error", "parse_failed", "error", "budget_exceeded",
                 "incomplete_model_output"}:
+        _drop("*", "quality_degraded", f"观察层降级禁言（{quality.get('reason')}）")
         return []
     item_quote_clause: dict[str, set[str]] = {}
     if clause_index and text:
@@ -437,9 +449,11 @@ def _ce_suggest_findings(
             continue  # 约束③闸门：反证未定位/声明无 → 不够格
         ref = obj.get("counter_evidence_ref")
         if not isinstance(ref, dict) or not str(ref.get("evidence_id") or ""):
+            _drop(item_id, "ref_missing", "反证票据缺失（counter_evidence_ref 无 evidence_id）")
             continue  # 反证票据缺失 → 不够格
         start, end = ref.get("start"), ref.get("end")
         if not (type(start) is int and type(end) is int and 0 <= start < end <= len(text)):
+            _drop(item_id, "coords_invalid", f"反证坐标无效 start={start!r} end={end!r} text_len={len(text)}")
             continue
         counter_clauses = _clauses_for_span(clause_index, start, end) if clause_index else set()
         original_clauses = item_quote_clause.get(item_id) or set()
@@ -453,14 +467,19 @@ def _ce_suggest_findings(
                 original_clauses = set(locate_quote_clauses(text, obj_quote, clause_index))
         if clause_index and counter_clauses and original_clauses and \
                 counter_clauses <= original_clauses:
+            _drop(item_id, "same_clause",
+                  f"反证与原摘句同条款（counter={sorted(counter_clauses)} original={sorted(original_clauses)}）")
             continue  # 约束③非同一处：反证与原摘句同条款 = 摘句指向错位嫌疑
         if clause_index and not (counter_clauses - original_clauses) and original_clauses:
+            _drop(item_id, "no_independent_position",
+                  f"反证无独立新位置（counter={sorted(counter_clauses)} original={sorted(original_clauses)}）")
             continue  # 反证全部落在原摘句条款内（无独立新位置）→ 同上拒收
         item = next((it for it in row.get("items") or []
                      if isinstance(it, dict) and str(it.get("id")) == item_id), {}) or {}
         item_name = str(item.get("name") or item_id)
         key = f"ce:{_sha(_SEP.join((item_id, direction, str(ref.get('evidence_id')))))[:16]}"
         if statuses.get(key) == "disputed":
+            _drop(item_id, "disputed_remembered", "用户曾驳回（拒绝记忆，不再弹出）")
             continue  # 拒绝记忆：驳回过的不再弹出（审计留存状态表）
         located = sorted(counter_clauses)
         out.append({

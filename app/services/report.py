@@ -197,8 +197,11 @@ def _default_scope_note(row: dict[str, Any]) -> str:
     return base + "、参考评分与补盲）"
 
 
+_REDLINE = "红线"  # P2-2 条件式红线（codex P1-06 整改：未知档位兜底=风险降级）
+
+
 def _known_statuses() -> tuple[str, ...]:
-    return ("通过", _ATTENTION, _NOT_FOUND, _NA)
+    return (_REDLINE, "通过", _ATTENTION, _NOT_FOUND, _NA)
 
 
 def _conclusion(doc: Any, row: dict[str, Any]) -> None:
@@ -226,8 +229,10 @@ def _conclusion(doc: Any, row: dict[str, Any]) -> None:
     ai_extra = sum(1 for it in items
                    if it.get("tag_source") == "ai_finding" and it.get("status") != _WITHDRAWN)
     doc.add_paragraph(
-        f"共核查 {len(items)} 项：通过 {counts['通过']} · 需关注 {counts[_ATTENTION]}"
-        f" · 未找到 {counts[_NOT_FOUND]} · 本类不适用 {counts[_NA]}"
+        f"共核查 {len(items)} 项："
+        + (f"红线 {counts[_REDLINE]} · " if counts[_REDLINE] else "")
+        + f"通过 {counts['通过']} · 需关注 {counts[_ATTENTION]}"
+        + f" · 未找到 {counts[_NOT_FOUND]} · 本类不适用 {counts[_NA]}"
         + (f" · 其中 AI 补充发现 {ai_extra} 项" if ai_extra else "")
         + (f" · 已争议撤回 {withdrawn} 项（AI 发现已撤回，历史留痕，不计入风险）"
            if withdrawn else "")
@@ -271,11 +276,11 @@ def _conclusion(doc: Any, row: dict[str, Any]) -> None:
 
 
 def _attention_table(doc: Any, row: dict[str, Any]) -> None:
-    doc.add_heading("二、需关注与未找到汇总", level=1)
+    doc.add_heading("二、红线/需关注与未找到汇总", level=1)
     known = _known_statuses()
     hard = [
         it for it in (row.get("items") or [])
-        if it.get("status") in (_ATTENTION, _NOT_FOUND)
+        if it.get("status") in (_REDLINE, _ATTENTION, _NOT_FOUND)
         or (it.get("status") not in known and it.get("status") != _WITHDRAWN)
     ]
     if not hard:
@@ -291,8 +296,9 @@ def _attention_table(doc: Any, row: dict[str, Any]) -> None:
         cells = table.add_row().cells
         cells[0].text = it.get("name") or ""
         status = it.get("status") or ""
-        # 未知档位进表时显式标注从严口径，不让读者误以为档位可信
-        cells[1].text = status if status in (_ATTENTION, _NOT_FOUND) else f"{status or '空'}（按需关注处理）"
+        # 未知档位进表时显式标注从严口径，不让读者误以为档位可信；
+        # 红线为已知态原生显示（codex P1-06：降级展示=风险降级）
+        cells[1].text = status if status in (_REDLINE, _ATTENTION, _NOT_FOUND) else f"{status or '空'}（按需关注处理）"
         cells[2].text = _scrub(it.get("note"))
 
 

@@ -50,7 +50,9 @@ def test_fixture_exists():
 
 def test_twelve_items(result):
     # 候选回归沙箱内活配置=被测候选（可能新增条目）：按 test_nda_gold 先例只钉下界
-    assert len(result["items"]) >= 12 if candidate_check() else len(result["items"]) == 12
+    # P2-7：两分支同口径排除 mc 后钉规则条目数
+    _rule_n = len([i for i in result["items"] if i.get("tag_source") != "missing_clause"])
+    assert _rule_n >= 12 if candidate_check() else _rule_n == 12
 
 
 @pytest.mark.parametrize("item_id,name", list(MUST_ATTENTION.items()))
