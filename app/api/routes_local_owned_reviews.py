@@ -201,10 +201,14 @@ def _ai_view(data, statuses):
         from app.services import ai_findings as ai_findings_service
         derived = ai_findings_service.review_findings(data, statuses=dict(statuses))
         findings = [f for f in (derived.get("findings") or []) if isinstance(f, dict)]
+        # P0-2b 资格闸账本透出（C6 A/B 第六样读数面，测试线 2026-12-22 指认）：
+        # ce_gate_ledger 此前只在派生内存里，详情接口不带=外部观测不到
+        ce_gate_ledger = derived.get("ce_gate_ledger")
         _attach_anchor_warnings(data, findings)
     except Exception:  # noqa: BLE001 — 派生失败不阻断详情读取
         logger.exception("账户详情 AI 发现派生失败")
         findings = None
+        ce_gate_ledger = None
     quality_view = _module_view(data, "quality", "observations",
                                 extra=("observations", "facts", "pending_questions", "disclaimer"))
     blind_failed = _blind_view(data).get("state") == "failed"
@@ -222,6 +226,8 @@ def _ai_view(data, statuses):
     return {
         "findings": findings,
         "findings_state": "failed" if findings is None else None,
+        # P0-2b 改档建议资格闸审计账（六道闸逐次 drop 留痕，观测面透出）
+        "ce_gate_ledger": ce_gate_ledger,
         # 独立缺失条款章节（老钱形态③：独立章节为主+段内只透计数）
         "missing_clauses_section": mc_section,
         "observation_degraded": observation_degraded,

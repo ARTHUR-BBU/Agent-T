@@ -108,9 +108,9 @@ def chat_completion(
             llm_call_log.current_node() or "", DEFAULT_MAX_OUTPUT_TOKENS),
     }
     if thinking is not None:
-        # P2-2 第五刀 A/B 门控（work-contract parse_failed ×3 根因：思考链烧穿
-        # 输出预算正文被掐）：OBJECTION_THINKING_DISABLED=1 时由调用方传
-        # {"type": "disabled"}；默认不传=供应商默认行为，零行为变化
+        # thinking 第五刀（C6 A/B 终局读数裁定切默认，2026-12-22）：异议节点
+        # 默认由调用方传 {"type": "disabled"}；OBJECTION_THINKING_ENABLED=1
+        # 逃生门=调用方不传=供应商默认行为。费用闸 max_tokens 不放宽。
         payload["thinking"] = thinking
     try:
         with httpx.Client(timeout=timeout) as client:
