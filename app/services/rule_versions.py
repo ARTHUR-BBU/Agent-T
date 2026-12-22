@@ -86,6 +86,51 @@ class RuleVersionStore:
             return {"id": version_id, "category": category, "sha256": digest,
                     "actor_id": actor["id"], "created_at": now}
 
+    def upgrade_to_code(self, token: str, category: str,
+                        expected_generation: int) -> dict[str, Any]:
+        """升级维护通路（gen2 专项，盲测整改 P2-2 收口）：把激活版本整体
+        升级为当前代码侧规则文件（与 initialize 同源同护栏），gen N → N+1。
+
+        背景：条目级候选构建器（rule_candidate_builder.build_candidate）
+        只支持单词模式 existence 项，装不下 mc 结构（missing_clause/
+        keywords/existence_fallback 等字段）——代码侧 yaml 已过 CI+双审计+
+        法务签认，DB 需要一条受控通路与之对齐，否则生产 mc_section 永远
+        落不了地。护栏（逐条 fail-closed）：
+        - admin 会话必需（路由+本方法双重校验，与 initialize 同款）
+        - 内容不收参数——只取 capture_rule_snapshot(category) 的仓库文件
+          字节（源头唯一，禁止 API 传内容上来）
+        - expected_generation 必须与当前激活代次一致（并发保护）
+        - 审计行 upgrade_rule_version_to_code 留痕；旧版本内容原样保留
+          在 rule_versions（rollback 通路可回）"""
+        self.accounts.authenticate(token, admin=True)
+        if not isinstance(expected_generation, int) or isinstance(expected_generation, bool) or expected_generation < 1:
+            raise ValueError("规则基线代次无效")
+        content = capture_rule_snapshot(category).config_bytes
+        digest = hashlib.sha256(content).hexdigest()
+        RuleSnapshot(category=category, config_bytes=content, content_version=digest[:12])
+        with closing(self.accounts._connect()) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
+            actor = self.accounts._session(conn, token, admin=True)
+            row = conn.execute(
+                "SELECT a.generation AS generation FROM rule_active_versions a "
+                "JOIN rule_versions v ON v.id=a.version_id WHERE a.category=? AND v.category=?",
+                (category, category)).fetchone()
+            if row is None:
+                raise ValueError("品类规则版本未初始化")
+            if int(row["generation"]) != expected_generation:
+                raise ValueError("规则基线代次已变化")
+            version_id, now = uuid.uuid4().hex, time.time()
+            conn.execute("INSERT INTO rule_versions (id,category,sha256,content,actor_id,created_at) "
+                         "VALUES (?,?,?,?,?,?)", (
+                version_id, category, digest, content, actor["id"], now,
+            ))
+            conn.execute("UPDATE rule_active_versions SET version_id=?, generation=? WHERE category=?",
+                         (version_id, expected_generation + 1, category))
+            self.accounts._audit(conn, actor["id"], "upgrade_rule_version_to_code", version_id)
+            return {"id": version_id, "category": category, "sha256": digest,
+                    "generation": expected_generation + 1,
+                    "actor_id": actor["id"], "created_at": now}
+
     def current(self, category: str) -> RuleSnapshot:
         return self.capture_current(category).snapshot
 
