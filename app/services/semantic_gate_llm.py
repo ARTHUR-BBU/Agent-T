@@ -71,3 +71,9 @@ def _parse_verdicts(raw: str) -> list[dict[str, Any]]:
         out.append({"no": no, "substantive": sub,
                     "reason": str(v.get("reason") or "")[:40]})
     return out
+
+
+def _default_chat() -> Optional[Any]:
+    """默认发送器（复用异议层同款取钥顺序；无 key 返回 None=放行原样）。"""
+    from app.services import objection as _obj
+    return _obj._default_chat_fn()
