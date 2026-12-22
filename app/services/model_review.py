@@ -127,6 +127,17 @@ def run_model_review(
                     reason=Reason.MAP_FAIL_FALLBACK.value,
                 )
 
+    # P2-4 数值主张复算闸：观察层倍数主张对照合同复算，不符打回（标记
+    # numeric_mismatch+审计账，不删除——铁律 3 同构）。分段路径在 reduce
+    # 前过闸（map 观察即将进汇总）；单调用路径无独立观察（模型直接打分），
+    # 依赖评分层禁语+postprocess，不在本闸射程
+    numeric_ledger: list[dict[str, Any]] = []
+    if segmented and observations:
+        from app.services.numeric_recheck import apply_gate
+        observations, numeric_ledger = apply_gate(observations, text or "")
+        if numeric_ledger:
+            result["numeric_recheck_ledger"] = numeric_ledger
+
     if segmented:
         system = scorecard.build_system_prompt(segments, policies or [])
         user = scorecard.build_reduce_user_prompt(
