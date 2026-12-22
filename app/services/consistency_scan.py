@@ -22,6 +22,12 @@ from typing import Any
 
 # 句切分（含换行——条款正文常逐行成句）
 _SENT_SPLIT = re.compile(r"[。；！？\n]")
+# 子句切分（逗号/顿号——「付款应在验收后30天内完成，逾期7天应付违约金」
+# 中付款期限与违约触发是两个义务，同句不等于同事项，codex P2 反例）
+_CLAUSE_SPLIT = re.compile(r"[，,、]")
+# 区间标记：同子句内两个数值之间存在=区间约定不是互斥（「保修期限不少于
+# 2年且不超过5年」是一条约定，codex P2 反例）
+_RANGE_MARK = re.compile(r"不少于|不超过|至少|至多|之间|以上|以下|且|或")
 
 # 期限数值：数字+单位（日/天等价、个月/月等价、年）
 _DURATION = re.compile(r"(\d{1,4})\s*(个\s*月|月|日|天|年)")
@@ -54,23 +60,31 @@ def scan_clauses(text: str) -> list[dict[str, Any]]:
         # (topic, norm_unit) -> entries
         by_topic: dict[tuple[str, str], list[dict[str, Any]]] = {}
         for sent, s_off in _sentences(body):
-            for topic_name, keywords in _TOPICS:
-                if not all(k in sent for k in keywords):
-                    continue
-                for m in _DURATION.finditer(sent):
-                    raw_unit = re.sub(r"\s+", "", m.group(2))
-                    unit = _UNIT_NORM.get(raw_unit)
-                    if unit is None:
+            # 子句粒度比对（codex P2 整改）：主题关键词必须与期限数值同子句
+            # ——「付款…30天内完成，逾期7天应付违约金」中违约触发子句没有
+            # 付款关键词，不冒充付款期限的第二值
+            for clause, c_off in _clauses(sent):
+                for topic_name, keywords in _TOPICS:
+                    if not all(k in clause for k in keywords):
                         continue
-                    value = int(m.group(1))
-                    abs_start = s_off + m.start()
-                    by_topic.setdefault((topic_name, unit), []).append({
-                        "value": value,
-                        "unit": unit,
-                        "quote": sent.strip()[:120],
-                        "start": abs_start,
-                        "end": abs_start + (m.end() - m.start()),
-                    })
+                    matches = list(_DURATION.finditer(clause))
+                    # 区间守卫：同子句 ≥2 数值且带区间标记 = 一条区间约定
+                    if len(matches) >= 2 and _RANGE_MARK.search(clause):
+                        continue
+                    for m in matches:
+                        raw_unit = re.sub(r"\s+", "", m.group(2))
+                        unit = _UNIT_NORM.get(raw_unit)
+                        if unit is None:
+                            continue
+                        value = int(m.group(1))
+                        abs_start = s_off + c_off + m.start()
+                        by_topic.setdefault((topic_name, unit), []).append({
+                            "value": value,
+                            "unit": unit,
+                            "quote": sent.strip()[:120],
+                            "start": abs_start,
+                            "end": abs_start + (m.end() - m.start()),
+                        })
         for (topic_name, unit), entries in by_topic.items():
             values = sorted({e["value"] for e in entries})
             if len(values) < 2:
@@ -84,6 +98,17 @@ def scan_clauses(text: str) -> list[dict[str, Any]]:
     except Exception:  # noqa: BLE001 — 扫描故障不影响主流程，返回空
         return []
     return findings
+
+
+def _clauses(sent: str) -> list[tuple[str, int]]:
+    """子句切分，返回 (子句文本, 句内偏移)。"""
+    out: list[tuple[str, int]] = []
+    pos = 0
+    for part in _CLAUSE_SPLIT.split(sent):
+        if part.strip():
+            out.append((part, pos))
+        pos += len(part) + 1
+    return out
 
 
 def _sentences(body: str) -> list[tuple[str, int]]:
