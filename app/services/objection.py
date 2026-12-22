@@ -127,10 +127,13 @@ def _default_chat_fn() -> Optional[ChatFn]:
     if deepseek:
         return lambda s, u: llm_ask._chat_deepseek(deepseek, s, u, timeout=timeout)
     if zhipu:
-        # P2-2 第五刀 A/B 门控：OBJECTION_THINKING_DISABLED=1 → 异议节点关思考
-        # （work-contract 根因：思考链烧穿输出预算正文被掐成碎片，thinking
-        # disabled 已本地验证治愈）。默认关=现版行为，A/B 过门禁后才默认开
-        thinking = {"type": "disabled"} if os.getenv("OBJECTION_THINKING_DISABLED", "") == "1" else None
+        # thinking 第五刀落地（C6 A/B 终局读数裁定，决策树情形 1，2026-12-22）：
+        # 异议节点默认 thinking disabled——B 版异议 parse 5/5 vs A 版 1/5
+        # （objection 截断 A 8 次 vs B 0 次），质量平（Δ 均值 B+2.75 在噪声带）。
+        # 根因=思考链烧穿输出预算正文被掐成碎片（work-contract parse_failed
+        # ×3）。逃生门 OBJECTION_THINKING_ENABLED=1 回 A 版行为（灰度可逆、
+        # 零迁移回滚）；账本照旧落 llm_call_log（finish=length 记 truncated）。
+        thinking = None if os.getenv("OBJECTION_THINKING_ENABLED", "") == "1" else {"type": "disabled"}
         return lambda s, u: llm_ask._chat_zhipu(zhipu, s, u, timeout=timeout, thinking=thinking)
     if xai:
         return lambda s, u: llm_ask._chat_xai(xai, s, u, timeout=timeout)

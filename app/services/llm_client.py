@@ -63,6 +63,11 @@ def chat_completion(
         node = llm_call_log.current_node()
         payload = {"model": model, "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                    "temperature": temperature, "max_tokens": NODE_MAX_OUTPUT_TOKENS.get(node or "", DEFAULT_MAX_OUTPUT_TOKENS)}
+        if thinking is not None:
+            # #204 codex P2 整改：账户模式分支必须同样携带 thinking——生产
+            # （OWNED_LLM_EXECUTION=1）异议调用走本分支，漏带=第五刀在生产
+            # 不生效（截断行为原样保留）。与下方直连分支同一口径。
+            payload["thinking"] = thinking
         _, content = owned_llm_transport.execute(url=url, model=model, api_key=api_key, payload=payload, timeout=timeout,
                                                 node=node, review_id=llm_call_log.current_review_id(), decision=False,
                                                 fallback_reasoning=fallback_reasoning)
@@ -108,9 +113,9 @@ def chat_completion(
             llm_call_log.current_node() or "", DEFAULT_MAX_OUTPUT_TOKENS),
     }
     if thinking is not None:
-        # P2-2 第五刀 A/B 门控（work-contract parse_failed ×3 根因：思考链烧穿
-        # 输出预算正文被掐）：OBJECTION_THINKING_DISABLED=1 时由调用方传
-        # {"type": "disabled"}；默认不传=供应商默认行为，零行为变化
+        # thinking 第五刀（C6 A/B 终局读数裁定切默认，2026-12-22）：异议节点
+        # 默认由调用方传 {"type": "disabled"}；OBJECTION_THINKING_ENABLED=1
+        # 逃生门=调用方不传=供应商默认行为。费用闸 max_tokens 不放宽。
         payload["thinking"] = thinking
     try:
         with httpx.Client(timeout=timeout) as client:
