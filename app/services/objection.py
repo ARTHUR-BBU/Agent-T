@@ -520,6 +520,7 @@ def run_objections(
     chat_fn: Optional[ChatFn] = None,
     budget: Optional[Any] = None,
     document_version: str = "",
+    precheck_hint: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """异议层主入口。失败绝不 raise，失败矩阵见 ObjectionInfo.reason。"""
     if owned_llm_enabled() and chat_fn is not None:
@@ -562,7 +563,7 @@ def run_objections(
     if has_omission:
         body_block, body_info = _body_block(text, clause_index)
 
-    system = objection_prompts.build_system_prompt(stance)
+    system = objection_prompts.build_system_prompt(stance, precheck_hint=precheck_hint)
     user = objection_prompts.build_user_prompt(block, catalog, body_block)
     if budget is not None and not budget.try_consume():
         logger.warning("Objections skipped: LLM budget exhausted")

@@ -61,6 +61,9 @@ class ReviewState(TypedDict, total=False):
     # 阶段 0.5：单次审查 LLM 预算对象（llm_budget.ReviewBudget | None），
     # 由 upload 请求创建、贯穿预审与审查线程；放 state 仅为透传给 model_review
     budget: Any
+    # P1-5 品类存疑警示：预审 suspect/summary 裁剪形态 {"suspect": bool, "summary": str}，
+    # 由调用方从 precheck_record 注入，node_quality/node_objection 透传到提示词警示行
+    precheck_hint: dict[str, Any] | None
     # 阶段 1.1：条款索引（clause_index.build_clause_index 产物），由 node_parse
     # 基于入库同款全文构建，坐标锚定该 text；纯展示增强，error 路径不产出
     clause_index: Any
@@ -294,6 +297,7 @@ def node_quality(state: ReviewState) -> ReviewState:
                     configuration=snapshot.configuration() if snapshot else None),
                 clause_index=state.get("clause_index"),
                 budget=state.get("budget"),
+                precheck_hint=state.get("precheck_hint"),
             )
     except OwnedTransportError:
         raise
@@ -365,6 +369,7 @@ def node_objection(state: ReviewState) -> ReviewState:
                 clause_index=state.get("clause_index"),
                 budget=state.get("budget"),
                 document_version=state.get("document_version") or "",
+                precheck_hint=state.get("precheck_hint"),
             )
     except OwnedTransportError:
         raise
@@ -407,6 +412,17 @@ def reset_graph() -> None:
     _graph = None
 
 
+def precheck_hint_from(record: Any) -> dict[str, Any] | None:
+    """P1-5：从预审记录裁剪出品类警示行所需形态（{"suspect": bool, "summary": str}）。
+
+    两路调用方（routes 共享模式 / owned_review_worker 账户模式）的 precheck
+    记录字段一致（suspect/summary），在此统一收口；非 suspect 或非 dict 返回
+    None（不注入警示行）。"""
+    if not isinstance(record, dict) or not record.get("suspect"):
+        return None
+    return {"suspect": True, "summary": str(record.get("summary") or "")}
+
+
 def run_review(
     filename: str,
     raw_bytes: bytes,
@@ -418,6 +434,7 @@ def run_review(
     stance: str = "neutral",
     review_id: str | None = None,
     rule_snapshot: RuleSnapshot | None = None,
+    precheck_hint: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     from app.services.evidence import rule_engine_version
 
@@ -443,6 +460,7 @@ def run_review(
             "parsed_text": parsed_text or "",
             "rule_snapshot": snapshot,
             "rule_pack": rule_pack,
+            "precheck_hint": precheck_hint,
         })
     ))
     # 批 2b-①：落库前做一次读路径同源归一化（canonical 化：坐标校验 +

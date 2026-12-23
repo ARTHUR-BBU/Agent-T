@@ -49,7 +49,7 @@ from app.api.routes_local_accounts import _guard as _local_account_guard
 from app.api.routes_local_rule_management import router as _local_rule_management_router
 from app.api.routes_local_owned_reviews import router as _local_owned_reviews_router
 from app.api.routes_local_owned_upload import router as _local_owned_upload_router
-from app.graph.pipeline import run_review
+from app.graph.pipeline import precheck_hint_from, run_review
 from app.services import ai_findings as ai_findings_service
 from app.services import category_suggest as category_suggest_service
 from app.services import llm_ask, precheck as precheck_service, report as report_service
@@ -323,6 +323,7 @@ def _start_review(
                     stance=stance,
                     review_id=review_id,
                     rule_snapshot=rule_snapshot,
+                    precheck_hint=precheck_hint_from(precheck_record),
                 )
                 if result.get("error"):
                     store.update(

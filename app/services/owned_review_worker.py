@@ -10,7 +10,7 @@ import threading
 from contextlib import closing
 from pathlib import Path
 
-from app.graph.pipeline import run_review
+from app.graph.pipeline import precheck_hint_from, run_review
 from app.services import llm_budget, owned_llm_transport, stance
 from app.services.account_store import AuthorizationError
 from app.services.owned_llm_ledger import OwnedLLMLedger
@@ -206,7 +206,8 @@ class OwnedReviewWorker:
                 result = run_review(filename, raw, category=category, stance=declared_stance,
                                     review_id=rid, rule_snapshot=selected.snapshot,
                                     budget=review_budget if prechecked else llm_budget.new_review_budget(),
-                                    on_stage=on_stage, on_partial=on_partial)
+                                    on_stage=on_stage, on_partial=on_partial,
+                                    precheck_hint=precheck_hint_from(data.get("precheck")))
             if not isinstance(result, dict) or set(result) - (_RESULT_KEYS | {"category", "category_label"}):
                 raise ValueError("审查结果结构无效")
             if result.get("category") != category:

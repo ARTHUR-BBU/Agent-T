@@ -40,15 +40,27 @@ def build_system_prompt(
     category: str = "procurement",
     stance: str = "neutral",
     stance_label: Optional[str] = None,
+    precheck_hint: Optional[dict] = None,
 ) -> str:
     policy_block = "\n".join(f"- {p}" for p in policies) or "- （无额外政策）"
     stance_block = stance_service.prompt_guidance(category, stance, label=stance_label)
+    # P1-5 品类存疑警示行（precheck 改道/不确定时注入，锚词「品类存疑」供断言）
+    hint = precheck_hint if isinstance(precheck_hint, dict) else None
+    hint_block = ""
+    if hint and hint.get("suspect"):
+        hint_summary = str(hint.get("summary") or "").strip()
+        if hint_summary:
+            hint_block = ("\n\n【品类存疑】本卷预审提示可能与所选品类不符（" + hint_summary
+                          + "）；话术与观察请按合同实际性质校准，不要硬套所选品类的默认框架。")
+        else:
+            hint_block = ("\n\n【品类存疑】本卷预审未能确认品类归属；"
+                          "请按合同实际性质校准话术，勿默认套用所选品类框架。")
     prompt = f"""你是合同审查「{SYSTEM_MARKER}」助手。规则引擎已对合同逐项打标（通过/需关注/未找到/本类不适用）；你的任务是在规则清单之外，从三个维度补充规则词表覆盖不到的参考观察。
 
 三个维度（dimension 取值严格三选一）：
 {DIMENSION_LINES}
 
-{stance_block}
+{stance_block}{hint_block}
 
 政策参考（为什么这样看）：
 {policy_block}

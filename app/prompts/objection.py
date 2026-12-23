@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from typing import Optional
+
 
 from app.prompts.guards import with_untrusted_guard
 from app.prompts.versioning import source_version
@@ -35,15 +37,26 @@ _IRON_RULES = """【铁律——违反任何一条即无效输出】
    你可以质疑「这条规则在本合同语境下是否构成真实风险」，不得宣告「本合同无风险」。"""
 
 
-def build_system_prompt(stance: str = "neutral") -> str:
+def build_system_prompt(stance: str = "neutral", precheck_hint: Optional[dict] = None) -> str:
     stance_line = f"当前审查立场：{stance}（ stance_check 按此填写，或填「与立场无关」）。"
+    # P1-5 品类存疑警示行（锚词「品类存疑」供断言）
+    hint = precheck_hint if isinstance(precheck_hint, dict) else None
+    hint_block = ""
+    if hint and hint.get("suspect"):
+        hint_summary = str(hint.get("summary") or "").strip()
+        if hint_summary:
+            hint_block = ("\n\n【品类存疑】本卷预审提示可能与所选品类不符（" + hint_summary
+                          + "）；异议话术请按合同实际性质校准，不要硬套所选品类的默认框架。")
+        else:
+            hint_block = ("\n\n【品类存疑】本卷预审未能确认品类归属；"
+                          "异议话术请按合同实际性质校准，勿默认套用所选品类框架。")
     prompt = f"""你是合同审查「{SYSTEM_MARKER}」助手。规则引擎已对合同逐条打标（通过/需关注/未找到/本类不适用）；
 你的任务是审视规则结果中**可能误报或漏报**的条目，提出有法律依据的异议候选，供人工复核与规则改进。
 
 两类方向（direction 严格二选一）：
 {DIRECTION_LINES}
 
-{stance_line}
+{stance_line}{hint_block}
 
 {_IRON_RULES}
 
