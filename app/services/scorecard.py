@@ -453,19 +453,27 @@ def postprocess(
         else:
             bias_a = bias_b = ""  # 方向无效/缺省 → 任何 bias 内容都不下发
 
-        out_segments.append(
-            {
-                "key": key,
-                "name": seg["name"],
-                "weight": weight,
-                "score": score,
-                "comment": comment,
-                "na": False,
-                "bias_direction": bias_dir or None,
-                "bias_impact_a": bias_a,
-                "bias_impact_b": bias_b,
-            }
-        )
+        raw_named = raw_seg.get("named_items")
+        if not isinstance(raw_named, list):
+            raw_named = []  # codex P2：真值标量（如非空字符串）会被逐字符迭代
+        model_named = [str(x) for x in raw_named
+                       if isinstance(x, (str, int)) and str(x)]
+        out_seg = {
+            "key": key,
+            "name": seg["name"],
+            "weight": weight,
+            "score": score,
+            "comment": comment,
+            "na": False,
+            # P1-4 结构化点名透传——模型确实提供该字段才透传（缺省=旧口径
+            # 回退，不能无条件注入空字段，否则校验误入结构化模式全降级）
+            "bias_direction": bias_dir or None,
+            "bias_impact_a": bias_a,
+            "bias_impact_b": bias_b,
+        }
+        if model_named or "named_items" in raw_seg:
+            out_seg["named_items"] = model_named
+        out_segments.append(out_seg)
 
         if seg_hard_names:
             any_attention = True
@@ -514,25 +522,45 @@ def postprocess(
 
 def naming_complete(final: dict[str, Any], items: list[dict[str, Any]],
                     include_missing_clauses: bool = False) -> bool:
-    """评语须点名所有非「通过」项；漏点名 → 降级为仅展示分数（第五节.c).
+    """评语点名完整性校验（P1-4 结构化优先）：模型在 segments[].named_items
+    字段逐段列报非通过条目 id——按字段核对（漏列=不完整）；字段未提供时
+    回退自由文本字符串匹配（旧口径）。不完整 → 降级为仅展示分数（第五节.c).
 
     include_missing_clauses（扣分切闸 §四）：mc 注记计入点名义务——切闸
-    开启时 mc 条目已进评分输入，评语漏点名同样降级；默认 False=过渡期
-    口径（mc 系统生成注记不构成模型点名义务，P2-2 双保险保留）。"""
+    开启时 mc 条目已进评分输入；默认 False=过渡期口径。"""
+    reported = _named_items_from_segments(final)
     blob = final.get("summary") or ""
     for s in final.get("segments") or []:
         blob += str(s.get("comment") or "")
     for it in items:
         if it.get("status") in (STATUS_PASS, STATUS_NA):
             continue
-        # P2-2 缺失条款注记为系统生成（模型 payload 里不存在这些项）；
-        # 默认不构成模型「评语点名」义务，扣分切闸开启后计入
         if it.get("tag_source") == "missing_clause" and not include_missing_clauses:
+            continue
+        iid = str(it.get("id") or "")
+        if reported is not None:
+            if iid and iid not in reported:
+                return False
             continue
         name = str(it.get("name") or "")
         if name and name not in blob:
             return False
     return True
+
+
+def _named_items_from_segments(final: dict[str, Any]) -> Optional[set[str]]:
+    """收集模型 named_items 字段（P1-4 结构化点名）。任一段提供该字段即
+    视为结构化模式（返回并集，可能为空集=模型自报无条目）；全部缺失=
+    None（旧口径回退）。"""
+    reported: set[str] = set()
+    seen = False
+    for s in final.get("segments") or []:
+        if isinstance(s, dict) and "named_items" in s:
+            seen = True
+            v = s.get("named_items")
+            if isinstance(v, list):
+                reported.update(str(x) for x in v if x)
+    return reported if seen else None
 
 
 def degrade_to_score_only(final: dict[str, Any]) -> dict[str, Any]:

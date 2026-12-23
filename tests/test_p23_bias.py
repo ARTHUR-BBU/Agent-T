@@ -124,3 +124,46 @@ def test_score_segment_schema_defaults():
         assert False, "非法方向应被 Schema 拒绝"
     except Exception:
         pass
+
+# ---------- P1-4 结构化点名 ----------
+
+def test_naming_structured_field_mode():
+    """named_items 字段模式：按字段核对而非全文 grep（评语漏点名不误判）。"""
+    final = {"summary": "仅一句。", "segments": [
+        {"key": "D", "comment": "", "named_items": ["nda-03"]},
+        {"key": "A", "comment": "", "named_items": []}]}
+    items = [{"id": "nda-03", "name": "违约责任", "segment": "D", "status": "需关注"}]
+    assert scorecard.naming_complete(final, items) is True
+
+
+def test_naming_structured_missing_id_fails():
+    """字段模式漏列非通过条目 → 判不完整（降级保护保留）。"""
+    final = {"summary": "s", "segments": [{"key": "D", "named_items": []}]}
+    items = [{"id": "nda-03", "name": "违约责任", "segment": "D", "status": "需关注"}]
+    assert scorecard.naming_complete(final, items) is False
+
+
+def test_naming_fallback_when_field_absent():
+    """全部段无 named_items → 旧口径字符串匹配回退。"""
+    final = {"summary": "违约责任存在需关注。", "segments": [{"key": "D", "comment": ""}]}
+    items = [{"id": "nda-03", "name": "违约责任", "segment": "D", "status": "需关注"}]
+    assert scorecard.naming_complete(final, items) is True
+
+
+def test_postprocess_passes_through_named_items():
+    """postprocess 透传 named_items 到段（供 naming 校验）。"""
+    payload = scorecard.parse_model_payload(
+        '{"scorecard":{"summary":"s","segments":[{"key":"D","score":15,'
+        '"named_items":["nda-03"]}]},"candidates":[]}')
+    out = scorecard.postprocess(payload, [{"id": "nda-03", "segment": "D", "status": "需关注"}], _segs())
+    seg = next(s for s in out["segments"] if s["key"] == "D")
+    assert seg["named_items"] == ["nda-03"]
+
+def test_named_items_scalar_not_iterated():
+    """codex P2：named_items 为真值标量 → 不逐字符迭代（整段丢弃）。"""
+    payload = scorecard.parse_model_payload(
+        '{"scorecard":{"summary":"s","segments":[{"key":"D","score":15,'
+        '"named_items":"abc"}]},"candidates":[]}')
+    out = scorecard.postprocess(payload, [{"id": "nda-03", "segment": "D", "status": "需关注"}], _segs())
+    seg = next(s for s in out["segments"] if s["key"] == "D")
+    assert seg["named_items"] == []
