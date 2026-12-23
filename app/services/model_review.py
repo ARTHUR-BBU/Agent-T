@@ -109,6 +109,17 @@ def run_model_review(
         result["blind_skipped_reason"] = "no_llm_key" if blind_on else None
         return result
 
+    # P2-1 条款间一致性扫描（盲测整改「最重」项）：同一事项多条款数值/期限
+    # 互斥的规则对扫描（纯函数零 LLM，PRD 指定口径）——发现进结果面交下游
+    # 报告/详情呈现，不下发档位不改分（观察素材，铁律 3 同构）。
+    # 位置在 LLM 可用性/评分配置门槛之前（codex P2 整改）：纯规则扫描不
+    # 应被「无 Key/无评分配置」短路——有互斥条款但没配模型的卷同样要扫
+    try:
+        from app.services.consistency_scan import scan_clauses
+        result["consistency_findings"] = scan_clauses(text or "")
+    except Exception:  # noqa: BLE001 — 扫描故障不吞主流程
+        result["consistency_findings"] = []
+
     segments = scorecard.load_scorecard_config(category, configuration=rule_config)["segments"]
     if not segments:
         # 旧品类没配 scorecard: 块 → 评分未开通，且不浪费 LLM 调用
@@ -156,15 +167,6 @@ def run_model_review(
         observations, numeric_ledger = apply_gate(observations, text or "")
         if numeric_ledger:
             result["numeric_recheck_ledger"] = numeric_ledger
-
-    # P2-1 条款间一致性扫描（盲测整改「最重」项）：同一事项多条款数值/期限
-    # 互斥的规则对扫描（纯函数零 LLM，PRD 指定口径）——发现进结果面交下游
-    # 报告/详情呈现，不下发档位不改分（观察素材，铁律 3 同构）
-    try:
-        from app.services.consistency_scan import scan_clauses
-        result["consistency_findings"] = scan_clauses(text or "")
-    except Exception:  # noqa: BLE001 — 扫描故障不吞主流程
-        result["consistency_findings"] = []
 
     if segmented:
         system = scorecard.build_system_prompt(segments, policies or [])
