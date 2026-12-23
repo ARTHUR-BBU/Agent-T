@@ -87,7 +87,8 @@ class RuleVersionStore:
                     "actor_id": actor["id"], "created_at": now}
 
     def upgrade_to_code(self, token: str, category: str,
-                        expected_generation: int) -> dict[str, Any]:
+                        expected_generation: int,
+                        request_id: str = "") -> dict[str, Any]:
         """升级维护通路（gen2 专项，盲测整改 P2-2 收口）：把激活版本整体
         升级为当前代码侧规则文件（与 initialize 同源同护栏），gen N → N+1。
 
@@ -151,7 +152,10 @@ class RuleVersionStore:
                          "reason,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
                 uuid.uuid4().hex, category, "upgrade", previous_version_id, version_id,
                 expected_generation, expected_generation + 1, actor["id"],
-                f"upgrade-to-code-gen{expected_generation + 1}", digest,
+                # 热修（测试线生产实跑 P1）：request_id 用调用方传入值——此前
+                # 硬编码 f"upgrade-to-code-gen{N}"，而事件表 UNIQUE(actor_id,
+                # request_id) → 同代第二次调用（另一品类）必撞唯一约束 503
+                request_id or f"upgrade-to-code-{category}-gen{expected_generation + 1}", digest,
                 "", "", "", "", "upgrade-to-code 维护通路：激活版本对齐当前代码侧规则文件", now,
             ))
             self.accounts._audit(conn, actor["id"], "upgrade_rule_version_to_code", version_id)

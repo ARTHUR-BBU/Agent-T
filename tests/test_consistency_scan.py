@@ -54,3 +54,26 @@ def test_failure_returns_empty():
     """扫描故障不影响主流程：异常入参返回空清单。"""
     assert scan_clauses(None) == []
     assert scan_clauses("") == []
+
+
+# ---------- codex P2 反例固化 ----------
+
+def test_payment_deadline_vs_penalty_trigger_no_conflict():
+    """同句两数值不同义务（付款 30 天 vs 逾期 7 天违约触发）不判冲突。"""
+    text = "付款应在验收后30天内完成，逾期7天应支付违约金。"
+    assert scan_clauses(text) == []
+
+
+def test_warranty_range_not_conflict():
+    """区间约定（保修不少于2年且不超过5年）是一条约定不是互斥。"""
+    text = "保修期限不少于2年且不超过5年，具体以合同附件为准。"
+    assert scan_clauses(text) == []
+
+
+def test_subclause_topic_binding():
+    """主题绑定到子句：只有与主题同子句的期限才计入该主题。"""
+    text = ("发包人应在开工通知送达后90天内完成场地移交，逾期1天应支付违约金。")
+    out = scan_clauses(text)
+    # 90 进开工通知期限；「逾期1天」子句无开工通知关键词 → 不产生第二值
+    for f in out:
+        assert sorted(e["value"] for e in f["entries"]) == [90]

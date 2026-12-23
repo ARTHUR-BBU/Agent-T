@@ -151,3 +151,33 @@ def test_upgrade_requires_admin(tmp_path, monkeypatch):
                               "request_id": "upg-test-00000005",
                               "acknowledged_backup": True}, headers=uh)
         assert r.status_code == 403
+
+
+def test_upgrade_two_categories_same_generation_no_conflict(tmp_path, monkeypatch):
+    """热修（测试线生产实跑 P1）：事件表 UNIQUE(actor_id, request_id)——
+    同 admin 同代连升两个品类必须都成功（此前 request_id 硬编码撞约束）。"""
+    monkeypatch.setenv("ACCOUNT_LOCAL_ENABLED", "1")
+    monkeypatch.setenv("ACCOUNT_DB_PATH", str(tmp_path / "accounts.sqlite"))
+    store, db_path = _setup(tmp_path)
+    RuleVersionStore(store)
+    import hashlib
+    import time
+    import uuid as _uuid
+    with sqlite3.connect(db_path) as conn:
+        for cat in ("procurement", "nda"):
+            v = _uuid.uuid4().hex
+            conn.execute("INSERT INTO rule_versions (id,category,sha256,content,actor_id,created_at) "
+                         "VALUES (?,?,?,?,?,?)", (v, cat, hashlib.sha256(cat.encode()).hexdigest(),
+                                                  cat.encode(), "seed", time.time()))
+            conn.execute("INSERT INTO rule_active_versions (category,version_id,generation) "
+                         "VALUES (?, ?, 1)", (cat, v))
+        conn.commit()
+    with _client() as client:
+        h = _login(client, "admin", "testing-password-123")
+        for i, cat in enumerate(("procurement", "nda")):
+            r = client.post("/api/local-accounts/rules/upgrade-to-code",
+                            json={"category": cat, "expected_generation": 1,
+                                  "request_id": f"upg-hotfix-{i:012d}",
+                                  "acknowledged_backup": True}, headers=h)
+            assert r.status_code == 200, f"{cat}: {r.text}"
+            assert r.json()["generation"] == 2

@@ -51,6 +51,9 @@ class ReviewState(TypedDict, total=False):
     blind_skipped_messages: list[str]
     blind_skipped_reason: str
     blind_enabled: bool
+    # P2-1 条款间一致性扫描发现（纯规则观察素材，codex P1 整改：必须过
+    # 管线状态面到终局结果，否则报告章节永远空）
+    consistency_findings: list[dict[str, Any]]
     # 阶段 2.1 质量层：quality_service.run_quality 产物（QualityInfo 形状 dict）
     quality: dict[str, Any]
     # 阶段 3.1 异议层：objection_service.run_objections 产物（ObjectionInfo 形状 dict）
@@ -176,6 +179,16 @@ def node_checklist(state: ReviewState) -> ReviewState:
     return cast(ReviewState, out)
 
 
+def _scan_consistency(state: ReviewState) -> list[dict[str, Any]]:
+    """P2-1 一致性扫描兜底（codex P1 整改）：run_model_review 未走到时
+    （解析失败/模型异常路径）节点自身补扫——纯规则零 LLM，文本在就能扫。"""
+    try:
+        from app.services.consistency_scan import scan_clauses
+        return scan_clauses(state.get("text") or "")
+    except Exception:  # noqa: BLE001 — 扫描故障不吞主流程
+        return []
+
+
 def node_model_review(state: ReviewState) -> ReviewState:
     """Merged model pass: scorecard + targeted blind candidates.
 
@@ -191,7 +204,9 @@ def node_model_review(state: ReviewState) -> ReviewState:
             "blind_skipped_messages": [],
             "blind_skipped_reason": None,
             "blind_enabled": False,
+            "consistency_findings": _scan_consistency(state),
         })
+    out: dict[str, Any] | None = None
     try:
         with record_node("model_review", state.get("review_id"),
                              prompt_version=scorecard_prompts.PROMPT_VERSION):
@@ -214,8 +229,10 @@ def node_model_review(state: ReviewState) -> ReviewState:
             "blind_skipped_messages": [],
             "blind_skipped_reason": Reason.INCOMPLETE_MODEL_OUTPUT.value,
             "blind_enabled": False,
+            "consistency_findings": ((out or {}).get("consistency_findings")
+                                     or _scan_consistency(state)),
         }
-    candidates = out.get("blind_candidates") or []
+    candidates = (out or {}).get("blind_candidates") or []
     # 补盲候选同样标注条款归属（它们正是「中段条款被点名」的主要载体）
     clause_index = state.get("clause_index") or {}
     if candidates and clause_index:
@@ -234,6 +251,7 @@ def node_model_review(state: ReviewState) -> ReviewState:
         "blind_skipped_messages": out.get("blind_skipped_messages") or [],
         "blind_skipped_reason": out.get("blind_skipped_reason"),
         "blind_enabled": bool(out.get("blind_enabled")),
+        "consistency_findings": out.get("consistency_findings") or [],
         "completion": "ai_partial",
     }
     _emit_partial(
@@ -459,6 +477,7 @@ def run_review(
         "error": final.get("error") or "",
         "clause_index": final.get("clause_index"),
         "scorecard": final.get("scorecard") or {},
+        "consistency_findings": final.get("consistency_findings") or [],
         "blind_candidates": _normalized.get("blind_candidates") or [],
         "blind_skipped_messages": final.get("blind_skipped_messages") or [],
         "blind_skipped_reason": final.get("blind_skipped_reason"),
