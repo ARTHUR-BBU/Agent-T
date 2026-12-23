@@ -512,17 +512,22 @@ def postprocess(
     return out
 
 
-def naming_complete(final: dict[str, Any], items: list[dict[str, Any]]) -> bool:
-    """评语须点名所有非「通过」项；漏点名 → 降级为仅展示分数（第五节.c)."""
+def naming_complete(final: dict[str, Any], items: list[dict[str, Any]],
+                    include_missing_clauses: bool = False) -> bool:
+    """评语须点名所有非「通过」项；漏点名 → 降级为仅展示分数（第五节.c).
+
+    include_missing_clauses（扣分切闸 §四）：mc 注记计入点名义务——切闸
+    开启时 mc 条目已进评分输入，评语漏点名同样降级；默认 False=过渡期
+    口径（mc 系统生成注记不构成模型点名义务，P2-2 双保险保留）。"""
     blob = final.get("summary") or ""
     for s in final.get("segments") or []:
         blob += str(s.get("comment") or "")
     for it in items:
         if it.get("status") in (STATUS_PASS, STATUS_NA):
             continue
-        # P2-2 缺失条款注记为系统生成（模型 payload 里不存在这些项），
-        # 不构成模型「评语点名」义务；计入评分卡 segment 待老钱归属表签认后启用
-        if it.get("tag_source") == "missing_clause":
+        # P2-2 缺失条款注记为系统生成（模型 payload 里不存在这些项）；
+        # 默认不构成模型「评语点名」义务，扣分切闸开启后计入
+        if it.get("tag_source") == "missing_clause" and not include_missing_clauses:
             continue
         name = str(it.get("name") or "")
         if name and name not in blob:

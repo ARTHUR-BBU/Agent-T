@@ -233,7 +233,8 @@ def upgrade_to_code(body: UpgradeToCode, request: Request):
             raise HTTPException(422, "请确认已完成账户库备份后再升级（旧版本内容保留可 rollback，升级动作本身不可自动回退）")
         if body.category not in {item["id"] for item in list_categories()}:
             raise ValueError("请选择已开放的合同类型")
-        version = RuleVersionStore(accounts).upgrade_to_code(token, body.category, body.expected_generation)
+        version = RuleVersionStore(accounts).upgrade_to_code(
+            token, body.category, body.expected_generation, request_id=body.request_id)
         return _response(version)
     except HTTPException:
         raise

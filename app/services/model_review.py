@@ -44,6 +44,24 @@ def _max_segments() -> int:
     return n if n >= 1 else DEFAULT_MAX_SEGMENTS
 
 
+def _mc_scoring_enabled(rule_config: Optional[dict[str, Any]]) -> bool:
+    """扣分切闸 §四：cfg missing_clauses_scoring 是否显式开启（默认关）。"""
+    return (rule_config or {}).get("missing_clauses_scoring") is True
+
+
+def _scoring_items(items: list[dict[str, Any]],
+                   rule_config: Optional[dict[str, Any]]) -> list[dict[str, Any]]:
+    """评分输入隔离（P1-07）+ 扣分切闸 §四（盲测整改）。
+
+    默认：missing_clause 注记不进评分输入（过渡期口径，行为不变）。
+    cfg missing_clauses_scoring=true → mc 注记整体进评分（未找到/需关注走
+    既有段位扣分下限；红线 mc 条目的扣分权重待老钱归属表终签后在配置层
+    定义，机制不写死）。"""
+    if _mc_scoring_enabled(rule_config):
+        return list(items)
+    return [i for i in items if i.get("tag_source") != "missing_clause"]
+
+
 def run_model_review(
     *,
     text: str,
@@ -66,9 +84,10 @@ def run_model_review(
 
     # P1-07 过渡期评分隔离（codex 2026-12-22）：mc 注记只进展示/报告，
     # 不进模型评分输入（提示词要求「存在未找到的段落不得给满分」——过渡期
-    # 暂不计分的维度提前进 prompt=评分污染）。切换启用 mc segment 扣分时
-    # 由 cfg missing_clauses_scoring 开关统一放开，不许依赖"碰巧无 segment"
-    scoring_items = [i for i in items if i.get("tag_source") != "missing_clause"]
+    # 暂不计分的维度提前进 prompt=评分污染）。扣分切闸 §四：cfg
+    # missing_clauses_scoring=true 显式放开（老钱归属表签认后由配置启用，
+    # 默认关=过渡期行为不变，不许依赖"碰巧无 segment"）
+    scoring_items = _scoring_items(items, rule_config)
 
     result: dict[str, Any] = {
         "scorecard": scorecard.unavailable("not_attempted"),
@@ -208,7 +227,9 @@ def run_model_review(
         logger.exception("Model-review postprocess failed on malformed payload")
         result["scorecard"] = scorecard.unavailable(Reason.INCOMPLETE_MODEL_OUTPUT.value)
         return result
-    if degraded or not scorecard.naming_complete(final, scoring_items):
+    if degraded or not scorecard.naming_complete(
+            final, scoring_items,
+            include_missing_clauses=_mc_scoring_enabled(rule_config)):
         final = scorecard.degrade_to_score_only(final)
         if final.get("incomplete"):
             final["reason"] = final.get("reason") or "incomplete_model_output"
