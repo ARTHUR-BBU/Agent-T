@@ -158,3 +158,12 @@ def test_postprocess_passes_through_named_items():
     out = scorecard.postprocess(payload, [{"id": "nda-03", "segment": "D", "status": "需关注"}], _segs())
     seg = next(s for s in out["segments"] if s["key"] == "D")
     assert seg["named_items"] == ["nda-03"]
+
+def test_named_items_scalar_not_iterated():
+    """codex P2：named_items 为真值标量 → 不逐字符迭代（整段丢弃）。"""
+    payload = scorecard.parse_model_payload(
+        '{"scorecard":{"summary":"s","segments":[{"key":"D","score":15,'
+        '"named_items":"abc"}]},"candidates":[]}')
+    out = scorecard.postprocess(payload, [{"id": "nda-03", "segment": "D", "status": "需关注"}], _segs())
+    seg = next(s for s in out["segments"] if s["key"] == "D")
+    assert seg["named_items"] == []

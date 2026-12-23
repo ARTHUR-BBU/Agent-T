@@ -453,7 +453,10 @@ def postprocess(
         else:
             bias_a = bias_b = ""  # 方向无效/缺省 → 任何 bias 内容都不下发
 
-        model_named = [str(x) for x in (raw_seg.get("named_items") or [])
+        raw_named = raw_seg.get("named_items")
+        if not isinstance(raw_named, list):
+            raw_named = []  # codex P2：真值标量（如非空字符串）会被逐字符迭代
+        model_named = [str(x) for x in raw_named
                        if isinstance(x, (str, int)) and str(x)]
         out_seg = {
             "key": key,
