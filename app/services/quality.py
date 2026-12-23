@@ -151,6 +151,7 @@ def run_quality(
     stance: str = "neutral",
     stance_label: Optional[str] = None,
     clause_index: Optional[dict[str, Any]] = None,
+    precheck_hint: Optional[dict[str, Any]] = None,
     chat_fn: Optional[ChatFn] = None,
     budget: Optional[Any] = None,
 ) -> dict[str, Any]:
@@ -188,7 +189,9 @@ def run_quality(
         chunks, plan_meta = build_review_plan(text, clause_index, max_segments=_max_segments())
         if not chunks:
             return outcome_unavailable(Reason.ERROR.value)
-        system = quality_prompts.build_system_prompt(policies, category=category, stance=stance, stance_label=stance_label)
+        system = quality_prompts.build_system_prompt(
+            policies, category=category, stance=stance, stance_label=stance_label,
+            precheck_hint=precheck_hint)
         chunks_total = len(chunks)
         chunks_ok = 0
         stop_reason = None
@@ -258,7 +261,9 @@ def run_quality(
                     pending_questions=pending_questions,
                 ).model_dump()
     else:
-        system = quality_prompts.build_system_prompt(policies, category=category, stance=stance, stance_label=stance_label)
+        system = quality_prompts.build_system_prompt(
+            policies, category=category, stance=stance, stance_label=stance_label,
+            precheck_hint=precheck_hint)
         user = quality_prompts.build_user_prompt(text, items, clause_index, category=category, stance=stance, stance_label=stance_label)
         if budget is not None and not budget.try_consume():
             logger.warning("Quality skipped: LLM budget exhausted")
