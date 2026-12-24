@@ -63,7 +63,11 @@ def _register_matcher(name: str) -> Callable[[Callable[[str], MatchResult]], Cal
 # ---- procurement_term：采购期限两步判定（金标 v2，原型 v1.9.2 移植） ----
 # 词表单一权威 = tools/m65/f12_regex_prototype.py（原型为设计期演示入口，
 # 施工后正式测试调用本生产匹配器；两处口径以本文件为准，原型表迁移对齐）
-_PROC_TERM_COMPOUNDS = r"(?:合同期限|履行期限|履行期|交付期限|供货服务期|供货期|服务期|租赁期限|租期|工期|委托期限)"
+# T1a 词表扩容（老钱终判 P1-1，2026-12-23 意见书）：补等价期限标签——
+#   有效期至（数据卷第十八条「有效期至＿年＿月＿日止」）、托管期（能源卷 2.6
+#   「能源托管期为：」）、起始日期/完成日期（政采卷「合同履行」填写栏）——
+#   四个词均为原文逐字验证过的留白/锚定期限标签，只进标签族不进白名单尾缀表
+_PROC_TERM_COMPOUNDS = r"(?:合同期限|履行期限|履行期|交付期限|供货服务期|供货期|服务期|租赁期限|租期|工期|委托期限|有效期至|托管期|起始日期|完成日期)"
 _PROC_NUMBER = r"(?:\d+|[零〇一二两三四五六七八九十百千万]+)"
 _PROC_BASELINE = (
     _PROC_NUMBER + r"(?:日内|天内|个工作日内)"
@@ -90,6 +94,11 @@ _ANCHOR_E3_TO = re.compile(r"(?:至|止)")
 _PLACEHOLDER = re.compile(r"(?:[＿_]|[ 　]{2,})\s*(?:年|月|日|天|时|周)")
 # 待定词（X1，仅 E1–E3 全不中时判定）
 _PENDING_WORDS = re.compile(r"另行协商|另行约定|协商确定|待定|另行确定|届时(?:另行)?(?:约定|确定|商定)")
+# 担保/保函头部排除门（T1a）：标签前 12 字内出现担保/保函/保险/质保/保修类
+# 名词 = 该「有效期至/工期」等标签说的是从属担保文件的存续期，
+# 不是主合同期限（T1a 加「有效期至」标签时补的防误命中门，防「保函有效期
+# 至2027年」把主合同期限洗成通过）
+_NON_TERM_HEAD = re.compile(r"保函|担保|保险|质保|保修|保证金|保证")
 # 叙述形态排除门（老钱补裁 2026-10-10）：标签后 0 字符间隙紧接「内/期间/中」类
 # 后缀 = 时间背景状语（「合同履行期内」「履行期间内」），不是期限条款标题——
 # 该 occurrence 不参与四分类（等同无此标签），其后的其他动作日期不得替空白
@@ -183,6 +192,11 @@ def _match_procurement_term(text: str) -> MatchResult:
         # 状语，跳过该 occurrence 继续扫（红线：finditer 逐条扫，排除后不得终止，
         # 否则叙述句在前、真条款在后的合同会新增漏报）
         if _NARRATIVE_SUFFIX.match(text[m.end():m.end() + 4]):
+            continue
+        # 担保/保函头部排除门（T1a）：标签前 12 字内出现保函/担保/保险/质保类
+        # 名词 = 从属担保文件的存续期（「保函有效期至…」「担保有效期自…」），
+        # 不得替主合同期限背书，跳过该 occurrence 继续扫
+        if _NON_TERM_HEAD.search(text[max(0, m.start("label") - 12):m.start("label")]):
             continue
         # 窗口从标签本体起（外审 P2 #94 销项②：_HEAD 前缀日期不得背书空白标签）
         window = _clause_window(text, m.start("label"))
@@ -892,8 +906,11 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
     missing_note = item.get("missing_note", "未在合同中找到相关约定")
     note = missing_note if missing_as == STATUS_ATTENTION else "未在合同中找到相关约定"
     blank_flag = False
-    # P2 期限锚定：blank 分类旗标（老钱裁定：空白占位→未找到+旗标，note 带引句；
-    # regex 纯本地微开销，非「四处复用」红线路径——未找到是独立判定分支）
+    # P2 期限锚定：blank 分类旗标（老钱裁定：空白占位→旗标，note 带引句；
+    # regex 纯本地微开销，非「四处复用」红线路径——未找到是独立判定分支）。
+    # T1a 注：blank→需关注 的升档走 YAML 侧 need_attention 规则
+    # （require_hit_type: [blank]，采购 term 已配； tisvc schedule 金标锁定
+    # 维持 blank=未找到+旗标原样，等老钱签认后再解锁），引擎不做全局映射
     for rule in rules.get("pass") or []:
         if "matcher" in rule:
             res = _run_matcher(text, rule)

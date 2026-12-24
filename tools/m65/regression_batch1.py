@@ -41,14 +41,54 @@ EXPECTED_CONTRACTS = 17
 # work-contract=承揽交付期限表格空白、mandate=「委托期限 自＿年＿月＿日至＿年＿月＿日止」。
 # （gov 不在列：批1 时已修正为未找到，快照中即是，P2 无翻转——外审二轮勘正）
 # 其余 10 份 term 与所有非期限项必须逐项等于快照。
+#
+# 【P2 term 授权已被 T1a 覆盖（2026-12-24）】上列 7 条「通过→未找到」是 P2
+# 锚定批的授权终态；T1a blank 升档（YAML need_attention + require_hit_type:
+# [blank]）把「标签在、值空白」从不可见的未找到升为需关注——下方 T1a 段
+# 按新终态重新授权，此处保留 P2 历史注记不再单列（终态以最新授权为准）。
 AUTHORIZED_FLIPS = frozenset({
-    ("school-uniform-procurement-guangzhou.docx", "term", "通过", "未找到"),
-    ("construction-work-contract-2017.docx", "term", "通过", "未找到"),
-    ("energy-hosting-service-2026.docx", "term", "通过", "未找到"),
-    ("food-procurement-xinjiang-2025.docx", "term", "通过", "未找到"),
-    ("raw-milk-purchase-2016.docx", "term", "通过", "未找到"),
-    ("work-contract-gf-2000.docx", "term", "通过", "未找到"),
-    ("mandate-contract-samr-2025.docx", "term", "通过", "未找到"),
+    # ===== T1a 词表扩容（老钱终判 P1-1，PR #220）=====
+    # 改了什么：① blank 档升需关注（「条款结构在场、日期留白」≠「未找到」，
+    # 老钱三分法）② matcher 标签族扩容（有效期至/托管期/起始日期/完成日期）
+    # ③ 采购 term 援引式 pass 等价（一年一签/期限与招投标文件保持一致）；
+    # ④ governing_law 援引式 pass 等价（援引《中华人民共和国××法》+境内争议
+    # 解决，all_of 两要素）；⑤ NDA agreement_term 起止锚定式正则。
+    # 为什么/依据：老钱终判 P1-1（2026-12-23 意见书三分法，词表漏识全靠
+    # 异议层救回的复验结论）；每条翻转 2026-12-24 逐卷验尸：
+    # · term 通过→需关注 ×7（P2 七卷范本留白，老钱 P2 验尸原注记继续有效：
+    #   school=履行期自生效之日起＿年、construction=工期总日历＿天、
+    #   energy=托管期为：＿＿、food=供货服务期＿年+两套期限并存起止日未
+    #   确定、raw-milk=履行期限＿年＿月＿日、work-contract=交付期限表格空白、
+    #   mandate=委托期限 自＿年＿月＿日至＿日止）——blank 升档收紧向，
+    #   引语见 docs/m65/mc 通道无关；食材卷援引条款本身「一年一签，即＿年
+    #   ＿月＿日」亦空格占位，两级设计（纯援引式→通过；援引式+留白表单→
+    #   需关注）由 tests/test_t1a_lexicon_expansion.py 冻结。
+    # · term 未找到→需关注 ×2：gov=「起始日期：＿年＿月＿日，完成日期：＿年
+    #   ＿月＿日」、data-processing=「有效期至＿年＿月＿日止」——新标签命中
+    #   空白表单栏，此前不可见（未找到），升档真检出。
+    # · governing_law 需关注→通过 ×5：main 词表漏识假阳性修复——五卷正文
+    #   《中华人民共和国××法》援引+仲裁委员会/人民法院条款俱全（school/food/
+    #   energy/raw-milk/data-processing 逐卷 hits 实证），main 侧 hits=[] 判
+    #   「未找到适用法律条款」属假警报；T1a all_of 两要素同证后正确检出。
+    #   放松向但证据在场=三态修正，非遗漏。
+    # · agreement_term 未找到→通过 ×2（trade-secret/business-cooperation NDA）：
+    #   起止锚定式正则命中「本协议签订之日起…年止」真实条款（原文逐字验证）。
+    ("school-uniform-procurement-guangzhou.docx", "term", "通过", "需关注"),
+    ("construction-work-contract-2017.docx", "term", "通过", "需关注"),
+    ("energy-hosting-service-2026.docx", "term", "通过", "需关注"),
+    ("food-procurement-xinjiang-2025.docx", "term", "通过", "需关注"),
+    ("raw-milk-purchase-2016.docx", "term", "通过", "需关注"),
+    ("work-contract-gf-2000.docx", "term", "通过", "需关注"),
+    ("mandate-contract-samr-2025.docx", "term", "通过", "需关注"),
+    ("gov-procurement-goods-mof-2024.docx", "term", "未找到", "需关注"),
+    ("data-processing-service-2025.docx", "term", "未找到", "需关注"),
+    ("school-uniform-procurement-guangzhou.docx", "governing_law", "需关注", "通过"),
+    ("food-procurement-xinjiang-2025.docx", "governing_law", "需关注", "通过"),
+    ("energy-hosting-service-2026.docx", "governing_law", "需关注", "通过"),
+    ("raw-milk-purchase-2016.docx", "governing_law", "需关注", "通过"),
+    ("data-processing-service-2025.docx", "governing_law", "需关注", "通过"),
+    ("trade-secret-nda-guangdong.docx", "agreement_term", "未找到", "通过"),
+    ("business-cooperation-nda-guangdong.docx", "agreement_term", "未找到", "通过"),
     # A3 标的语义域词表落地（docs/spec-a3-subject-matter-lexicon.md）：
     # 11 词 pass 扩展的 6 份授权翻转（预估 4 份、实跑 6 份——多出 2 份已
     # 逐字验尸：raw-milk 命中质量标准条款本体；data-processing 命中变更
