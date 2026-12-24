@@ -196,3 +196,29 @@ def test_load_validation_forbidden_keyword_rejected():
            "keywords": ["押金返还"],
            "existence_fallback": {"keywords": ["租赁期满退还+保证金"]}}]
     assert _missing_clause_problems("lease", ok) == []
+
+
+# 尾款反向探针（老钱明确不收录清单实证）：「尾款保障」/「保证金」裸词
+# 不得把 proc-mc-03 复核纠回——词表不在场=主通道不命中=maintained 留痕
+def test_reverse_probe_weikuan_and_bare_deposit_not_washed():
+    cfg = _cfg()  # 真实入仓词表经 _cfg 注入见上；此处用入仓形态词表
+    cfg["missing_clauses"][0]["existence_fallback"] = {
+        "keywords": ["质量保证金", "工程质量保证金", "缺陷责任期保证金", "质保金"]}
+    items = _items(("proc-mc-03", "未找到"))
+    trig = trigger_item_ids(_objection("proc-mc-03"))
+    # 反向 1：只有「尾款保障」（尾款≠质保金，法理性质不同——老钱红线示范）
+    out1, _ = apply_recheck(items=items, trigger_item_ids=trig,
+                            text="第九条 尾款保障：验收合格后支付合同尾款。",
+                            configuration=cfg)
+    assert out1[0]["status"] == "未找到", "尾款保障不得洗成质保金在场"
+    assert "复核不通过" in out1[0].get("recheck_basis", ""), "不纠回必须留痕（maintained 留痕口径）"
+    # 反向 2：只有「保证金」裸词（泛禁——履约/投标/定金全沾）
+    out2, _ = apply_recheck(items=_items(("proc-mc-03", "未找到")), trigger_item_ids=trig,
+                            text="第十条 保证金金额为合同总价的5%。",
+                            configuration=cfg)
+    assert out2[0]["status"] == "未找到", "保证金裸词不得纠回"
+    assert "复核不通过" in out2[0].get("recheck_basis", "")
+    # 正面对照：真实质保金形态（严格同义前缀词在场）→ 半档纠回
+    out3, _ = apply_recheck(items=_items(("proc-mc-03", "未找到")), trigger_item_ids=trig,
+                            text=TEXT_GUARANTEE, configuration=cfg)
+    assert out3[0]["status"] == "需关注", "真实形态应半档纠回"
