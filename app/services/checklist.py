@@ -655,10 +655,23 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
                 if not isinstance(fb_kws, list) or not fb_kws:
                     problems.append(f"{category}/{mc_id}: existence_fallback.keywords 必须为非空数组")
                 else:
+                    # 长度纪律对齐 _keyword_hit 主辅双轨语义（老钱权威词表
+                    # 2026-12-24 含 2-3 字辅轨词：转包/群租/户口/质保金/SLA 等
+                    # ——引擎辅轨定义：裸词 <4 字=aux，只在同段 ≥4 字主短语
+                    # 在场时作共现命中，单飞不命中）。故：<4 字裸词必须在含
+                    # ≥4 字主短语的词表里才合法（纯短词表=主通道必空转，拒）；
+                    # A+B 组合串整体按字符串长度计（本身即共现语法）。
+                    has_main_phrase = any(
+                        isinstance(k, str) and "+" not in k and len(k.strip()) >= 4
+                        for k in fb_kws)
                     for kw in fb_kws:
-                        if not isinstance(kw, str) or len(kw.strip()) < 4:
+                        if not isinstance(kw, str) or not kw.strip():
                             problems.append(
-                                f"{category}/{mc_id}: existence_fallback.keywords 含空/过短成员（≥4 字主短语）: {kw!r}")
+                                f"{category}/{mc_id}: existence_fallback.keywords 含空/非字符串成员: {kw!r}")
+                        elif ("+" not in kw and len(kw.strip()) < 4
+                              and not has_main_phrase):
+                            problems.append(
+                                f"{category}/{mc_id}: existence_fallback.keywords 短词（<4 字）必须与 ≥4 字主短语同表（辅轨共现语义）: {kw!r}")
                         # 引擎侧禁令双保险之加载层（老钱红线）：定金词首前缀/
                         # 保证金裸词在配置加载期即拒绝——词表扩容禁令自动生效
                         # 不靠人记（与复核引擎 objection_recheck 同源共用

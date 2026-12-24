@@ -109,7 +109,9 @@ def test_load_validation_mc_fallback_structure():
     bad = [{"id": "proc-mc-03", "segment": "C", "name": "质保金", "severity": "需关注",
             "keywords": ["质量保证金"], "existence_fallback": {"keywords": ["质保"]}}]
     problems = _missing_clause_problems("procurement", bad)
-    assert problems and "过短" in problems[0]
+    # 2026-12-24 纪律对齐 _keyword_hit 主辅双轨：纯短词表=主通道必空转，拒
+    # （消息从「过短」改「短词…主短语同表」，拦截语义不变）
+    assert problems and "短词" in problems[0] and "主短语" in problems[0]
 
 
 # 探针 2b（反向红线验证，老钱批注）：宽泛词不收录的实证——「尾款」在场
