@@ -581,7 +581,7 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
     """missing_clauses fail-closed 校验（P2-2，与 signal_gate 同制度）：
     结构/枚举/keywords 纪律/condition 注册名核对 + codex P2-05 整改
     （非法元素、畸形 A+B、跨集合 ID 冲突在加载期拒绝）。"""
-    from app.services.missing_clauses import _CONDITION_PREDICATES
+    from app.services.missing_clauses import _CONDITION_PREDICATES, _mc_hit_forbidden
     problems: list[str] = []
     if not isinstance(specs, list) or not specs:
         return [f"{category}: missing_clauses 必须为非空数组"]
@@ -642,6 +642,30 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
             name = str(condition)
             if name not in _CONDITION_PREDICATES:
                 problems.append(f"{category}/{mc_id}: condition 判据 {name!r} 未注册（签认前不得启用）")
+        # mc 复核兜底词表（老钱 mc 复核通道签认 2026-12-24）：可选位，留空
+        # =复核走次通道诚实 maintained；有则验结构（keywords 非空数组+成员
+        # ≥4 字主短语或合法 A+B，裸泛词拒绝——同 mc keywords 纪律防「洗真
+        # 缺失」反向事故，词表内容老钱底稿工程照录禁增删）
+        mc_fb = spec.get("existence_fallback")
+        if mc_fb is not None:
+            if not isinstance(mc_fb, dict):
+                problems.append(f"{category}/{mc_id}: existence_fallback 必须为对象（keywords）")
+            else:
+                fb_kws = mc_fb.get("keywords")
+                if not isinstance(fb_kws, list) or not fb_kws:
+                    problems.append(f"{category}/{mc_id}: existence_fallback.keywords 必须为非空数组")
+                else:
+                    for kw in fb_kws:
+                        if not isinstance(kw, str) or len(kw.strip()) < 4:
+                            problems.append(
+                                f"{category}/{mc_id}: existence_fallback.keywords 含空/过短成员（≥4 字主短语）: {kw!r}")
+                        # 引擎侧禁令双保险之加载层（老钱红线）：定金词首前缀/
+                        # 保证金裸词在配置加载期即拒绝——词表扩容禁令自动生效
+                        # 不靠人记（与复核引擎 objection_recheck 同源共用
+                        # missing_clauses._mc_hit_forbidden）
+                        elif isinstance(kw, str) and _mc_hit_forbidden(kw.strip()):
+                            problems.append(
+                                f"{category}/{mc_id}: existence_fallback.keywords 含禁收词（定金前缀/保证金裸词，老钱红线）: {kw!r}")
     return problems
 
 
