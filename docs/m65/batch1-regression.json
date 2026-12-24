@@ -77,13 +77,13 @@
       "file": "food-procurement-xinjiang-2025.docx",
       "category": "procurement",
       "diffs": {
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
+        },
+        "term": {
+          "was": "通过",
+          "now": "未找到"
         }
       },
       "extra_flips": {},
@@ -294,11 +294,11 @@
       "file": "cement-sale-gf-2008.docx",
       "category": "procurement",
       "diffs": {
-        "signature": {
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         },
-        "breach": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -331,7 +331,7 @@
         "governing_law": "需关注",
         "signature": "需关注"
       },
-      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定"
+      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定（语义闸提示：命中呈标题形态，请重点核对）"
     },
     {
       "file": "data-processing-service-2025.docx",
@@ -380,9 +380,8 @@
         }
       },
       "extra_flips": {},
-      "mc_notes": 5,
+      "mc_notes": 4,
       "mc_states": {
-        "proc-mc-01": "红线",
         "proc-mc-03": "未找到",
         "proc-mc-04": "未找到",
         "proc-mc-08": "未找到",
@@ -408,13 +407,13 @@
       "file": "energy-hosting-service-2026.docx",
       "category": "procurement",
       "diffs": {
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
+        },
+        "term": {
+          "was": "通过",
+          "now": "未找到"
         }
       },
       "extra_flips": {},
@@ -450,13 +449,13 @@
           "was": "未找到",
           "now": "需关注"
         },
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
+        },
+        "term": {
+          "was": "通过",
+          "now": "未找到"
         }
       },
       "extra_flips": {},
@@ -613,19 +612,19 @@
           "was": "未找到",
           "now": "需关注"
         },
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
-        "signature": {
-          "was": "未找到",
-          "now": "需关注"
-        },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
         },
+        "term": {
+          "was": "通过",
+          "now": "未找到"
+        },
         "breach": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -657,7 +656,7 @@
         "governing_law": "需关注",
         "signature": "需关注"
       },
-      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定"
+      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定（语义闸提示：命中呈标题形态，请重点核对）"
     }
   ],
   "flipped_non_target": 0,
