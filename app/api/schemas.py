@@ -106,6 +106,7 @@ class ChecklistItemResult(BaseModel):
     recheck_by: Optional[Literal["objection_trigger"]] = None
     recheck_basis: str = ""  # 复核依据（命中词+原文摘句 / 不通过原因）
     recheck_original_status: Optional[Status] = None  # 降档条目的原档留痕
+    recheck_original_note: str = ""  # 降档前旧风险 note 留痕（展示一致性）
 
 
 class BlindCandidate(BaseModel):

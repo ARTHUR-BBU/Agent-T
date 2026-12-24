@@ -50,6 +50,23 @@ CORE_SEGMENTS = {"B", "D"}
 DEDUCTION_ATTENTION = 0.4
 DEDUCTION_NOT_FOUND = 0.6
 
+
+def segment_floor(weight: int, statuses: Any) -> int:
+    """分段扣分上限地板（唯一权威实现）。
+
+    postprocess（常规评分）与 objection_recheck（T1b 复核降档后分段整体
+    重算）共用本函数——杜绝双实现漂移（三轮审计 G 单实现防漂移同款纪律）。
+    费率：需关注 0.4×权重 / 未找到 0.6×权重（口径备案见 postprocess 内
+    注释）；浮点累加后统一 round，floor = max(0, weight - 扣分)。
+    """
+    deduction = 0.0
+    for st in statuses:
+        if st == STATUS_ATTENTION:
+            deduction += DEDUCTION_ATTENTION * weight
+        elif st == STATUS_NOT_FOUND:
+            deduction += DEDUCTION_NOT_FOUND * weight
+    return max(0, int(round(weight - deduction)))
+
 # 评分提示词的单次文本上限。2026-09-07 线上事故：12000 字 + 评分指令让 glm-5.2
 # 生成超 240s（同步上传被拖死）。压到 6000 后评分延迟回到 ~30-60s 量级；
 # 规则引擎不受此限（checklist 全文扫描，截断只影响参考层评分提示词）。
@@ -413,22 +430,23 @@ def postprocess(
 
         # 扣分下限（不依赖模型自觉）
         seg_items = [iid for iid, sk in seg_of_item.items() if sk == key]
-        deduction = 0
         seg_attention_names: list[str] = []
         seg_hard_names: list[str] = []
+        seg_statuses: list[Any] = []
         for iid in seg_items:
             st = status_of_item.get(iid)
+            seg_statuses.append(st)
             if st == STATUS_ATTENTION:
                 # 口径备案（肉饼租赁审计 P2，2026-09-06）：missing_as=需关注 的
                 # 加严显示档走本 0.4 扣分档，比默认「未找到」的 0.6 反而轻——
                 # 显示档位与扣分强度耦合倒挂是既有设计，若要归一需法务拍板后统一调整
-                deduction += DEDUCTION_ATTENTION * weight
                 seg_attention_names.append(str(name_of_item.get(iid) or iid))
                 seg_hard_names.append(str(name_of_item.get(iid) or iid))
             elif st == STATUS_NOT_FOUND:
-                deduction += DEDUCTION_NOT_FOUND * weight
                 seg_hard_names.append(str(name_of_item.get(iid) or iid))
-        floor = max(0, int(round(weight - deduction)))
+        # 地板算术走 segment_floor（唯一权威实现，T1b 复核重算同源调用，
+        # 防双实现漂移）；本循环只收点名名单
+        floor = segment_floor(weight, seg_statuses)
         score = min(score, floor)
 
         comment = _as_text(model_segments.get(key, {}).get("comment"))

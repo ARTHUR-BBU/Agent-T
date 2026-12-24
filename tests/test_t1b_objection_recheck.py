@@ -307,12 +307,156 @@ def test_scorecard_rescore_reflects_downgrade():
         scorecard_out=sc,
     )
     seg_c = next(s for s in out_sc["segments"] if s["key"] == "C")
-    assert seg_c["score"] == 20, "需关注释放 0.4×20=8：12+8=20（封顶段权重）"
+    assert seg_c["score"] == 20, "旧分 12=旧地板（压过分）：整段重算取新地板 20（codex P1 口径）"
     assert out_sc["segments"][1]["score"] == 30, "未受影响分段逐字节不动"
     assert out_sc["total"] == 50
     assert out_sc["tier"]["label"] == "有实质风险", "42→50 分 tier 必须随总分重算"
     assert out_sc["summary"] == "规则结果汇总评分 50 分。"
     assert seg_c["comment"] == "", "自动段评语随纠回重算（无剩余硬伤项）"
+
+
+def test_scorecard_rescore_multiple_hard_items_same_segment_capped():
+    """codex #217 P1-①：条目与剩余风险同段，重算不得突破剩余条目扣分上限。
+    权重 20 段 3 条需关注（地板 0 分、旧分 0），复核清 1 条 → 剩 2 条上限
+    只允许 20-2×8=4 分——增量加回会得 8 分（越界），整体重算=4。"""
+    sc = {
+        "available": True, "reason": None, "total": 0,
+        "tier": {"label": "风险很大", "hint": "x"},
+        "summary": "规则结果汇总评分 0 分。",
+        "segments": [
+            {"key": "C", "name": "价款", "weight": 20, "score": 0,
+             "comment": "存在需关注/未找到项：甲、乙、丙", "na": False},
+        ],
+        "caps_applied": [], "advisory_only": True,
+    }
+    items = [
+        {"id": "a1", "name": "甲", "segment": "C", "status": "需关注"},
+        {"id": "a2", "name": "乙", "segment": "C", "status": "需关注"},
+        {"id": "a3", "name": "丙", "segment": "C", "status": "需关注"},
+    ]
+    specs = [
+        {"id": "a1", "name": "甲", "segment": "C",
+         "rules": {"need_attention": [{"any_of": ["甲条款"]}]},
+         "existence_fallback": {"keywords": ["甲在场"]}},
+        {"id": "a2", "name": "乙", "segment": "C",
+         "rules": {"need_attention": [{"any_of": ["乙条款"]}]},
+         "existence_fallback": {"keywords": ["乙保证金安排"]}},
+    ]
+    _items, out_sc = apply_recheck(
+        items=items,
+        trigger_item_ids=["a1", "a2"],
+        text="正文含甲条款与甲在场，另有无关联的其他约定内容。",
+        configuration=_configuration(*specs),
+        scorecard_out=sc,
+    )
+    assert _items[0]["status"] == "通过"      # a1 复核通过降档
+    assert _items[1]["status"] == "需关注"    # a2 复核不通过维持
+    assert out_sc["segments"][0]["score"] == 4, "剩余 2 条需关注上限=20-2×8=4，不得加回 8 分"
+
+
+def test_scorecard_rescore_model_score_below_floor_not_credited():
+    """codex #217 P1-②：原模型分低于旧扣分上限（地板从未实际压到它）→
+    复核纠回不得按名义扣分白送分，分段分保持模型原始分。"""
+    sc = {
+        "available": True, "reason": None, "total": 5,
+        "tier": {"label": "风险很大", "hint": "x"},
+        "summary": "规则结果汇总评分 5 分。",
+        "segments": [
+            {"key": "C", "name": "价款", "weight": 20, "score": 5,
+             "comment": "模型自有评语。", "na": False},
+        ],
+        "caps_applied": [], "advisory_only": True,
+    }
+    # 1 条需关注 → 旧地板=12；旧分 5<12=模型原始分即 5，地板没压过它
+    items = [{
+        "id": "sample_retention_a", "name": "样例质保金条款", "segment": "C",
+        "status": "需关注", "note": "付款留存安排需关注", "quote": "", "hits": [],
+        "rule_id": "sample_retention_a#r0", "rule_class": "heuristic",
+    }]
+    _items, out_sc = apply_recheck(
+        items=items,
+        trigger_item_ids=["sample_retention_a"],
+        text=_TEXT_RETENTION,
+        configuration=_configuration(_spec_retention()),
+        scorecard_out=sc,
+    )
+    assert _items[0]["status"] == "通过"
+    assert out_sc["segments"][0]["score"] == 5, "地板从未压分，保持模型原始分不白送"
+    assert out_sc["total"] == 5
+
+
+def test_scorecard_rescore_half_tier_downgrade_binding_and_below_floor():
+    """测试线追加验收②：模型分上界钳制覆盖半档降级（未找到→需关注）
+    的两种算术形态——地板压过分时取新地板（8→12），没压过分时保持模型
+    原始分（3 不动）；扣分上限算术走 scorecard.segment_floor 同源。"""
+    spec = _spec_absent()  # 兜底词表「尾款保障」
+    item = {
+        "id": "sample_retention_b", "name": "样例尾款保障条款", "segment": "C",
+        "status": "未找到", "note": "未在合同中找到相关约定",
+        "quote": "", "hits": [], "rule_id": None, "rule_class": "existence",
+    }
+    text = "第十条 质保安排：本合同设尾款保障机制，具体另议。"
+    # 形态一（地板压过分）：1 条未找到 → 旧地板=20-12=8，旧分 8=地板
+    # → 半档降级后新地板=20-8=12
+    sc_bound = {
+        "available": True, "reason": None, "total": 8,
+        "tier": {"label": "风险很大", "hint": "x"},
+        "summary": "规则结果汇总评分 8 分。",
+        "segments": [
+            {"key": "C", "name": "价款", "weight": 20, "score": 8,
+             "comment": "存在需关注/未找到项：样例尾款保障条款", "na": False},
+        ],
+        "caps_applied": [], "advisory_only": True,
+    }
+    _items, out_bound = apply_recheck(
+        items=[dict(item)], trigger_item_ids=["sample_retention_b"],
+        text=text, configuration=_configuration(spec), scorecard_out=sc_bound,
+    )
+    assert _items[0]["status"] == "需关注", "半档降级：未找到→需关注"
+    assert out_bound["segments"][0]["score"] == 12, "地板压过分：取新地板 20-0.4×20=12"
+    assert out_bound["total"] == 12
+    # 半档降级后条目仍是需关注（仍属硬伤点名对象）：自动段评语保留点名
+    assert out_bound["segments"][0]["comment"] == "存在需关注/未找到项：样例尾款保障条款"
+    # 形态二（地板没压过分）：旧分 3<8=模型原始分 → 半档降级后保持 3
+    sc_below = {
+        "available": True, "reason": None, "total": 3,
+        "tier": {"label": "风险很大", "hint": "x"},
+        "summary": "规则结果汇总评分 3 分。",
+        "segments": [
+            {"key": "C", "name": "价款", "weight": 20, "score": 3,
+             "comment": "模型自有评语。", "na": False},
+        ],
+        "caps_applied": [], "advisory_only": True,
+    }
+    _items2, out_below = apply_recheck(
+        items=[dict(item)], trigger_item_ids=["sample_retention_b"],
+        text=text, configuration=_configuration(spec), scorecard_out=sc_below,
+    )
+    assert out_below["segments"][0]["score"] == 3, "地板没压过分：保持模型原始分不白送"
+    assert out_below["total"] == 3
+
+
+def test_downgrade_replaces_note_and_preserves_original_note():
+    """codex #217 P2 展示一致性：降档条目旧风险 note 移入
+    recheck_original_note 留痕，新 note=复核纠回说明（原判定+依据摘要）；
+    维持条目 note 一字不动。"""
+    items = [_item_retention(), {
+        "id": "sample_retention_b", "name": "样例尾款保障条款", "segment": "C",
+        "status": "未找到", "note": "未在合同中找到相关约定",
+        "quote": "", "hits": [], "rule_id": None, "rule_class": "existence",
+    }]
+    out_items, _sc = apply_recheck(
+        items=items,
+        trigger_item_ids=["sample_retention_a", "sample_retention_b"],
+        text=_TEXT_RETENTION,
+        configuration=_configuration(_spec_retention(), _spec_absent()),
+    )
+    d, m = out_items[0], out_items[1]
+    assert d["recheck_original_note"] == "付款留存安排需关注"
+    assert d["note"].startswith("引擎复核纠回（原判定：需关注）")
+    assert "质保金" in d["note"], "新 note 带复核依据摘要"
+    assert m["note"] == "未在合同中找到相关约定", "维持条目 note 不动"
+    assert "recheck_original_note" not in m
 
 
 def test_scorecard_rescore_preserves_model_comment_and_unavailable():
@@ -414,15 +558,18 @@ def test_schema_transparency_fields_optional_and_backward_compatible():
         "recheck_attempted": True, "recheck_result": "downgraded",
         "recheck_by": "objection_trigger", "recheck_basis": "兜底词表命中「质保金」",
         "recheck_original_status": "需关注",
+        "recheck_original_note": "付款留存安排需关注",
     })
     assert with_keys.recheck_result == "downgraded"
     assert with_keys.recheck_by == "objection_trigger"
+    assert with_keys.recheck_original_note == "付款留存安排需关注"
     legacy = ChecklistItemResult.model_validate({
         "id": "legacy", "name": "旧记录条目", "status": "需关注",
     })
     assert legacy.recheck_attempted is False
     assert legacy.recheck_result is None
     assert legacy.recheck_basis == ""
+    assert legacy.recheck_original_note == ""
 
 
 # ---------- 铁律 3 防回归：无降档则评分卡逐字节不动 ----------

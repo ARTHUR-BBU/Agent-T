@@ -43,11 +43,14 @@
 
 ## 评分联动
 
-降档会改分数——这正是联动目的（分数反映纠回），不是副作用。降档释放的
-强制扣分（需关注 0.4×权重 / 未找到 0.6×权重，scorecard.DEDUCTION_*）
-按段回补进分段得分（封顶段权重），再按更新后的条目全量重算硬性封顶
-（89/74）与总分/tier。只回补被复核释放的扣分、不碰模型给分与未受影响
-分段——评分卡其余字段逐字节不动。
+降档会改分数——这正是联动目的（分数反映纠回），不是副作用。受影响分段
+按 scorecard.postprocess 同一费率与上限语义**整体重算**（codex #217 P1
+追认制修复口径，不是增量加回——增量加回会突破剩余条目扣分上限、或在
+地板从未压分时白送分，详见 _rescore_after_recheck docstring）：地板算术
+调 scorecard.segment_floor（postprocess 常规评分与 T1b 复核重算共用唯一
+权威实现）；复原旧扣分上限→按旧分段分与旧上限的关系判定地板是否实际
+压过分→未压过分保持模型原始分上界、压过分取新上限；硬性封顶（89/74）
+与总分/tier 按更新后条目全量重算。模型评语一字不动。
 
 失败软降级：复核异常不阻断异议层主链（pipeline 侧 catch，日志留痕）。
 """
@@ -77,6 +80,7 @@ KEY_RESULT = "recheck_result"              # "downgraded" | "maintained"
 KEY_BY = "recheck_by"                      # "objection_trigger"（降档条目）
 KEY_BASIS = "recheck_basis"                # 复核依据（命中词+原文摘句 / 不通过原因）
 KEY_ORIGINAL = "recheck_original_status"   # 原档留痕（降档条目可回放）
+KEY_ORIGINAL_NOTE = "recheck_original_note"  # 旧风险 note 留痕（P2 展示一致性）
 
 RESULT_DOWNGRADED = "downgraded"
 RESULT_MAINTAINED = "maintained"
@@ -182,6 +186,13 @@ def apply_recheck(
         )
         item["recheck_result"] = RESULT_DOWNGRADED
         item["recheck_by"] = RECHECK_BY
+        # P2 展示一致性（codex #217）：旧 note 是风险文案，app.js/report.py
+        # 直接渲染 note——降档后保留原文进 recheck_original_note（审计），
+        # 新 note 写复核纠回说明（原判定+依据），消费方零改动即显示新文案
+        item["recheck_original_note"] = str(item.get("note") or "")
+        item["note"] = (
+            f"引擎复核纠回（原判定：{original_status}）——{basis}"
+        )[:200]
         downgraded.append((item, original_status))
         logger.info("Objection recheck downgraded item %s: %s -> %s (%s)",
                     iid, original_status, item["status"], basis)
@@ -192,15 +203,6 @@ def apply_recheck(
     return items, scorecard_out
 
 
-def _released_deduction(old_status: str, weight: int) -> int:
-    """降档释放的强制扣分（scorecard.postprocess 同一费率表）。"""
-    if old_status == STATUS_ATTENTION:
-        return int(round(scorecard.DEDUCTION_ATTENTION * weight))
-    if old_status == STATUS_NOT_FOUND:
-        return int(round(scorecard.DEDUCTION_NOT_FOUND * weight))
-    return 0
-
-
 def _rescore_after_recheck(
     sc: Any,
     items: list[dict[str, Any]],
@@ -208,58 +210,77 @@ def _rescore_after_recheck(
     *,
     configuration: Optional[dict[str, Any]] = None,
 ) -> Optional[dict[str, Any]]:
-    """评分联动：回补被复核释放的强制扣分 + 按更新后条目重算硬性封顶。
+    """评分联动：受影响分段按 postprocess 同一逻辑**整体重算**（codex #217
+    P1 追认制修复，取代初版增量加回——增量加回有两处越界：
 
-    确定性规则（与 scorecard.postprocess 同费率同口径）：
-    - 受影响分段 score = min(weight, score + 释放扣分)。分段得分本就是
-      min(模型分, 扣分下限地板) 被强制压下来的结果，扣分因复核纠回而消失
-      时按同一费率回补——强制扣分双向代码强制，不捏造模型意见；
-    - 封顶/总分/tier 按更新后全量条目重算（mc 注记是否进评分沿用
-      missing_clauses_scoring 切闸，与 model_review._scoring_items 同口径）；
-    - 仅确定性默认 summary 文案按新总分重写；模型评语一字不动。
-    评分卡不可用/无分段（降级形态）时原样返回，不做半截改写。
+    ① 条目与剩余风险同段时，加回会突破该段**剩余**条目的扣分上限
+      （权重 20 段 3 条需关注=0 分，清 1 条按加法得 8 分，但剩 2 条上限
+      只允许 4 分）；
+    ② 原模型分本就低于旧扣分上限时（地板从未实际压到它），按名义扣分
+      加回=白送分。
+
+    整体重算口径（与 postprocess 同费率同上限语义——**同一套函数**：
+    地板算术调 scorecard.segment_floor，postprocess 常规评分与 T1b 复核
+    重算共用唯一权威实现，无平行实现）：
+    - 复原旧扣分上限 floor_old（按复核**前**各条目档位——降档条目用
+      recheck_original_status 留痕，其余条目用现档）与新上限 floor_new
+      （按复核后现档）；
+    - 旧分段分 < floor_old：地板从未实际压分，模型原始分=旧分段分 →
+      新分=旧分段分（保持模型原始分上界，不白送）；
+    - 旧分段分 ≥ floor_old（地板实际压过分）：模型原始分不可复原但
+      ≥floor_old → 新分=floor_new（剩余条目重新套扣分上限，既不突破
+      剩余风险上限，也如实恢复被复核释放的强制扣分——强制扣分双向
+      代码强制，不捏造模型意见）。
+    未受影响分段逐字节不动；封顶/总分/tier 按更新后全量条目重算（mc
+    注记是否进评分沿用 missing_clauses_scoring 切闸，与
+    model_review._scoring_items 同口径）；仅确定性默认 summary 文案按
+    新总分重写，模型评语一字不动。评分卡不可用/无分段（降级形态）时
+    原样返回，不做半截改写。
     """
     if not isinstance(sc, dict) or not sc.get("available"):
         return sc
     segments = sc.get("segments")
     if not isinstance(segments, list) or not segments:
         return sc
-    released: dict[str, int] = {}
-    for item, old_status in downgraded:
-        seg = next(
-            (s for s in segments if str(s.get("key")) == str(item.get("segment") or "")),
-            None,
-        )
-        if seg is None:
-            continue
-        weight = int(seg.get("weight") or 0)
-        released[str(seg.get("key"))] = released.get(str(seg.get("key")), 0) + _released_deduction(
-            old_status, weight
-        )
-    for s in segments:
-        key = str(s.get("key"))
-        if key in released and not s.get("na"):
-            weight = int(s.get("weight") or 0)
-            s["score"] = max(0, min(weight, int(s.get("score") or 0) + released[key]))
-        # 自动生成段评语随复核纠回重算（模型自有评语不含该标记，一字不动）
-        comment = str(s.get("comment") or "")
-        if comment.startswith("存在需关注/未找到项：") and not s.get("na"):
-            names = [
-                str(it.get("name") or str(it.get("id") or ""))
-                for it in items or []
-                if str(it.get("segment") or "") == key
-                and it.get("status") in (STATUS_ATTENTION, STATUS_NOT_FOUND)
-            ]
-            s["comment"] = ("存在需关注/未找到项：" + "、".join(names)) if names else ""
-    total = sum(int(s.get("score") or 0) for s in segments)
-    old_total = int(sc.get("total") or 0)
-    # 硬性封顶按更新后全量条目重算（mc 切闸与 model_review 评分输入同口径）
+    # mc 切闸（与 model_review 评分输入同口径）
     scoring_pool = [
         it for it in items or []
         if configuration is None
         or configuration.get("missing_clauses_scoring") is True
         or it.get("tag_source") != "missing_clause"
     ]
+    affected = {str(it.get("segment") or "") for it, _old in downgraded}
+    for s in segments:
+        key = str(s.get("key"))
+        if key in affected and not s.get("na"):
+            weight = int(s.get("weight") or 0)
+            if weight > 0:
+                statuses_orig: list[str] = []
+                statuses_now: list[str] = []
+                for it in scoring_pool:
+                    if str(it.get("segment") or "") != key:
+                        continue
+                    st_now = str(it.get("status") or "")
+                    statuses_now.append(st_now)
+                    statuses_orig.append(str(it.get("recheck_original_status") or st_now))
+                # 地板算术与 postprocess 同源：scorecard.segment_floor 唯一实现
+                floor_old = scorecard.segment_floor(weight, statuses_orig)
+                floor_new = scorecard.segment_floor(weight, statuses_now)
+                old_score = int(s.get("score") or 0)
+                s["score"] = old_score if old_score < floor_old else floor_new
+        # 自动生成段评语随复核纠回重算（模型自有评语不含该标记，一字不动）
+        comment = str(s.get("comment") or "")
+        if comment.startswith("存在需关注/未找到项：") and not s.get("na"):
+            names = [
+                str(it.get("name") or str(it.get("id") or ""))
+                for it in scoring_pool
+                if str(it.get("segment") or "") == key
+                and it.get("status") in (STATUS_ATTENTION, STATUS_NOT_FOUND)
+            ]
+            s["comment"] = ("存在需关注/未找到项：" + "、".join(names)) if names else ""
+    total = sum(int(s.get("score") or 0) for s in segments)
+    old_total = int(sc.get("total") or 0)
+    # 硬性封顶按更新后全量条目重算
     hard_names: list[str] = []
     core_hard = False
     for it in scoring_pool:
