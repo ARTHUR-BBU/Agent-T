@@ -323,3 +323,18 @@ def test_bare_only_config_fully_validated():
     ok = [{"id": "lease-mc-12", "segment": "D", "name": "户口学籍", "severity": "需关注",
            "keywords": ["学位占用"], "existence_fallback": {"bare": ["户口", "学籍", "落户"]}}]
     assert _missing_clause_problems("lease", ok) == []
+
+
+# 探针 18（2026-12-25 测试线实产③问钉出）：mc 封顶钳——需关注原档（理论态）
+# +bare 命中 → 维持需关注+maintained，不得走 PASS 分支（老钱③红线防御）
+def test_mc_ceiling_cap_attention_never_pass():
+    cfg = _real_mc_cfg("procurement")
+    out, _ = apply_recheck(
+        items=[{"id": "proc-mc-03", "name": "质保金留存", "status": "需关注"}],
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        text="第七条 设置质保金，具体另行约定。",
+        configuration=cfg)
+    it = out[0]
+    assert it["status"] == "需关注", "mc 封顶：词表命中永不直达通过（老钱③）"
+    assert it.get("recheck_result") == "maintained", "封顶维持必须标 maintained"
+    assert "封顶" in it.get("recheck_basis", ""), "留痕必须写明封顶口径"

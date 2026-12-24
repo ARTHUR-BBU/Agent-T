@@ -255,7 +255,16 @@ def apply_recheck(
         # mc 条目同分支落点（老钱③签认）：mc 词表命中只证制度字面在场，
         # 比例/返还/期限实质完整性正则通道无力判断——封顶需关注**永不直达
         # 通过**（升通过=让词表匹配背书法律实质判断，越权违「不盖章」红线）；
-        # 「实质完整→通过」属于未来完整条款解析路径，不归本通道
+        # 「实质完整→通过」属于未来完整条款解析路径，不归本通道。
+        # mc 封顶钳（2026-12-25 测试线实产③问钉出的潜在越权）：mc 条目若
+        # 原档已是需关注（生产出条只含未找到/红线，此态当前不可达——防御
+        # 未来状态空间），复核通过也维持需关注+maintained（已达封顶，复核
+        # 确认在场），不得走 PASS 分支
+        if is_mc and original_status == STATUS_ATTENTION:
+            item["recheck_result"] = RESULT_MAINTAINED
+            item["recheck_basis"] = f"已达需关注封顶（老钱③：mc 词表命中永不直达通过），复核确认在场——{basis}"
+            logger.info("Objection recheck capped item %s: 需关注已封顶，维持", iid)
+            continue
         item["status"] = (
             STATUS_PASS if original_status == STATUS_ATTENTION else STATUS_ATTENTION
         )
