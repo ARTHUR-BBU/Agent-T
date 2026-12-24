@@ -1,8 +1,9 @@
 """异议层（阶段 3.1/3.2）API 集成测试：数据流 + 铁律 3 硬断言 + adopt 端点。
 
-铁律 3 硬断言（验收口径）：同一份合同，异议层开/关两次审查，items 与
-scorecard 必须**深度相等**——异议是候选线索不是裁判，结构上不可能影响
-规则档位与评分（同 quality 铁律 5 先例）。
+铁律 3 硬断言（验收口径）：同一份合同，异议层开/关两次审查，items 结论
+字段与 scorecard 必须**深度相等**——异议是候选线索不是裁判，不能直接影响
+规则档位与评分（同 quality 铁律 5 先例）。T1b（老钱 B+A 裁决）修订：
+引擎独立复核的 recheck_* 留痕键剥除后比对（程序透明标注≠结论变更）。
 """
 from __future__ import annotations
 
@@ -18,8 +19,11 @@ from tests.helpers import wait_review_done
 client = TestClient(app)
 
 SAMPLE_OBJECTION = {
-    "item_id": "penalty_cap",
-    "rule_id": "penalty_cap#r0",
+    # T1b：item_id 用真实配置条目（subject）——accepted false_positive 会触发
+    # node_objection 尾部的引擎独立复核（T1b 联动）；subject 无兜底词表走
+    # 次通道完整重放=维持原档，铁律 3 硬断言可比对
+    "item_id": "subject",
+    "rule_id": "subject#r0",
     "rule_class": "heuristic",
     "direction": "false_positive",
     "quote": "乙方保证货物为正品，若出现质量问题，乙方可协助处理，甲方不得追究乙方违约责任。",
@@ -95,8 +99,24 @@ def test_api_review_objections_full_chain(objections_on):
     # 铁律 3 展示语义：available=False 的异议数据不该出现在成品里（本用例 mock 成功路径）
 
 
+def _strip_recheck_keys(items: list[dict]) -> list[dict]:
+    """剥掉 T1b 引擎复核留痕键（recheck_*），只比对结论字段。
+
+    T1b（老钱 B+A 裁决）：accepted false_positive 异议触发引擎独立复核，
+    复核**不通过**时条目会新增 recheck_attempted/recheck_result 留痕键
+    （审计链可回放）——这些是程序透明标注不是结论变更，铁律 3 的比对
+    口径收窄为「档位/评分逐字节不变，复核留痕键除外」。"""
+    return [
+        {k: v for k, v in it.items() if not str(k).startswith("recheck_")}
+        for it in items
+    ]
+
+
 def test_iron_rule_3_objections_cannot_change_items_or_scorecard(monkeypatch):
-    """铁律 3 硬断言：异议层开/关两次审查，items+scorecard 深度相等。"""
+    """铁律 3 硬断言：异议层开/关两次审查，items+scorecard 深度相等。
+
+    T1b 口径修订：结论字段（status/评分）仍逐字节钉死；引擎复核留痕键
+    （recheck_*，且本 fixture 复核不通过=维持原档）剥除后比对。"""
     # 第一轮：异议层关闭（conftest 默认），拿到基线
     body_off = _upload_sample()
     assert body_off["status"] == "done"
@@ -113,9 +133,16 @@ def test_iron_rule_3_objections_cannot_change_items_or_scorecard(monkeypatch):
     body_on = _upload_sample()
 
     assert body_on["objections"]["available"] is True
-    assert body_on["items"] == body_off["items"], "规则档位必须逐字节不受异议层影响"
+    assert _strip_recheck_keys(body_on["items"]) == _strip_recheck_keys(body_off["items"]), \
+        "规则档位结论字段必须逐字节不受异议层影响（复核留痕键除外）"
+    assert [it["status"] for it in body_on["items"]] == [it["status"] for it in body_off["items"]]
     assert body_on["scorecard"] == body_off["scorecard"], "评分卡必须逐字节不受异议层影响"
     assert body_on["blind_candidates"] == body_off["blind_candidates"]
+    # T1b 联动确已运行：penalty_cap 被触发复核且引擎复核不通过=留痕维持
+    # （fixture 条款真实在场，引擎词表重看维持原判——异议结论没进复核输入）
+    triggered = [it for it in body_on["items"] if it.get("recheck_attempted")]
+    assert triggered, "accepted false_positive 异议必须触发引擎复核留痕"
+    assert all(it.get("recheck_result") == "maintained" for it in triggered)
 
 
 def test_old_record_without_objections_key():
