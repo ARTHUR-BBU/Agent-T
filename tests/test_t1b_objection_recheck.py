@@ -259,17 +259,19 @@ def test_probe4_audit_trail_fields_queryable():
 # ---------- 触发信号提取（红线①实现锚点） ----------
 
 def test_trigger_ids_only_routes_item_id():
-    """路由键只取 accepted×false_positive 的 item_id：omission 不触发、
-    未受理不触发、去重保序——异议其余内容（quote/理由）根本不在此通道。"""
+    """路由键只取 accepted 的 item_id（双方向，#221 codex P1 修复）：omission
+    accepted 触发（mc/existence 生产形态）、未受理不触发、去重保序——异议
+    其余内容（quote/理由）根本不在此通道（红线①不变）。"""
     out = {
         "objections": [
             {"item_id": "a", "direction": "false_positive", "accepted": True},
             {"item_id": "b", "direction": "omission", "accepted": True},
             {"item_id": "c", "direction": "false_positive", "accepted": False},
+            {"item_id": "d", "direction": "omission", "accepted": False},
             {"item_id": "a", "direction": "false_positive", "accepted": True},
         ],
     }
-    assert trigger_item_ids(out) == ["a"]
+    assert trigger_item_ids(out) == ["a", "b"]
     assert trigger_item_ids(None) == []
     assert trigger_item_ids({"objections": []}) == []
 

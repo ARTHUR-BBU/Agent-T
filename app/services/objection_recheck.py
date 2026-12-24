@@ -97,17 +97,25 @@ _BASIS_CONTEXT = 20
 
 
 def trigger_item_ids(objections_out: Any) -> list[str]:
-    """路由键提取：accepted 的 false_positive 异议的 item_id（去重保序）。
+    """路由键提取：accepted 异议的 item_id（去重保序）。
 
     红线①的实现锚点：本函数是异议层产物进入复核通道的**唯一**入口，
     只取 item_id 字符串——异议的引用/理由/反证等内容到这里就被丢弃，
     引擎复核拿不到任何异议结论（test_t1b 用「异议说错话仍维持原档」
-    对抗断言钉死）。"""
+    对抗断言钉死）。
+
+    双方向路由（#221 codex P1 修复）：受理矩阵（objection._eligible_direction）
+    里 false_positive=heuristic+需关注 有命中（误报→反证复核降档），
+    omission=existence 类含全部 mc 条目（漏报→词表复核升半档）——生产管线
+    中 mc/existence 条目的异议方向恒为 omission，只收 false_positive 会让
+    mc 复核通道不可达。两方向都只是触发信号：复核仍由引擎独立反证
+    （方向不进复核输入，红线①语义零变化）。"""
     ids: list[str] = []
     for o in (objections_out or {}).get("objections") or []:
         if not isinstance(o, dict):
             continue
-        if o.get("accepted") is True and o.get("direction") == "false_positive":
+        if o.get("accepted") is True and o.get("direction") in (
+                "false_positive", "omission"):
             iid = str(o.get("item_id") or "")
             if iid and iid not in ids:
                 ids.append(iid)

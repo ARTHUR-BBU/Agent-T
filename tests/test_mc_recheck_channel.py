@@ -30,8 +30,11 @@ def _items(*ids_status):
     return [{"id": i, "status": st, "name": i} for i, st in ids_status]
 
 
-def _objection(item_id):
-    return {"objections": [{"item_id": item_id, "direction": "false_positive",
+def _objection(item_id, direction="omission"):
+    # mc 条目生产异议方向恒为 omission（objection._eligible_direction：
+    # rule_class=existence+未找到→omission）；direction 参数留给 false_positive
+    # 路由面探针（#221 codex P1 修复配套）
+    return {"objections": [{"item_id": item_id, "direction": direction,
                             "accepted": True}]}
 
 
@@ -222,3 +225,29 @@ def test_reverse_probe_weikuan_and_bare_deposit_not_washed():
     out3, _ = apply_recheck(items=_items(("proc-mc-03", "未找到")), trigger_item_ids=trig,
                             text=TEXT_GUARANTEE, configuration=cfg)
     assert out3[0]["status"] == "需关注", "真实形态应半档纠回"
+
+
+# 探针 12（#221 codex P1 修复）：生产真实路由链——mc 条目 accepted omission
+# 异议必须进入复核通道（此前只收 false_positive=通道生产不可达）
+def test_omission_direction_routes_into_mc_channel():
+    from app.services.objection import _eligible_direction
+    # 受理矩阵实证：mc 条目（existence+未找到）→ omission
+    it = {"id": "proc-mc-03", "rule_class": "existence", "status": "未找到"}
+    assert _eligible_direction(it) == "omission"
+    cfg = _cfg()
+    trig = trigger_item_ids(_objection("proc-mc-03", direction="omission"))
+    assert trig == ["proc-mc-03"], "accepted omission 必须成为触发键"
+    out, _ = apply_recheck(items=_items(("proc-mc-03", "未找到")),
+                           trigger_item_ids=trig, text=TEXT_GUARANTEE,
+                           configuration=cfg)
+    assert out[0]["status"] == "需关注", "生产真实路由链须走通半档纠回"
+    # rejected omission 不触发
+    rej = {"objections": [{"item_id": "proc-mc-03", "direction": "omission",
+                           "accepted": False}]}
+    assert trigger_item_ids(rej) == []
+
+
+# 探针 13：regular 条目双方向路由兼容（false_positive 存量路径零变化）
+def test_regular_false_positive_routing_unchanged():
+    trig = trigger_item_ids(_objection("payment", direction="false_positive"))
+    assert trig == ["payment"]
