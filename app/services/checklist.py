@@ -869,18 +869,16 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
     missing_note = item.get("missing_note", "未在合同中找到相关约定")
     note = missing_note if missing_as == STATUS_ATTENTION else "未在合同中找到相关约定"
     blank_flag = False
-    # T1a 词表扩容（老钱终判 P1-1 + 三分法签认）：matcher blank 通道升档标记——
-    # 「条款结构在场但日期留白」≠「未找到」，落 need_attention（见末尾 status 映射）；
-    # blank_flag_pattern 分支（A2 空壳保密标签）维持旗标不升档（老钱裁定：旗标≠风险警报）
-    matcher_blank = False
     # P2 期限锚定：blank 分类旗标（老钱裁定：空白占位→旗标，note 带引句；
-    # regex 纯本地微开销，非「四处复用」红线路径——未找到是独立判定分支）
+    # regex 纯本地微开销，非「四处复用」红线路径——未找到是独立判定分支）。
+    # T1a 注：blank→需关注 的升档走 YAML 侧 need_attention 规则
+    # （require_hit_type: [blank]，采购 term 已配； tisvc schedule 金标锁定
+    # 维持 blank=未找到+旗标原样，等老钱签认后再解锁），引擎不做全局映射
     for rule in rules.get("pass") or []:
         if "matcher" in rule:
             res = _run_matcher(text, rule)
             if res.matched and res.hit_type == "blank":
                 blank_flag = True
-                matcher_blank = True
                 note = (f"检测到期限条款但内容留白，可能为未填写模板（引句："
                         f"{(res.evidence or '')[:40]}）")
                 break
@@ -929,15 +927,9 @@ def _eval_item(text: str, item: dict[str, Any]) -> dict[str, Any]:
                 "rule_id": None,
                 "rule_class": _rule_class({}, item),
             }
-    # T1a（老钱三分法）：matcher 判 blank=期限条款在场但日期留白——落需关注
-    # 交人工核对，不再落「未找到」（老钱复判：留白被记「未找到」属呈现失真；
-    # missing_as 已加严的条目维持原落点，不加严也不放松）
-    status = missing_as
-    if matcher_blank and missing_as == STATUS_NOT_FOUND:
-        status = STATUS_ATTENTION
     return {
         **base,
-        "status": status,
+        "status": missing_as,
         "note": note,
         "quote": "",
         "hits": [],

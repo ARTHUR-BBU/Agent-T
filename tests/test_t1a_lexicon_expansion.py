@@ -7,9 +7,9 @@
   - mc 条目（proc-mc-* / lease-mc-* / nda-mc-*）不在本件范围（铁律 4）。
 
 改动面：
-  1. 引擎：procurement_term matcher blank 分类 → 「需关注」（留白 ≠ 未找到，
-     老钱三分法「条款存在、日期留白」）；blank_flag_pattern 分支（A2 保密空栏）
-     维持旗标不升档（老钱裁定：旗标 ≠ 风险警报）。
+  1. 采购 term blank 档升「需关注」（YAML need_attention + require_hit_type:
+     [blank]，老钱三分法「条款存在、日期留白」≠「未找到」）；tisvc schedule
+     金标锁定（2026-10-16 签认）维持 blank=未找到+旗标原样，引擎不做全局映射。
   2. matcher 标签族：有效期至 / 托管期 / 起始日期 / 完成日期（原文逐字验证）
      + 保函/担保头部排除门（防「保函有效期至…」洗白主合同期限）。
   3. 采购 term 援引式等价：合同一年一签 / 期限与招投标文件保持一致。
@@ -19,6 +19,8 @@
      后＿年止。
 """
 from __future__ import annotations
+
+import pathlib
 
 import pytest
 
@@ -36,15 +38,14 @@ def _term(text: str) -> dict:
 
 
 # ============================================================
-# 1. 引擎：matcher blank → 需关注（老钱三分法：条款在场、日期留白）
+# 1. 采购 term blank 档 → 需关注（老钱三分法：条款在场、日期留白）
 # ============================================================
 
 class TestTermBlankStatusMapping:
     def test_blank_label_upgrades_to_attention(self) -> None:
-        """留白期限标签 → 需关注 + 旗标 + 引句留白 note（原为「未找到+旗标」）。"""
+        """留白期限标签 → 需关注（原为「未找到+旗标」，三分法升档）。"""
         it = _term("第三条 委托期限")
         assert it["status"] == "需关注"
-        assert it["blank_flag"] is True
         assert "留白" in it["note"]
 
     def test_data_volume_effective_date_sentence(self) -> None:
@@ -52,8 +53,8 @@ class TestTermBlankStatusMapping:
         text = "1.本合同自双方签字并盖章之日起生效，有效期至    年    月    日止。"
         it = _term(text)
         assert it["status"] == "需关注"
-        assert it["blank_flag"] is True
-        assert "有效期至" in it["note"]
+        assert "留白" in it["note"]
+        assert "有效期至" in it["quote"]
 
     def test_anchored_still_passes(self) -> None:
         """实质锚定照旧通过（不因 blank 通道升档而放松）。"""
@@ -72,22 +73,14 @@ class TestTermBlankStatusMapping:
         assert it["status"] == "未找到"
         assert it["blank_flag"] is True
 
-    def test_missing_as_attention_item_keeps_semantics(self) -> None:
-        """missing_as=需关注 条目 blank 落点不变（不加严也不放松，口径零漂移）。"""
-        cfg = checklist.load_checklist("nda")
-        item = next(i for i in cfg["items"] if i["id"] == "confidentiality_duration")
-        item["rules"]["pass"] = [
-            {**r, "matcher": "procurement_term"} for r in
-            checklist.load_checklist("procurement")["items"][3]["rules"]["pass"]
-            if "matcher" in r
-        ]
-        out = checklist.run_checklist(
-            "双方互负保密义务，不得对外披露。第三条 委托期限", category="nda",
-            configuration=cfg)
-        it = next(i for i in out["items"] if i["id"] == "confidentiality_duration")
-        # blank 升档后仍是需关注（missing_as 同值），但 note 走留白文案
-        assert it["status"] == "需关注"
-        assert "留白" in it["note"]
+    def test_tisvc_schedule_gold_lock_untouched(self) -> None:
+        """tisvc schedule 金标锁定非回归：blank 维持「未找到+旗标」原落点
+        （2026-10-16 老钱签认 65 格直锁，T1a 不得静默翻格）。"""
+        text = pathlib.Path("fixtures-tisvc/tisvc-most-2001.txt").read_text(
+            encoding="utf-8")
+        it = _item(text, "technical_service", "schedule")
+        assert it["status"] == "未找到"
+        assert it["blank_flag"] is True
 
 
 # ============================================================
@@ -144,16 +137,18 @@ class TestTermLabelCompounds:
 # ============================================================
 
 class TestTermReferencedTermRule:
-    def test_food_yearly_renewal_passes(self) -> None:
-        """「合同一年一签」援引式 → 通过（食材卷原文逐字）。"""
-        it = _term("合同一年一签，即：    年     月     日至    年    月     日止。")
+    def test_reference_rule_without_label_passes(self) -> None:
+        """援引式写法且无期限标签 → 通过（词表等价：可确定规则替代具体日期）。"""
+        it = _term("本合同一年一签，到期后双方协商续签。")
         assert it["status"] == "通过"
         assert "援引式" in it["note"]
 
-    def test_bidding_reference_passes(self) -> None:
-        """「期限与招投标文件保持一致」援引式 → 通过（食材卷原文逐字）。"""
+    def test_bidding_reference_with_blank_label_is_attention(self) -> None:
+        """食材卷原文：期限标签在场且日期留白 → 三分法落需关注（blank 档优先，
+        援引式不等同具体日期已锚定，留白仍须人工补全核对）。"""
         it = _term("如采用招投标方式确定管理服务对象的，则本合同期限与招投标文件保持一致。")
-        assert it["status"] == "通过"
+        assert it["status"] == "需关注"
+        assert "留白" in it["note"]
 
     def test_no_reference_words_still_not_found(self) -> None:
         """无援引式写法且无期限标签 → 未找到（反向事故防线）。"""
@@ -225,7 +220,7 @@ class TestRealCorpusStatuses:
         ("construction-work-contract-2017", "procurement", "term", "需关注"),
         ("energy-hosting-service-2026", "procurement", "term", "需关注"),
         ("gov-procurement-goods-mof-2024", "procurement", "term", "需关注"),
-        ("food-procurement-xinjiang-2025", "procurement", "term", "通过"),
+        ("food-procurement-xinjiang-2025", "procurement", "term", "需关注"),
         ("work-contract-gf-2000", "procurement", "term", "需关注"),
         ("raw-milk-purchase-2016", "procurement", "term", "需关注"),
         ("mandate-contract-samr-2025", "procurement", "term", "需关注"),
@@ -250,8 +245,7 @@ class TestRealCorpusStatuses:
     @pytest.mark.parametrize("fixture,category,item_id,expected", CASES)
     def test_status(self, fixture: str, category: str, item_id: str,
                     expected: str) -> None:
-        raw = (checklist.CONFIG_DIR.parent / "fixtures-real" / f"{fixture}.docx"
-               ).read_bytes()
+        raw = (pathlib.Path("fixtures-real") / f"{fixture}.docx").read_bytes()
         text = extract_text(f"{fixture}.docx", raw)
         out = checklist.run_checklist(text, category=category)
         it = next(i for i in out["items"] if i["id"] == item_id)

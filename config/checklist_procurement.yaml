@@ -209,6 +209,14 @@ items:
           require_hit_type: ["pending"]
           note: 期限条款已填写但实质待定（另行协商等），届满点不确定，需关注
           class: heuristic
+        # T1a 词表扩容（老钱终判 P1-1，2026-12-23 意见书三分法）：blank 档升
+        # 需关注——「条款结构在场但日期留白」≠「未找到」（老钱复判：留白被记
+        # 未找到属底线呈现失真）。引擎不做全局映射：tisvc schedule 金标锁定
+        # （2026-10-16 签认）维持 blank=未找到+旗标原样，待老钱签认后解锁
+        - matcher: procurement_term
+          require_hit_type: ["blank"]
+          note: 检测到期限条款但内容留白，可能为未填写模板，请人工补全起止日期
+          class: heuristic
       pass:
         # P2：实质期限锚定——白名单标签须带实质内容（E1 数字时长/E2 真实数字
         # 日期/E3 起止双锚无占位）；无标签数字链路（unlabeled_numeric）存量
