@@ -23,6 +23,7 @@ from app.services.reason_codes import Reason
 from app.services import quality as quality_service
 from app.services import stance as stance_service
 from app.services import objection as objection_service
+from app.services import objection_recheck
 from app.services.blind_spot import annotate_rule_items
 from app.services.checklist import run_checklist
 from app.services.clause_index import build_clause_index, map_items_to_clauses
@@ -355,7 +356,9 @@ def node_objection(state: ReviewState) -> ReviewState:
     fully_complete 在 objections 真正执行前就已发出——生命周期名不符实；
     且 node_quality 实际负责 quality→facts→verify→objections 四件事，
     模块职责重新粘在一起的信号。拆出后 fully_complete 只能在异议层
-    结束后出现。铁律 3：异议永不改档位；失败软降级不阻断。"""
+    结束后出现。铁律 3：异议永不**直接**改档位；失败软降级不阻断。
+    T1b（老钱 B+A 裁决）：节点尾部接引擎独立复核联动——accepted
+    false_positive 异议仅作触发信号，降档是引擎复核通过后的自身行为。"""
     if state.get("error") or not (state.get("text") or "").strip():
         # 解析已失败：异议层 error 短路（与 quality 同语义，不掩盖上游错误）
         return {"objections": objection_service.outcome_unavailable(Reason.ERROR.value)}
@@ -376,8 +379,37 @@ def node_objection(state: ReviewState) -> ReviewState:
     except Exception:  # noqa: BLE001
         logging.getLogger(__name__).exception("Objection pass failed")
         out = objection_service.outcome_unavailable(Reason.ERROR.value)
+    # T1b 异议采纳后档位联动（老钱终审 B+A 裁决，2026-12-24）：accepted 的
+    # false_positive 异议只当**触发信号**（路由键 item_id），引擎对该条目用
+    # 自身词表独立反证复核，复核通过才降档——异议不直接改档（铁律 3 不破：
+    # 申请再审只是启动事由，改判仍须法院独立作出）。复核输入禁止包含异议
+    # 采纳结论（红线①：只传 item_id，quote/理由/反证在此丢弃）；不通过=
+    # 维持原档+留痕（红线②）。评分联动=分数反映纠回（联动目的非副作用）。
+    # 失败软降级：复核故障不影响异议层主链产物。
+    items_out = state.get("items") or []
+    scorecard_out = state.get("scorecard") or {}
+    trigger_ids = objection_recheck.trigger_item_ids(out)
+    if trigger_ids:
+        try:
+            snapshot = state.get("rule_snapshot")
+            items_out, scorecard_out = objection_recheck.apply_recheck(
+                items=items_out,
+                trigger_item_ids=trigger_ids,
+                text=state.get("text") or "",
+                configuration=snapshot.configuration() if snapshot else None,
+                scorecard_out=scorecard_out,
+            )
+        except OwnedTransportError:
+            raise
+        except Exception:  # noqa: BLE001
+            logging.getLogger(__name__).exception("Objection recheck failed; keeping original items")
     _emit_partial(state, "fully_complete", objections=out)
-    return cast(ReviewState, {"objections": out, "completion": "fully_complete"})
+    return cast(ReviewState, {
+        "objections": out,
+        "items": items_out,
+        "scorecard": scorecard_out,
+        "completion": "fully_complete",
+    })
 
 
 def build_graph():

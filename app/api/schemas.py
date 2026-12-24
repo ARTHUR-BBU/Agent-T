@@ -99,6 +99,13 @@ class ChecklistItemResult(BaseModel):
     # P2 期限锚定（老钱裁定）：非阻断空白旗标——有实质期限但另有独立空白
     # 占位条款时为 True（前端提示「检测到期限条款但时长留白」）；默认 False
     blank_flag: bool = False
+    # T1b 异议采纳后档位联动（老钱 B+A 裁决）A 呈现标注：引擎独立复核的
+    # 依据与留痕（程序透明≠结论放行）。全部可选——旧记录/未触发条目无键
+    recheck_attempted: bool = False  # 引擎复核已尝试（含不通过留痕）
+    recheck_result: Optional[Literal["downgraded", "maintained"]] = None
+    recheck_by: Optional[Literal["objection_trigger"]] = None
+    recheck_basis: str = ""  # 复核依据（命中词+原文摘句 / 不通过原因）
+    recheck_original_status: Optional[Status] = None  # 降档条目的原档留痕
 
 
 class BlindCandidate(BaseModel):
