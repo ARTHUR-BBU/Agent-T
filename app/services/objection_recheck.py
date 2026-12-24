@@ -67,6 +67,7 @@ from app.services.checklist import (
     _eval_item,
     _existence_fallback_evidence,
 )
+from app.services.missing_clauses import _keyword_hit, _mc_hit_forbidden
 
 logger = logging.getLogger(__name__)
 
@@ -88,19 +89,33 @@ RESULT_MAINTAINED = "maintained"
 # 复核依据摘句的上下文窗（命中词前后各取字数，与 note 引句口径一致）
 _BASIS_CONTEXT = 20
 
+# mc 复核命中词禁令（老钱批注增量建议落成引擎侧机制：未来词表扩容禁令
+# 自动生效不靠人记）——实现收敛在 missing_clauses._mc_hit_forbidden（上方
+# import；加载层 checklist._missing_clause_problems 与复核引擎双保险共用，
+# 语义=定金整词/词首前缀 startswith 禁子串；保证金裸词泛禁+严格同义前缀/
+# 共现锚定放行）。
+
 
 def trigger_item_ids(objections_out: Any) -> list[str]:
-    """路由键提取：accepted 的 false_positive 异议的 item_id（去重保序）。
+    """路由键提取：accepted 异议的 item_id（去重保序）。
 
     红线①的实现锚点：本函数是异议层产物进入复核通道的**唯一**入口，
     只取 item_id 字符串——异议的引用/理由/反证等内容到这里就被丢弃，
     引擎复核拿不到任何异议结论（test_t1b 用「异议说错话仍维持原档」
-    对抗断言钉死）。"""
+    对抗断言钉死）。
+
+    双方向路由（#221 codex P1 修复）：受理矩阵（objection._eligible_direction）
+    里 false_positive=heuristic+需关注 有命中（误报→反证复核降档），
+    omission=existence 类含全部 mc 条目（漏报→词表复核升半档）——生产管线
+    中 mc/existence 条目的异议方向恒为 omission，只收 false_positive 会让
+    mc 复核通道不可达。两方向都只是触发信号：复核仍由引擎独立反证
+    （方向不进复核输入，红线①语义零变化）。"""
     ids: list[str] = []
     for o in (objections_out or {}).get("objections") or []:
         if not isinstance(o, dict):
             continue
-        if o.get("accepted") is True and o.get("direction") == "false_positive":
+        if o.get("accepted") is True and o.get("direction") in (
+                "false_positive", "omission"):
             iid = str(o.get("item_id") or "")
             if iid and iid not in ids:
                 ids.append(iid)
@@ -108,15 +123,41 @@ def trigger_item_ids(objections_out: Any) -> list[str]:
 
 
 def _recheck_one(
-    text: str, spec: Any, original_status: str
+    text: str, spec: Any, original_status: str, is_mc: bool = False
 ) -> tuple[bool, str]:
     """对单个条目做引擎独立反证复核。返回 (复核通过?, 依据文本)。
 
     输入只有原文 + 条目规格（红线①）：没有异议内容、没有「已采纳」标志。
+    is_mc=True（missing_clauses 源）→ 主通道走 _keyword_hit（A+B 共现窗
+    语义，老钱 mc 批注总则）；regular 条目（items 源）→ 原通道
+    _existence_fallback_evidence（P0-1 语义闸 L1）零变化。
     """
     if not isinstance(spec, dict):
-        # mc 注记等不在规则包 items 里的条目：无规格可重放，诚实不通过
+        # 两条源（items+missing_clauses）都查无：诚实不通过（仅理论路径，
+        # mc 复核通道接入后 mc 条目从 missing_clauses 源取到规格）
         return False, "复核通道不可用：条目规格不在当前规则包（含缺项注记条目）"
+    if is_mc:
+        # mc 复核主通道（老钱 mc 批注总则）：词分两类——同位词（等价称谓）
+        # 裸匹配；要素词「A+B」共现窗（A+B 语义=同段各词都在，复用
+        # _keyword_hit 主辅双轨原语：目录排除+A+B 组合+≥4 字短语纪律）。
+        # 命中词过引擎侧禁令（定金前缀/保证金裸词，机制不靠人记）。
+        fb = spec.get("existence_fallback") if isinstance(spec, dict) else None
+        kws = fb.get("keywords") if isinstance(fb, dict) else None
+        if isinstance(kws, list) and kws:
+            ev = _keyword_hit(text, kws)
+            if ev is not None:
+                kw = str(ev.get("keyword") or "")
+                if _mc_hit_forbidden(kw):
+                    return False, (f"主通道命中被禁令拦截：命中词「{kw}」含定金前缀"
+                                   "或保证金裸词（老钱红线，词表扩容自动生效）")
+                start = max(0, int(ev["start"]) - _BASIS_CONTEXT)
+                end = min(len(text), int(ev["end"]) + _BASIS_CONTEXT)
+                excerpt = text[start:end].replace("\n", " ")
+                cooccur = "共现" if ev.get("cooccur") else "同位"
+                return True, f"词表{cooccur}命中「{kw}」，原文摘句：「{excerpt}」"
+            return False, "主通道复核不通过：mc 兜底词表全文检索未命中"
+        return False, ("mc 复核通道就绪但权威词表未配置（老钱底稿工程照录禁增删，"
+                       "词表到位即启主通道）——诚实维持")
     fb = spec.get("existence_fallback")
     if isinstance(fb, dict) and isinstance(fb.get("keywords"), list) and fb.get("keywords"):
         # 主通道：P0-1 兜底词表存在性检索（目录行排除+语义闸 L1 同源复用）
@@ -154,9 +195,19 @@ def apply_recheck(
     triggers = {str(i) for i in trigger_item_ids or [] if str(i)}
     if not triggers:
         return items, scorecard_out
+    # mc 复核通道（老钱四项签认 2026-12-24）：spec 双源查表——规则条目
+    # （cfg.items）+ 缺项注记条目（cfg.missing_clauses）。mc 条目此前查无
+    # 规格=复核诚实不通过（实产探针 P1 卡点），现接入同通道：mc spec 携带
+    # existence_fallback 词表（老钱底稿、工程照录禁增删）即走主通道；
+    # 词表位留空=次通道重放（同正则必同判，诚实 maintained 等词表到位）。
     spec_by_id = {
         str(it.get("id")): it
         for it in (configuration or {}).get("items") or []
+        if isinstance(it, dict)
+    }
+    mc_spec_by_id = {
+        str(it.get("id")): it
+        for it in (configuration or {}).get("missing_clauses") or []
         if isinstance(it, dict)
     }
     downgraded: list[tuple[dict[str, Any], str]] = []
@@ -171,7 +222,9 @@ def apply_recheck(
             continue  # 通过/NA/其他档位无可纠回面，不打扰
         item["recheck_attempted"] = True
         item["recheck_original_status"] = original_status
-        passed, basis = _recheck_one(text, spec_by_id.get(iid), original_status)
+        is_mc = iid in mc_spec_by_id
+        spec = mc_spec_by_id.get(iid) if is_mc else spec_by_id.get(iid)
+        passed, basis = _recheck_one(text, spec, original_status, is_mc=is_mc)
         item["recheck_basis"] = basis
         if not passed:
             # 红线②：不通过=维持原判+留痕，不沉默降档也不硬升
@@ -181,6 +234,10 @@ def apply_recheck(
         # 降档目标（注释=裁决口径，见模块 docstring「复核通道」节）：
         # 需关注（false_positive 真实落点）→ 通过；未找到 → 保守降半档到需关注
         # （P0-1 fail-safe 语义：兜底词命中只证字面在场不证实质约定）
+        # mc 条目同分支落点（老钱③签认）：mc 词表命中只证制度字面在场，
+        # 比例/返还/期限实质完整性正则通道无力判断——封顶需关注**永不直达
+        # 通过**（升通过=让词表匹配背书法律实质判断，越权违「不盖章」红线）；
+        # 「实质完整→通过」属于未来完整条款解析路径，不归本通道
         item["status"] = (
             STATUS_PASS if original_status == STATUS_ATTENTION else STATUS_ATTENTION
         )

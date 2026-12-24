@@ -595,7 +595,7 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
     """missing_clauses fail-closed 校验（P2-2，与 signal_gate 同制度）：
     结构/枚举/keywords 纪律/condition 注册名核对 + codex P2-05 整改
     （非法元素、畸形 A+B、跨集合 ID 冲突在加载期拒绝）。"""
-    from app.services.missing_clauses import _CONDITION_PREDICATES
+    from app.services.missing_clauses import _CONDITION_PREDICATES, _mc_hit_forbidden
     problems: list[str] = []
     if not isinstance(specs, list) or not specs:
         return [f"{category}: missing_clauses 必须为非空数组"]
@@ -656,6 +656,43 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
             name = str(condition)
             if name not in _CONDITION_PREDICATES:
                 problems.append(f"{category}/{mc_id}: condition 判据 {name!r} 未注册（签认前不得启用）")
+        # mc 复核兜底词表（老钱 mc 复核通道签认 2026-12-24）：可选位，留空
+        # =复核走次通道诚实 maintained；有则验结构（keywords 非空数组+成员
+        # ≥4 字主短语或合法 A+B，裸泛词拒绝——同 mc keywords 纪律防「洗真
+        # 缺失」反向事故，词表内容老钱底稿工程照录禁增删）
+        mc_fb = spec.get("existence_fallback")
+        if mc_fb is not None:
+            if not isinstance(mc_fb, dict):
+                problems.append(f"{category}/{mc_id}: existence_fallback 必须为对象（keywords）")
+            else:
+                fb_kws = mc_fb.get("keywords")
+                if not isinstance(fb_kws, list) or not fb_kws:
+                    problems.append(f"{category}/{mc_id}: existence_fallback.keywords 必须为非空数组")
+                else:
+                    # 长度纪律对齐 _keyword_hit 主辅双轨语义（老钱权威词表
+                    # 2026-12-24 含 2-3 字辅轨词：转包/群租/户口/质保金/SLA 等
+                    # ——引擎辅轨定义：裸词 <4 字=aux，只在同段 ≥4 字主短语
+                    # 在场时作共现命中，单飞不命中）。故：<4 字裸词必须在含
+                    # ≥4 字主短语的词表里才合法（纯短词表=主通道必空转，拒）；
+                    # A+B 组合串整体按字符串长度计（本身即共现语法）。
+                    has_main_phrase = any(
+                        isinstance(k, str) and "+" not in k and len(k.strip()) >= 4
+                        for k in fb_kws)
+                    for kw in fb_kws:
+                        if not isinstance(kw, str) or not kw.strip():
+                            problems.append(
+                                f"{category}/{mc_id}: existence_fallback.keywords 含空/非字符串成员: {kw!r}")
+                        elif ("+" not in kw and len(kw.strip()) < 4
+                              and not has_main_phrase):
+                            problems.append(
+                                f"{category}/{mc_id}: existence_fallback.keywords 短词（<4 字）必须与 ≥4 字主短语同表（辅轨共现语义）: {kw!r}")
+                        # 引擎侧禁令双保险之加载层（老钱红线）：定金词首前缀/
+                        # 保证金裸词在配置加载期即拒绝——词表扩容禁令自动生效
+                        # 不靠人记（与复核引擎 objection_recheck 同源共用
+                        # missing_clauses._mc_hit_forbidden）
+                        elif isinstance(kw, str) and _mc_hit_forbidden(kw.strip()):
+                            problems.append(
+                                f"{category}/{mc_id}: existence_fallback.keywords 含禁收词（定金前缀/保证金裸词，老钱红线）: {kw!r}")
     return problems
 
 

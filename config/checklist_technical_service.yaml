@@ -527,6 +527,17 @@ missing_clauses:
     harm: 双拟制叠加，隐蔽瑕疵无救济（实测数据卷）；叠加且无例外触红线
     law_ref: 民法典第620-621条
     condition: ts_deemed_acceptance_double
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 书面异议期
+        - 投入使用即认可
+        - "验收标准+异议期"
+        - "验收标准+时限"
+        - "性能指标+考核"
+        - "性能指标+达标"
   - id: ts-mc-02
     segment: E
     name: 知识产权成果归属（区分交付成果与乙方预置工具/模型）
@@ -535,6 +546,15 @@ missing_clauses:
     harm: 委托开发成果法定默认归开发方，不写即甲方付费买不来支配权；默认归受托方不写反的触红线
     law_ref: 民法典第859、861条
     condition: ts_ip_defaults_to_contractor
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 技术成果归
+        - 知识产权归
+        - 成果所有权归
+        - 预置工具
   - id: ts-mc-03
     segment: B
     name: 源码/文档交付与期满持续许可
@@ -542,6 +562,16 @@ missing_clauses:
     keywords: [源代码, 持续许可, 授权期限, 技术文档]
     harm: 期满无法自主运维，"停机要挟"（实测能源卷3.8.1/6.4）
     law_ref: 民法典第861条
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - "源代码+交付"
+        - "源代码+提供"
+        - "源代码+许可"
+        - 持续许可
+        - 文档交付
   - id: ts-mc-04
     segment: B
     name: 保密存续（分层期限+违约金）
@@ -550,6 +580,14 @@ missing_clauses:
     harm: 以合同存续为限终止即裸奔；涉个人信息/重要数据升红线
     law_ref: 民法典第501条；反不正当竞争法第9条
     condition: ts_confidential_no_exit
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 保密期限
+        - 保密义务存续
+        - 保密违约金
   - id: ts-mc-05
     segment: E
     name: 转委托限制与连带责任
@@ -557,6 +595,15 @@ missing_clauses:
     keywords: [转委托, 分委托, 未经甲方书面同意]
     harm: 层层转委托质量与数据安全失控
     law_ref: 民法典第923条；个人信息保护法第21条
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 转委托
+        - 第三方履行
+        - "分包+转委托"
+        - "连带责任+转委托"
   - id: ts-mc-06
     segment: B
     name: 数据安全措施与事件通知时限
@@ -564,6 +611,15 @@ missing_clauses:
     keywords: [数据安全, 安全事件, 泄露通知, 应急预案]
     harm: 泄露拖延通报，处罚与索赔落在甲方（责任倒挂，实测数据卷）
     law_ref: 数据安全法第29条；个人信息保护法第51条
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 数据安全
+        - 等保
+        - 事件通知
+        - 安全事件
   - id: ts-mc-07
     segment: B
     name: 服务水平（SLA）量化与超时违约金
@@ -571,6 +627,16 @@ missing_clauses:
     keywords: [服务水平协议, 响应时间, 可用率, 故障恢复]
     harm: 「及时响应」无量化（实测能源卷5.2.8空白）
     law_ref: 民法典第577、585条
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 服务水平
+        - SLA
+        - 可用率
+        - 响应时限
+        - 超时违约金
   - id: ts-mc-08
     segment: C
     name: 付款与履约进度挂钩+质保金
@@ -578,6 +644,14 @@ missing_clauses:
     keywords: [分期支付, 按进度支付, 验收合格后, 质保金]
     harm: 签约即付全款履约约束为零（实测 GF-2025-2616 首笔款）
     law_ref: 民法典第511、585条
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 里程碑付款
+        - 按进度付款
+        - 质保金
   - id: ts-mc-09
     segment: A
     name: 人员资质与安全能力保证（等保/保密协议/培训）
@@ -585,6 +659,15 @@ missing_clauses:
     keywords: [等级保护, 相应资质, 保密培训]
     harm: 能力与数据规模不匹配，事故甲方兜底
     law_ref: 数据安全法第27条；网络安全法第21条
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 等保
+        - 保密协议
+        - 安全培训
+        - 人员资质
   - id: ts-mc-10
     segment: D
     name: 不可抗力与政策变化调整机制
@@ -592,3 +675,11 @@ missing_clauses:
     keywords: [不可抗力, 政策变化, 重新协商, 调整机制]
     harm: 多年期合同遇政策调整只写"重新协商"僵局无解（实测能源卷8.6）
     law_ref: 民法典第180、533条
+
+
+    # mc 复核兜底词表（老钱权威终稿 2026-12-24 逐词照录，禁增删；
+    # docs/mc-recheck-lexicon-draft.md 同源）
+    existence_fallback:
+      keywords:
+        - 不可抗力
+        - 政策调整

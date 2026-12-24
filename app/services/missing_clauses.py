@@ -359,6 +359,42 @@ def _condition_hits(name: str, text: str) -> bool:
     return _condition_result(name, text) is not None
 
 
+# mc 命中词禁令（老钱批注增量建议落成引擎侧机制：未来词表扩容禁令自动生效
+# 不靠人记；加载层 _missing_clause_problems 与复核引擎 objection_recheck 双
+# 保险共用本函数）——「定金」永不作任何 mc 条目命中词或词首前缀（586-588
+# 定金罚则独立担保制度，收了会洗掉真缺失；匹配语义=整词/词首前缀
+# startswith，批注③明令不得子串匹配）；「保证金」裸词泛禁（履约/投标/
+# 定金全沾，词表必须前缀限定为「质量保证金」等严格同义，共现组内锚定
+# 形态放行）。
+_MC_FORBIDDEN_TOKENS = ("定金",)
+_MC_FORBIDDEN_BARE = ("保证金",)
+_MC_BARE_ALLOWED_PREFIX = ("质量保证金", "工程质量保证金", "履约保证金",
+                           "投标保证金", "缺陷责任期保证金")
+
+
+def _mc_hit_forbidden(keyword: str) -> bool:
+    """mc 命中词禁令校验：True=禁收词。
+
+    匹配语义（老钱 2026-12-24 追认批注③，回字确认）：
+    - 「定金」按**整词或词首前缀**匹配（startswith），不得子串匹配——
+      否则未来「约定金额/规定金额/预定金额」类词会被「定金」子串误拦；
+    - 「保证金」裸词泛禁，但两类放行：①严格同义前缀形态（质量保证金/
+      履约保证金等）；②共现组内锚定形态（「租赁期满退还+保证金」，
+      lease-mc-04 老钱批注同位词+共现款）——按「+」拆件逐段判定，裸词
+      泛禁只打未锚定形态（「留置保证金」「保证金退还」等仍禁）。"""
+    parts = [p.strip() for p in keyword.split("+") if p.strip()] or [keyword]
+    if any(p.startswith(tok) for p in parts for tok in _MC_FORBIDDEN_TOKENS):
+        return True
+    for p in parts:
+        if any(bare in p for bare in _MC_FORBIDDEN_BARE):
+            if p.startswith(_MC_BARE_ALLOWED_PREFIX):
+                continue
+            if p == "保证金" and len(parts) >= 2:
+                continue  # 共现锚定形态（A+B 语法，B=保证金 有 A 语境限定）
+            return True
+    return False
+
+
 def _keyword_hit(text: str, keywords: list[str],
                  toc_ranges: Optional[list[tuple[int, int]]] = None) -> Optional[dict[str, Any]]:
     """主/辅双轨匹配（老钱签认②③+codex P1-01/P2-01 整改）。"""
