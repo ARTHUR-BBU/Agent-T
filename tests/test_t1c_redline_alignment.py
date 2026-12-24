@@ -74,3 +74,21 @@ def test_no_caveat_reason_unchanged():
     r = _condition_result("proc_acceptance_deemed", text)
     assert r is not None
     assert "句内但书" not in r["reason"]
+
+
+# ---------- codex 迟到 P2 双修回归（追认制闭环） ----------
+
+def test_adjacent_dual_deemed_counted_independently():
+    """codex P2-1：相邻双拟制须独立计数（贪婪窗口曾吞成一处致 count2 漏检）。"""
+    text = "验收结果视为认可，验收报告视为认可。"
+    assert _condition_result("ts_deemed_acceptance_double", text) is not None, \
+        "相邻双拟制不得被贪婪窗口吞成一个 match"
+
+
+def test_semicolon_boundary_anchors_trigger_sentence():
+    """codex P2-2：分号句界下证据与但书扫描须锚定「视为认可」本词所在句。"""
+    text = "验收以书面为准；逾期视为认可，但已知质量不符合约定的除外。"
+    r = _condition_result("proc_acceptance_deemed", text)
+    assert r is not None
+    assert "视为认可" in r["quote"], f"证据未锚定触发词所在句: {r['quote']}"
+    assert "句内但书" in r["reason"], f"但书扫描未覆盖真触发句: {r['reason']}"
