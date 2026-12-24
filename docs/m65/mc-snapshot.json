@@ -96,7 +96,6 @@
     "proc-mc-09": "未找到"
   },
   "construction-work-contract-2017.docx": {
-    "proc-mc-01": "红线",
     "proc-mc-03": "未找到",
     "proc-mc-04": "未找到",
     "proc-mc-08": "未找到",
@@ -160,5 +159,13 @@
     "proc-mc-07": "未找到",
     "proc-mc-08": "未找到",
     "proc-mc-09": "未找到"
+  },
+  "_rebaseline_note": {
+    "construction-work-contract-2017.docx": {
+      "changed": "proc-mc-01: 红线 -> 移除（不再触发）",
+      "why": "老钱终判 P2-2 升 P1（Sprint T1c/PR #215）：「视为认可」正向词裸词收紧——施工卷 6 处「视为认可…变更估价申请」为审批默示认可（保护承包人对抗发包人怠于核价），对象≠验收拟制；验收程序真红线（原文 52 处在场）保留，红线误报摘除",
+      "evidence": "验尸 diff 恰好 1 条零漂移；双向断言（真拟制验收句仍触发+变更估价句不触发）tests/test_t1c_redline_alignment.py；测试线独立复核无 P1",
+      "date": "2026-12-24"
+    }
   }
 }
