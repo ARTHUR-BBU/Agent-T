@@ -67,7 +67,7 @@ from app.services.checklist import (
     _eval_item,
     _existence_fallback_evidence,
 )
-from app.services.missing_clauses import _keyword_hit, _mc_hit_forbidden
+from app.services.missing_clauses import _bare_hit, _keyword_hit, _mc_hit_forbidden
 
 logger = logging.getLogger(__name__)
 
@@ -141,8 +141,28 @@ def _recheck_one(
         # 裸匹配；要素词「A+B」共现窗（A+B 语义=同段各词都在，复用
         # _keyword_hit 主辅双轨原语：目录排除+A+B 组合+≥4 字短语纪律）。
         # 命中词过引擎侧禁令（定金前缀/保证金裸词，机制不靠人记）。
+        #
+        # bare 档（老钱法理分类标记，2026-12-24 实产探针 A 判例）：existence_
+        # fallback.bare = 老钱签认「同位词裸收」的词（如 3 字「质保金」）——
+        # 分类跟老钱的法理分类走，不是引擎字数启发；bare 词裸收不受 ≥4 字
+        # 主短语启发约束（无 bare 键=零变化，yaml 未落 bare 清单前本档不激活）。
         fb = spec.get("existence_fallback") if isinstance(spec, dict) else None
         kws = fb.get("keywords") if isinstance(fb, dict) else None
+        bare = fb.get("bare") if isinstance(fb, dict) else None
+        if not (isinstance(kws, list) and kws) and not (isinstance(bare, list) and bare):
+            return False, ("mc 复核通道就绪但权威词表未配置（老钱底稿工程照录禁增删，"
+                           "词表到位即启主通道）——诚实维持")
+        if isinstance(bare, list) and bare:
+            ev_b = _bare_hit(text, [str(w) for w in bare])
+            if ev_b is not None:
+                kw = str(ev_b.get("keyword") or "")
+                if _mc_hit_forbidden(kw):
+                    return False, (f"主通道命中被禁令拦截：命中词「{kw}」含定金前缀"
+                                   "或保证金裸词（老钱红线，词表扩容自动生效）")
+                start = max(0, int(ev_b["start"]) - _BASIS_CONTEXT)
+                end = min(len(text), int(ev_b["end"]) + _BASIS_CONTEXT)
+                excerpt = text[start:end].replace("\n", " ")
+                return True, f"词表同位裸收命中「{kw}」，原文摘句：「{excerpt}」"
         if isinstance(kws, list) and kws:
             ev = _keyword_hit(text, kws)
             if ev is not None:
@@ -155,9 +175,7 @@ def _recheck_one(
                 excerpt = text[start:end].replace("\n", " ")
                 cooccur = "共现" if ev.get("cooccur") else "同位"
                 return True, f"词表{cooccur}命中「{kw}」，原文摘句：「{excerpt}」"
-            return False, "主通道复核不通过：mc 兜底词表全文检索未命中"
-        return False, ("mc 复核通道就绪但权威词表未配置（老钱底稿工程照录禁增删，"
-                       "词表到位即启主通道）——诚实维持")
+        return False, "主通道复核不通过：mc 兜底词表全文检索未命中"
     fb = spec.get("existence_fallback")
     if isinstance(fb, dict) and isinstance(fb.get("keywords"), list) and fb.get("keywords"):
         # 主通道：P0-1 兜底词表存在性检索（目录行排除+语义闸 L1 同源复用）

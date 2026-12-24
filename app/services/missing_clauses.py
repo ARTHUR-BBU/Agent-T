@@ -395,6 +395,27 @@ def _mc_hit_forbidden(keyword: str) -> bool:
     return False
 
 
+def _bare_hit(text: str, words: list[str],
+              toc_ranges: Optional[list[tuple[int, int]]] = None) -> Optional[dict[str, Any]]:
+    """同位词裸收命中（老钱法理分类标记：bare 档=同位词，签认裸收待遇，
+    不受 _keyword_hit ≥4 字主短语启发约束——2026-12-24 实产探针 A 判例：
+    「质保金」3 字同位词被字数启发降辅轨=签认语义被静默降级）。
+
+    语义=逐词子串检索（与 _keyword_hit 短语轨同口径）+目录行排除；
+    返回 {keyword,start,end}（cooccur 恒缺省=同位裸收），无命中 None。"""
+    ranges = toc_ranges if toc_ranges is not None else _toc_ranges(text)
+    for kw in words:
+        kw = str(kw).strip()
+        if not kw:
+            continue
+        idx = text.find(kw)
+        while idx >= 0:
+            if not _in_toc(ranges, idx):
+                return {"keyword": kw, "start": idx, "end": idx + len(kw)}
+            idx = text.find(kw, idx + 1)
+    return None
+
+
 def _keyword_hit(text: str, keywords: list[str],
                  toc_ranges: Optional[list[tuple[int, int]]] = None) -> Optional[dict[str, Any]]:
     """主/辅双轨匹配（老钱签认②③+codex P1-01/P2-01 整改）。"""
