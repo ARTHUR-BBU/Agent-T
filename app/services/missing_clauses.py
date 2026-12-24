@@ -53,7 +53,13 @@ _CONDITION_PREDICATES: dict[str, Any] = {
         "cooccur",
     ),
     "proc_acceptance_deemed": (
-        (r"视为验收合格|视为验收通过|视为认可",),
+        # T1c 红线对位（老钱终判 P2-2）：「视为认可」裸词不再触发——施工卷
+        # 「视为认可…变更估价申请」是审批默示认可（保护承包人对抗发包人
+        # 怠于核价，民法典施工合同默认安排），对象≠验收拟制；正向词必须
+        # 锚定验收/质量语义，「视为认可」单独出现不构成拟制验收形态
+        (r"视为验收合格|视为验收通过",
+         r"(?:验收|质量|检验|竣工|交付)[^。]{0,16}视为认可"
+         r"|视为认可[^。]{0,20}(?:验收|合格|质量)"),
         # A05 整改：但书必须带防护动词（除外/异议/提出）——「隐蔽瑕疵概不
         # 负责」是排除责任不是但书保护，不得抵消拟制验收红线
         (r"(?:隐蔽瑕疵|内在质量|潜在缺陷)[^。]{0,24}(?:除外|异议|另行提出|不视为验收|提出)"
@@ -71,7 +77,10 @@ _CONDITION_PREDICATES: dict[str, Any] = {
         "count_events",
     ),
     "ts_deemed_acceptance_double": (
-        (r"视为验收合格|视为认可",),
+        # T1c 同口径收紧：技服卷拟制叠加计数同样锚定验收语义
+        (r"视为验收合格",
+         r"(?:验收|质量|检验|竣工|交付)[^。]{0,16}视为认可"
+         r"|视为认可[^。]{0,20}(?:验收|合格|质量)"),
         (r"隐蔽瑕疵",),
         "count2_absent",
     ),
@@ -285,7 +294,14 @@ def _condition_result(name: str, text: str,
             if hit and _window_absent(idx, pos_word=_m_of(hit)):
                 _m, abs_pos = hit
                 out = _quote_of(abs_pos, _m.group(0))
-                out["reason"] = "正向形态在场且全篇无对象一致的例外/存续安排"
+                # T1c 句内但书扫描（老钱终判 75 卷）：触发论证必须提及句内
+                # 自带但书——「全篇无例外」与句内但书直接相抵=论证不完整
+                _s, _e2, trig_sent = _sentence_at(text, abs_pos)
+                caveat = re.search(r"但[^。]{0,60}(?:除外|不视为|另行提出|可以提出|有权提出)"
+                                   r"|除[^。]{0,30}外", trig_sent)
+                out["reason"] = ("正向形态在场且全篇无对象一致的例外/存续安排"
+                                 + (f"；触发句含句内但书（{caveat.group(0)}），该但书仅限其文义范围"
+                                    "，不构成全篇例外" if caveat else ""))
                 return out
         return None
     if mode == "count2_absent":
