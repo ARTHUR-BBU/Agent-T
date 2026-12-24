@@ -4,6 +4,10 @@
       "file": "gov-procurement-goods-mof-2024.docx",
       "category": "procurement",
       "diffs": {
+        "term": {
+          "was": "未找到",
+          "now": "需关注"
+        },
         "signature": {
           "was": "未找到",
           "now": "需关注"
@@ -23,7 +27,7 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "通过",
         "ip": "通过",
@@ -41,7 +45,11 @@
       "diffs": {
         "term": {
           "was": "通过",
-          "now": "未找到"
+          "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -61,14 +69,14 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "未找到",
         "ip": "通过",
         "jurisdiction": "通过",
         "termination": "通过",
         "unfair_terms": "通过",
-        "governing_law": "需关注",
+        "governing_law": "通过",
         "signature": "需关注"
       },
       "breach_note": "条款基本可接受"
@@ -79,7 +87,11 @@
       "diffs": {
         "term": {
           "was": "通过",
-          "now": "未找到"
+          "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         },
         "subject_matter": {
           "was": "未找到",
@@ -100,14 +112,14 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "未找到",
         "ip": "未找到",
         "jurisdiction": "通过",
         "termination": "通过",
         "unfair_terms": "未找到",
-        "governing_law": "需关注",
+        "governing_law": "通过",
         "signature": "通过"
       },
       "breach_note": "条款基本可接受"
@@ -199,7 +211,12 @@
     {
       "file": "trade-secret-nda-guangdong.docx",
       "category": "nda",
-      "diffs": {},
+      "diffs": {
+        "agreement_term": {
+          "was": "未找到",
+          "now": "通过"
+        }
+      },
       "extra_flips": {},
       "mc_notes": 5,
       "mc_states": {
@@ -213,7 +230,7 @@
         "subject": "通过",
         "confidentiality_scope": "通过",
         "payment": "本类不适用",
-        "agreement_term": "未找到",
+        "agreement_term": "通过",
         "confidentiality_duration": "通过",
         "breach": "通过",
         "unfair_terms": "通过",
@@ -228,7 +245,12 @@
     {
       "file": "business-cooperation-nda-guangdong.docx",
       "category": "nda",
-      "diffs": {},
+      "diffs": {
+        "agreement_term": {
+          "was": "未找到",
+          "now": "通过"
+        }
+      },
       "extra_flips": {},
       "mc_notes": 4,
       "mc_states": {
@@ -241,7 +263,7 @@
         "subject": "通过",
         "confidentiality_scope": "通过",
         "payment": "本类不适用",
-        "agreement_term": "未找到",
+        "agreement_term": "通过",
         "confidentiality_duration": "通过",
         "breach": "通过",
         "unfair_terms": "通过",
@@ -331,12 +353,20 @@
         "governing_law": "需关注",
         "signature": "需关注"
       },
-      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定"
+      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定（语义闸提示：命中呈标题形态，请重点核对）"
     },
     {
       "file": "data-processing-service-2025.docx",
       "category": "procurement",
       "diffs": {
+        "term": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
+        },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
@@ -358,14 +388,14 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "需关注",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "通过",
         "ip": "通过",
         "jurisdiction": "通过",
         "termination": "通过",
         "unfair_terms": "未找到",
-        "governing_law": "需关注",
+        "governing_law": "通过",
         "signature": "通过"
       },
       "breach_note": "条款基本可接受"
@@ -376,13 +406,12 @@
       "diffs": {
         "term": {
           "was": "通过",
-          "now": "未找到"
+          "now": "需关注"
         }
       },
       "extra_flips": {},
-      "mc_notes": 5,
+      "mc_notes": 4,
       "mc_states": {
-        "proc-mc-01": "红线",
         "proc-mc-03": "未找到",
         "proc-mc-04": "未找到",
         "proc-mc-08": "未找到",
@@ -392,7 +421,7 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "通过",
         "ip": "通过",
@@ -410,7 +439,11 @@
       "diffs": {
         "term": {
           "was": "通过",
-          "now": "未找到"
+          "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         },
         "subject_matter": {
           "was": "未找到",
@@ -430,14 +463,14 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "通过",
         "ip": "通过",
         "jurisdiction": "通过",
         "termination": "通过",
         "unfair_terms": "通过",
-        "governing_law": "需关注",
+        "governing_law": "通过",
         "signature": "通过"
       },
       "breach_note": "条款基本可接受"
@@ -446,13 +479,17 @@
       "file": "raw-milk-purchase-2016.docx",
       "category": "procurement",
       "diffs": {
+        "term": {
+          "was": "通过",
+          "now": "需关注"
+        },
         "termination": {
           "was": "未找到",
           "now": "需关注"
         },
-        "term": {
-          "was": "通过",
-          "now": "未找到"
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         },
         "subject_matter": {
           "was": "未找到",
@@ -475,14 +512,14 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "未找到",
         "ip": "未找到",
         "jurisdiction": "通过",
         "termination": "需关注",
         "unfair_terms": "未找到",
-        "governing_law": "需关注",
+        "governing_law": "通过",
         "signature": "通过"
       },
       "breach_note": "条款基本可接受"
@@ -575,7 +612,7 @@
       "diffs": {
         "term": {
           "was": "通过",
-          "now": "未找到"
+          "now": "需关注"
         }
       },
       "extra_flips": {},
@@ -593,7 +630,7 @@
         "subject": "通过",
         "subject_matter": "未找到",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "通过",
         "confidentiality": "通过",
         "ip": "通过",
@@ -609,25 +646,25 @@
       "file": "work-contract-gf-2000.docx",
       "category": "procurement",
       "diffs": {
+        "term": {
+          "was": "通过",
+          "now": "需关注"
+        },
         "termination": {
           "was": "未找到",
           "now": "需关注"
         },
-        "term": {
-          "was": "通过",
-          "now": "未找到"
-        },
         "signature": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
-        },
-        "breach": {
-          "was": "未找到",
-          "now": "需关注"
         }
       },
       "extra_flips": {},
@@ -647,7 +684,7 @@
         "subject": "通过",
         "subject_matter": "通过",
         "payment": "通过",
-        "term": "未找到",
+        "term": "需关注",
         "breach": "需关注",
         "confidentiality": "未找到",
         "ip": "未找到",
@@ -657,7 +694,7 @@
         "governing_law": "需关注",
         "signature": "需关注"
       },
-      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定"
+      "breach_note": "词表未命中违约责任条款特征，但全文检索到违约相关表述，请人工复核赔偿/责任安排是否已有约定（语义闸提示：命中呈标题形态，请重点核对）"
     }
   ],
   "flipped_non_target": 0,
@@ -665,6 +702,12 @@
     [
       "agri-produce-sale-samr-2025.docx",
       "subject_matter",
+      "未找到",
+      "通过"
+    ],
+    [
+      "business-cooperation-nda-guangdong.docx",
+      "agreement_term",
       "未找到",
       "通过"
     ],
@@ -684,12 +727,30 @@
       "construction-work-contract-2017.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
+    ],
+    [
+      "data-processing-service-2025.docx",
+      "governing_law",
+      "需关注",
+      "通过"
     ],
     [
       "data-processing-service-2025.docx",
       "subject_matter",
       "未找到",
+      "通过"
+    ],
+    [
+      "data-processing-service-2025.docx",
+      "term",
+      "未找到",
+      "需关注"
+    ],
+    [
+      "energy-hosting-service-2026.docx",
+      "governing_law",
+      "需关注",
       "通过"
     ],
     [
@@ -702,7 +763,7 @@
       "energy-hosting-service-2026.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
     ],
     [
       "equipment-lease-construction-2000.docx",
@@ -712,6 +773,12 @@
     ],
     [
       "food-procurement-xinjiang-2025.docx",
+      "governing_law",
+      "需关注",
+      "通过"
+    ],
+    [
+      "food-procurement-xinjiang-2025.docx",
       "subject_matter",
       "未找到",
       "通过"
@@ -720,11 +787,17 @@
       "food-procurement-xinjiang-2025.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
     ],
     [
       "gov-procurement-goods-mof-2024.docx",
       "signature",
+      "未找到",
+      "需关注"
+    ],
+    [
+      "gov-procurement-goods-mof-2024.docx",
+      "term",
       "未找到",
       "需关注"
     ],
@@ -738,7 +811,13 @@
       "mandate-contract-samr-2025.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
+    ],
+    [
+      "raw-milk-purchase-2016.docx",
+      "governing_law",
+      "需关注",
+      "通过"
     ],
     [
       "raw-milk-purchase-2016.docx",
@@ -750,7 +829,7 @@
       "raw-milk-purchase-2016.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
     ],
     [
       "raw-milk-purchase-2016.docx",
@@ -760,15 +839,27 @@
     ],
     [
       "school-uniform-procurement-guangzhou.docx",
+      "governing_law",
+      "需关注",
+      "通过"
+    ],
+    [
+      "school-uniform-procurement-guangzhou.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
     ],
     [
       "shanghai-residential-lease-2014.docx",
       "confidentiality",
       null,
       "本类不适用"
+    ],
+    [
+      "trade-secret-nda-guangdong.docx",
+      "agreement_term",
+      "未找到",
+      "通过"
     ],
     [
       "work-contract-gf-2000.docx",
@@ -792,7 +883,7 @@
       "work-contract-gf-2000.docx",
       "term",
       "通过",
-      "未找到"
+      "需关注"
     ],
     [
       "work-contract-gf-2000.docx",
