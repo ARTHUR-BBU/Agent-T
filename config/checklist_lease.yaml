@@ -581,11 +581,12 @@ missing_clauses:
     # docs/mc-recheck-lexicon-draft.md 同源）
     existence_fallback:
       keywords:
-        - 交割单
         - 物品交接清单
         - 水表底数
         - 电表底数
         - 设施清单
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 交割单
   - id: lease-mc-04
     segment: D
     name: 押金返还时限与逾期责任
@@ -633,8 +634,9 @@ missing_clauses:
       keywords:
         - 隐蔽瑕疵
         - 空气质量
-        - 甲醛
         - 装修污染
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 甲醛
   - id: lease-mc-07
     segment: B
     name: 实际居住人上限与禁止隔断群租
@@ -648,11 +650,12 @@ missing_clauses:
     existence_fallback:
       keywords:
         - 不得隔断
-        - 隔断房
         - 隔断出租
-        - 群租
         - 实际居住人
         - 人均使用面积
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 隔断房
+        - 群租
   - id: lease-mc-08
     segment: E
     name: 买卖不破租赁与一房数租顺位
@@ -714,8 +717,9 @@ missing_clauses:
     existence_fallback:
       keywords:
         - 书面通知
-        - 送达
         - 通知地址
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 送达
   - id: lease-mc-12
     segment: D
     name: 户口学籍占用条款（住宅且有落户入学需求时）
@@ -729,7 +733,8 @@ missing_clauses:
     # docs/mc-recheck-lexicon-draft.md 同源）
     existence_fallback:
       keywords:
+        - 学位占用
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
         - 户口
         - 学籍
         - 落户
-        - 学位占用

@@ -505,6 +505,7 @@ missing_clauses:
     existence_fallback:
       keywords:
         - 书面通知
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
         - 送达
   - id: nda-mc-10
     segment: A
@@ -520,6 +521,7 @@ missing_clauses:
     existence_fallback:
       keywords:
         - 各自代表
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
         - 关联方
         - 雇员
         - 顾问

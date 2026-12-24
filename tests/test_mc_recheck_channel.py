@@ -251,3 +251,50 @@ def test_omission_direction_routes_into_mc_channel():
 def test_regular_false_positive_routing_unchanged():
     trig = trigger_item_ids(_objection("payment", direction="false_positive"))
     assert trig == ["payment"]
+
+
+# 探针 14/15（老钦定全量清扫令 2026-12-24）：短同位词 bare 档裸收——
+# 夹具=真实入仓词表（load_checklist），非合成形态（#221 判例纪律）
+def _real_mc_cfg(cat: str) -> dict:
+    from app.services.checklist import load_checklist
+    return load_checklist(cat)
+
+
+def test_probe14_bare_zhibaojin_real_lexicon():
+    """探针 A 修复：裸质保金形态（3 字同位词 bare 档）→ 半档纠回。"""
+    cfg = _real_mc_cfg("procurement")
+    spec = next(s for s in cfg["missing_clauses"] if s["id"] == "proc-mc-03")
+    assert spec["existence_fallback"]["bare"] == ["质保金"]
+    out, _ = apply_recheck(
+        items=_items(("proc-mc-03", "未找到")),
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        text="第七条 设置质保金，具体另行约定。",
+        configuration=cfg)
+    assert out[0]["status"] == "需关注", "bare 同位词裸收必须纠回（老钱签认待遇）"
+    assert "同位裸收" in out[0].get("recheck_basis", ""), "命中证据必须回写"
+
+
+def test_probe15_bare_hukou_alternative_target():
+    """探针 A2 补靶：另一品类短同位词（户口 2 字）→ 防只修质保金的假修复。"""
+    cfg = _real_mc_cfg("lease")
+    spec = next(s for s in cfg["missing_clauses"] if s["id"] == "lease-mc-12")
+    assert set(spec["existence_fallback"]["bare"]) == {"户口", "学籍", "落户"}
+    out, _ = apply_recheck(
+        items=_items(("lease-mc-12", "未找到")),
+        trigger_item_ids=trigger_item_ids(_objection("lease-mc-12")),
+        text="第八条 户口：乙方迁出时间另行协商。",
+        configuration=cfg)
+    assert out[0]["status"] == "需关注", "户口 bare 裸收必须纠回"
+    assert "同位裸收" in out[0].get("recheck_basis", "")
+
+
+def test_probe16_bare_miss_keeps_honest():
+    """bare 词表在场但全不命中 → 主通道不通过留痕（不纠回）。"""
+    cfg = _real_mc_cfg("procurement")
+    out, _ = apply_recheck(
+        items=_items(("proc-mc-03", "未找到")),
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        text="第九条 尾款保障：验收合格后支付尾款。",
+        configuration=cfg)
+    assert out[0]["status"] == "未找到"
+    assert "复核不通过" in out[0].get("recheck_basis", "")

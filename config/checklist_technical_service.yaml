@@ -600,10 +600,11 @@ missing_clauses:
     # docs/mc-recheck-lexicon-draft.md 同源）
     existence_fallback:
       keywords:
-        - 转委托
         - 第三方履行
         - "分包+转委托"
         - "连带责任+转委托"
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 转委托
   - id: ts-mc-06
     segment: B
     name: 数据安全措施与事件通知时限
@@ -617,9 +618,10 @@ missing_clauses:
     existence_fallback:
       keywords:
         - 数据安全
-        - 等保
         - 事件通知
         - 安全事件
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 等保
   - id: ts-mc-07
     segment: B
     name: 服务水平（SLA）量化与超时违约金
@@ -633,10 +635,11 @@ missing_clauses:
     existence_fallback:
       keywords:
         - 服务水平
-        - SLA
-        - 可用率
         - 响应时限
         - 超时违约金
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - SLA
+        - 可用率
   - id: ts-mc-08
     segment: C
     name: 付款与履约进度挂钩+质保金
@@ -651,6 +654,7 @@ missing_clauses:
       keywords:
         - 里程碑付款
         - 按进度付款
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
         - 质保金
   - id: ts-mc-09
     segment: A
@@ -664,10 +668,11 @@ missing_clauses:
     # docs/mc-recheck-lexicon-draft.md 同源）
     existence_fallback:
       keywords:
-        - 等保
         - 保密协议
         - 安全培训
         - 人员资质
+      bare:  # 老钱标记同位词：裸收待遇豁免字数纪律（2026-12-24 裁决：命中待遇由证据能力决定，分类跟法理分类不跟字数启发）
+        - 等保
   - id: ts-mc-10
     segment: D
     name: 不可抗力与政策变化调整机制
