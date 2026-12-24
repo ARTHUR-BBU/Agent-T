@@ -298,3 +298,28 @@ def test_probe16_bare_miss_keeps_honest():
         configuration=cfg)
     assert out[0]["status"] == "未找到"
     assert "复核不通过" in out[0].get("recheck_basis", "")
+
+
+# 探针 17（#222 codex P2 修复）：bare 校验独立于 keywords 分支——
+# bare-only 配置的非法成员/禁收词必须在加载期全量过检
+def test_bare_only_config_fully_validated():
+    from app.services.checklist import _missing_clause_problems
+    # bare-only + 非字符串成员 → 拒
+    bad1 = [{"id": "lease-mc-12", "segment": "D", "name": "户口学籍", "severity": "需关注",
+             "keywords": ["学位占用"], "existence_fallback": {"bare": [123]}}]
+    p1 = _missing_clause_problems("lease", bad1)
+    assert p1 and "非字符串" in p1[0], p1
+    # bare-only + 空串成员 → 拒
+    bad2 = [{"id": "lease-mc-12", "segment": "D", "name": "户口学籍", "severity": "需关注",
+             "keywords": ["学位占用"], "existence_fallback": {"bare": ["户口", ""]}}]
+    p2 = _missing_clause_problems("lease", bad2)
+    assert p2 and "非字符串" in p2[0], p2
+    # bare-only + 禁收词（定金前缀）→ 拒
+    bad3 = [{"id": "lease-mc-12", "segment": "D", "name": "户口学籍", "severity": "需关注",
+             "keywords": ["学位占用"], "existence_fallback": {"bare": ["定金担保"]}}]
+    p3 = _missing_clause_problems("lease", bad3)
+    assert p3 and "禁收词" in p3[0], p3
+    # bare-only + 全合法 → 过
+    ok = [{"id": "lease-mc-12", "segment": "D", "name": "户口学籍", "severity": "需关注",
+           "keywords": ["学位占用"], "existence_fallback": {"bare": ["户口", "学籍", "落户"]}}]
+    assert _missing_clause_problems("lease", ok) == []

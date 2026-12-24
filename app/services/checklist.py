@@ -666,27 +666,30 @@ def _missing_clause_problems(category: str, specs: Any, rule_ids: Optional[set[s
                 problems.append(f"{category}/{mc_id}: existence_fallback 必须为对象（keywords）")
             else:
                 fb_kws = mc_fb.get("keywords")
-                has_bare = isinstance(mc_fb.get("bare"), list) and bool(mc_fb.get("bare"))
+                # bare 档校验独立于 keywords 分支（#222 codex P2 修复：bare
+                # 单词表也必须全量过检——此前嵌在 keywords 非空分支下，
+                # bare-only 配置的非法成员/禁收词全部漏检）。老钦定 2026-12-24：
+                # 法理分类标记的同位词清单（签认裸收待遇，豁免字数纪律——
+                # 证据能力与字数无关）。
+                bare_kws = mc_fb.get("bare")
+                if bare_kws is not None:
+                    if not isinstance(bare_kws, list) or not bare_kws:
+                        problems.append(
+                            f"{category}/{mc_id}: existence_fallback.bare 必须为非空数组（老钱标记同位词）")
+                    else:
+                        for bw in bare_kws:
+                            if not isinstance(bw, str) or not bw.strip():
+                                problems.append(
+                                    f"{category}/{mc_id}: existence_fallback.bare 含空/非字符串成员: {bw!r}")
+                            elif isinstance(bw, str) and _mc_hit_forbidden(bw.strip()):
+                                problems.append(
+                                    f"{category}/{mc_id}: existence_fallback.bare 含禁收词（定金前缀/保证金裸词，老钱红线）: {bw!r}")
+                has_bare = isinstance(bare_kws, list) and bool(bare_kws)
                 if not isinstance(fb_kws, list) or not fb_kws:
                     # bare 档单词表合法（老钱标记同位词裸收，2026-12-24）
                     if not has_bare:
                         problems.append(f"{category}/{mc_id}: existence_fallback.keywords 必须为非空数组（或配 bare 同位词清单）")
                 else:
-                    # bare 档（老钦定 2026-12-24）：法理分类标记的同位词清单
-                    # （签认裸收待遇，豁免字数纪律——证据能力与字数无关）。
-                    bare_kws = mc_fb.get("bare")
-                    if bare_kws is not None:
-                        if not isinstance(bare_kws, list) or not bare_kws:
-                            problems.append(
-                                f"{category}/{mc_id}: existence_fallback.bare 必须为非空数组（老钱标记同位词）")
-                        else:
-                            for bw in bare_kws:
-                                if not isinstance(bw, str) or not bw.strip():
-                                    problems.append(
-                                        f"{category}/{mc_id}: existence_fallback.bare 含空/非字符串成员: {bw!r}")
-                                elif isinstance(bw, str) and _mc_hit_forbidden(bw.strip()):
-                                    problems.append(
-                                        f"{category}/{mc_id}: existence_fallback.bare 含禁收词（定金前缀/保证金裸词，老钱红线）: {bw!r}")
                     # 长度纪律对齐 _keyword_hit 主辅双轨语义（只对 keywords 里
                     # 无分类标记的工程词生效——bare 清单词=老钱标记同位词豁免；
                     # <4 字裸词须与 ≥4 字主短语同表（辅轨共现），纯短词表=拒）
