@@ -2804,12 +2804,6 @@
     "category_na": false
    },
    {
-    "id": "proc-mc-01",
-    "status": "红线",
-    "blank_flag": false,
-    "category_na": false
-   },
-   {
     "id": "proc-mc-03",
     "status": "未找到",
     "blank_flag": false,
