@@ -5,9 +5,17 @@ on:
     branches: [main]
   pull_request:
 
+# CI 加速批第一刀（测试线复盘 #215 三连推白烧两轮）：同分支连续推码自动
+# 取消陈旧 run 只跑最新——取消的 run 对 required check 语义=中性（新 run
+# 接棒出终态），不削弱三件套强制
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   lint:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,6 +36,7 @@ jobs:
 
   pytest:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -56,8 +65,26 @@ jobs:
           GROK_API_KEY: ""
           PRECHECK_LIVE: ""
         run: python -m pytest -q --ignore=tests/test_precheck_corpus.py
-      # F-12 施工批1：17 份真实合同回归进 required 门禁（外审验收整改卡②）——
-      # 零回退红线只有非零退出码才能拦坏提交（回归报告是证据，不是门禁）；
-      # 明细写 $RUNNER_TEMP 防测试运行污染受版本控制的工作树
+      # F-12 施工批1：17 份真实合同回归迁独立 job（2026-12-24 sprint 整改令①）：
+      # docs/** 纯文档变更跳过重道门禁（文档零行为面，26 分钟纯烧钟）；
+      # skipped required check 按GitHub 语义视为通过。行为面（app/config/tools）
+      # 变更照跑零容忍。主 pytest job 仍全量跑（文档 PR 也过测试防意外）。
+  regression-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    # 重道门禁 paths-filter（测试线整改令①）：纯文档 PR 跳过；其余全跑
+    # docs 前缀分支=纯文档 PR（团队命名约定 docs-*）——重道门禁跳过；
+    # push 到 main 照跑（兜住直接改 docs 的 main 提交，虽然 main 受保护）
+    if: github.event_name == 'push' || !startsWith(github.head_ref, 'docs')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: 安装依赖
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements-lock.txt
       - name: 17 份真实合同回归门禁（零回退红线）
         run: python -X utf8 tools/m65/regression_batch1.py --out "$RUNNER_TEMP/batch1-regression.json"
