@@ -85,16 +85,16 @@
       "file": "food-procurement-xinjiang-2025.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
+          "now": "通过"
+        },
+        "subject_matter": {
+          "was": "未找到",
           "now": "通过"
         }
       },
@@ -316,11 +316,11 @@
       "file": "cement-sale-gf-2008.docx",
       "category": "procurement",
       "diffs": {
-        "breach": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         },
-        "signature": {
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -359,16 +359,16 @@
       "file": "data-processing-service-2025.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "未找到",
           "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
+          "now": "通过"
+        },
+        "subject_matter": {
+          "was": "未找到",
           "now": "通过"
         }
       },
@@ -410,9 +410,8 @@
         }
       },
       "extra_flips": {},
-      "mc_notes": 5,
+      "mc_notes": 4,
       "mc_states": {
-        "proc-mc-01": "红线",
         "proc-mc-03": "未找到",
         "proc-mc-04": "未找到",
         "proc-mc-08": "未找到",
@@ -438,16 +437,16 @@
       "file": "energy-hosting-service-2026.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
+          "now": "通过"
+        },
+        "subject_matter": {
+          "was": "未找到",
           "now": "通过"
         }
       },
@@ -480,10 +479,6 @@
       "file": "raw-milk-purchase-2016.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
@@ -494,6 +489,10 @@
         },
         "governing_law": {
           "was": "需关注",
+          "now": "通过"
+        },
+        "subject_matter": {
+          "was": "未找到",
           "now": "通过"
         }
       },
@@ -647,16 +646,8 @@
       "file": "work-contract-gf-2000.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
-          "now": "需关注"
-        },
-        "breach": {
-          "was": "未找到",
           "now": "需关注"
         },
         "termination": {
@@ -666,6 +657,14 @@
         "signature": {
           "was": "未找到",
           "now": "需关注"
+        },
+        "breach": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
