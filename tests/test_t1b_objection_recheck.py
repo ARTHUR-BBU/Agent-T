@@ -271,7 +271,12 @@ def test_trigger_ids_only_routes_item_id():
             {"item_id": "a", "direction": "false_positive", "accepted": True},
         ],
     }
-    assert trigger_item_ids(out) == ["a", "b"]
+    # omission 只对 mc 归属路由（#227 dot/bbu P1：regular omission 兜底词
+    # 二次背书防线）——b 需 mc 身份才路由
+    cfg = {"missing_clauses": [{"id": "b"}]}
+    assert trigger_item_ids(out, configuration=cfg) == ["a", "b"]
+    # regular omission（无 mc 归属）不路由
+    assert trigger_item_ids(out) == ["a"]
     assert trigger_item_ids(None) == []
     assert trigger_item_ids({"objections": []}) == []
 
