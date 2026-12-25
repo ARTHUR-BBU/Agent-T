@@ -43,13 +43,13 @@
       "file": "school-uniform-procurement-guangzhou.docx",
       "category": "procurement",
       "diffs": {
-        "governing_law": {
-          "was": "需关注",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -85,13 +85,13 @@
       "file": "food-procurement-xinjiang-2025.docx",
       "category": "procurement",
       "diffs": {
-        "governing_law": {
-          "was": "需关注",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         },
         "subject_matter": {
           "was": "未找到",
@@ -359,13 +359,13 @@
       "file": "data-processing-service-2025.docx",
       "category": "procurement",
       "diffs": {
-        "governing_law": {
-          "was": "需关注",
-          "now": "通过"
-        },
         "term": {
           "was": "未找到",
           "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         },
         "subject_matter": {
           "was": "未找到",
@@ -437,13 +437,13 @@
       "file": "energy-hosting-service-2026.docx",
       "category": "procurement",
       "diffs": {
-        "governing_law": {
-          "was": "需关注",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         },
         "subject_matter": {
           "was": "未找到",
@@ -479,16 +479,16 @@
       "file": "raw-milk-purchase-2016.docx",
       "category": "procurement",
       "diffs": {
+        "term": {
+          "was": "通过",
+          "now": "需关注"
+        },
         "governing_law": {
           "was": "需关注",
           "now": "通过"
         },
         "termination": {
           "was": "未找到",
-          "now": "需关注"
-        },
-        "term": {
-          "was": "通过",
           "now": "需关注"
         },
         "subject_matter": {
@@ -650,7 +650,7 @@
           "was": "未找到",
           "now": "需关注"
         },
-        "termination": {
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         },
@@ -658,7 +658,7 @@
           "was": "通过",
           "now": "需关注"
         },
-        "breach": {
+        "termination": {
           "was": "未找到",
           "now": "需关注"
         },

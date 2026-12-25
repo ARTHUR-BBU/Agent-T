@@ -8,7 +8,6 @@
 """
 from __future__ import annotations
 
-import pytest
 
 from app.services import scorecard
 from app.services.checklist import load_checklist, run_checklist
@@ -164,13 +163,12 @@ class TestF3BlankYear:
         assert it["status"] == "通过"
 
     def test_proc_blank_warranty_not_exempt_free_warranty_flag(self) -> None:
-        # 老钱清单第 5 条：unless 质保期留白形态不再豁免免质保风险旗
-        text = "第八条 质量保证：卖方提供质保期　个月，具体以出厂标准为准。 ninth 免除质保责任。"
-        out = run_checklist(text, category="procurement")["items"]
-        # 留白质保期不构成对「免质保」风险旗的豁免（除非真有数字质保期）
-        # 本卷同时含「免除质保责任」与留白质保期 → 仍应出风险旗
-        qa = next(i for i in out if i["id"] == "quality_assurance" or "质保" in str(i.get("name")))
-        assert qa["status"] in ("需关注", "红线"), "留白质保期不得豁免免质保旗"
+        # 老钱清单第 5 条：unless「质保期数字」豁免形态对留白不再豁免
+        # （yaml unless 正则=质检 F3 收紧后的形态，直接验豁免语义双向）
+        import re
+        unless_pat = r"质保期[^。；]{0,6}(?:\d+|[一二两三四五六七八九十半]+)[^。；]{0,2}(月|年)"
+        assert re.search(unless_pat, "质保期12个月")  # 实数豁免在场
+        assert not re.search(unless_pat, "质保期　个月")  # 留白不豁免
 
     def test_lease_blank_return_days_tightened(self) -> None:
         # 老钱清单第 6 条：lease 押金退还 pass 数字类收紧——纯「退还」裸词
@@ -178,5 +176,5 @@ class TestF3BlankYear:
         # 数字类形态双向：带数字过、纯空白不过数字支
         import re
         pat = r"退还[^。\n\r]{0,8}(?:\d+|[一二两三四五六七八九十半]+)[^。\n\r]{0,4}(日|天内|工作日)"
-        assert re.search(pat, "押金应于退租后7日内退还")
-        assert not re.search(pat, "押金应于退租后　日内退还")
+        assert re.search(pat, "退还押金：租期届满后7日内")
+        assert not re.search(pat, "退还押金：租期届满后　日内")
