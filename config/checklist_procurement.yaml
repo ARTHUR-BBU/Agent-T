@@ -168,7 +168,7 @@ items:
             - "质保责任.{0,8}免除|不承担质保|无质保义务"
           unless:
             - "质保金"
-            - "质保期[^。；；]{0,6}(?:\\d+|[一二两三四五六七八九十半]+)[^。；]{0,2}(月|年)"
+            - "质保期[^。；]{0,6}(?:\\d+|[一二两三四五六七八九十半壹贰叁肆伍陆柒捌玖拾]+)[^。；]{0,2}(月|年)"
           note: 约定免质保或不设质保，未见质保留存安排
           class: heuristic
         - any_of:
@@ -551,8 +551,7 @@ missing_clauses:
     segment: B
     name: 验收程序与时限（含异议期+"视为验收合格"排除）
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [验收程序, 验收时限, 验收办法, 异议期]
     harm: 一刀切拟制+无隐蔽瑕疵例外=买方异议权被拟制剥夺；格式文本默认拟制且无但书触红线
     law_ref: 民法典第620-621条
@@ -577,8 +576,7 @@ missing_clauses:
     segment: C
     name: 付款与验收挂钩（先验收后付款）
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "none"
+    score_weight: "none"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [验收合格后支付, 验收后付款, 先验收后付款, 验收合格后]
     harm: 质量争议时买方无暂停付款依据
     law_ref: 民法典第626-628条
@@ -595,8 +593,7 @@ missing_clauses:
     segment: C
     name: 质保金留存（比例+返还时限+逾期责任）
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [质保金+比例, 质保金+返还, 质保金+预留]
     harm: 质保期问题无可扣划担保，只写"质保金"无比例与返还时限同属空转
     law_ref: 《保障中小企业款项支付条例》第9-11条
@@ -614,8 +611,7 @@ missing_clauses:
     segment: C
     name: 发票开具义务（类型/税率/时点）
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [增值税专用发票, 开具发票, 发票类型]
     harm: 无法入账抵扣，"无合规发票可拒付"无落点
     law_ref: 《发票管理办法》第18-19条
@@ -634,8 +630,7 @@ missing_clauses:
     segment: E
     name: 知识产权归属与授权范围（含软件许可期限）
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [知识产权归属, 归甲方所有, 授权范围, 许可期限]
     harm: 定制成果归属不明、授权到期停用
     law_ref: 民法典第847、861条
@@ -652,8 +647,7 @@ missing_clauses:
     segment: E
     name: 履约担保对等
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [履约保证金, 履约担保, 反担保]
     harm: 单向担保+垫资无对价保障
     law_ref: 民法典第527-528条
@@ -670,8 +664,7 @@ missing_clauses:
     segment: D
     name: 不可抗力与政策/预算调整
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [政策变化, 预算调整, 计划取消, 不可抗力]
     harm: 政策变化、预算取消时清算退出无据（政采高发）
     law_ref: 民法典第180、533、563条
@@ -687,8 +680,7 @@ missing_clauses:
     segment: D
     name: 违约金上限与双向对等
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [违约金上限, 双方违约+违约责任, 双方违约+赔偿责任]  # 「双方违约」须与违约金/责任词同段共现（老钱终签建议：防别处字样误判已写）
     harm: 违约责任单向化、单边无上限（实测：食材采购第十四条全单向）；一方零责任结构建议升红线
     law_ref: 民法典第585条
@@ -707,8 +699,7 @@ missing_clauses:
     segment: E
     name: 转包分包限制与责任传导
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "none"
+    score_weight: "none"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [不得转包, 转包分包, 转包, 分包]
     harm: 质量责任链条断裂
     law_ref: 政府采购法第48条；建筑法第28-29条
@@ -729,8 +720,7 @@ missing_clauses:
     segment: G
     name: 通知送达与收款账户变更防错
     severity: 需关注
-    score_weight:  # 老钱归属表终签 2026-12-23 逐条档位照录（judging2/missing_clauses_归属表终签.md；0.6 重档/0.4 轻档；none=注记不进扣分；配置 diff 送老钱复核后进沙箱）
-    score_weight: "0.4"
+    score_weight: "0.4"  # 归属表终签逐条档位照录（2026-12-23 老钱签认；none=注记不进扣分；复核回执 2026-12-25 零错漏）
     keywords: [送达地址, 书面通知, 收款账户]
     harm: 冒用账户变更诈骗多发，通知与付款安全双双无据
     law_ref: 惯例条款

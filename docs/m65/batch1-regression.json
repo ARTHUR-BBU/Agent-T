@@ -4,11 +4,11 @@
       "file": "gov-procurement-goods-mof-2024.docx",
       "category": "procurement",
       "diffs": {
-        "signature": {
+        "term": {
           "was": "未找到",
           "now": "需关注"
         },
-        "term": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -316,11 +316,11 @@
       "file": "cement-sale-gf-2008.docx",
       "category": "procurement",
       "diffs": {
-        "signature": {
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         },
-        "breach": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -479,6 +479,10 @@
       "file": "raw-milk-purchase-2016.docx",
       "category": "procurement",
       "diffs": {
+        "termination": {
+          "was": "未找到",
+          "now": "需关注"
+        },
         "term": {
           "was": "通过",
           "now": "需关注"
@@ -486,10 +490,6 @@
         "governing_law": {
           "was": "需关注",
           "now": "通过"
-        },
-        "termination": {
-          "was": "未找到",
-          "now": "需关注"
         },
         "subject_matter": {
           "was": "未找到",
@@ -646,11 +646,7 @@
       "file": "work-contract-gf-2000.docx",
       "category": "procurement",
       "diffs": {
-        "signature": {
-          "was": "未找到",
-          "now": "需关注"
-        },
-        "breach": {
+        "termination": {
           "was": "未找到",
           "now": "需关注"
         },
@@ -658,7 +654,11 @@
           "was": "通过",
           "now": "需关注"
         },
-        "termination": {
+        "breach": {
+          "was": "未找到",
+          "now": "需关注"
+        },
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         },
