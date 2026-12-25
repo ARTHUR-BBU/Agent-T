@@ -388,10 +388,13 @@ def node_objection(state: ReviewState) -> ReviewState:
     # 失败软降级：复核故障不影响异议层主链产物。
     items_out = state.get("items") or []
     scorecard_out = state.get("scorecard") or {}
-    trigger_ids = objection_recheck.trigger_item_ids(out)
+    snapshot = state.get("rule_snapshot")
+    configuration = snapshot.configuration() if snapshot else None
+    # T1b（#227 dot/bbu P1 收敛）：路由层带 configuration 归属白名单——
+    # omission 只扩 mc 条目（regular 兜底词二次背书防线）
+    trigger_ids = objection_recheck.trigger_item_ids(out, configuration=configuration)
     if trigger_ids:
         try:
-            snapshot = state.get("rule_snapshot")
             items_out, scorecard_out = objection_recheck.apply_recheck(
                 items=items_out,
                 trigger_item_ids=trigger_ids,
