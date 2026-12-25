@@ -188,15 +188,25 @@ class TestGoverningLawCitationEquivalence:
 # ============================================================
 
 class TestNdaAgreementTermAnchored:
-    def test_business_nda_sentence_passes(self) -> None:
-        """商务合作 NDA 第五条原文逐字（保密期限起止锚定）→ 通过。"""
+    # 【F3 终态覆盖 T1a（老钱 2026-12-25 签认：留白≠已约定）】两卷原文的
+    # 「后　　年止」本就是空格留白——T1a 时的「→ 通过」断言建立在宽松
+    # 正则的留白放行上，F3 显式数字类修复后正确落需关注（人工补全）
+    def test_business_nda_sentence_blank_now_attention(self) -> None:
+        """商务合作 NDA 第五条原文逐字（保密期限起止锚定+年数留白）→ 需关注。"""
         text = "本协议的保密期限，为本协议签订之日起至双方终止谈判或合作后    年止。"
         it = _item(text, "nda", "agreement_term")
-        assert it["status"] == "通过"
+        assert it["status"] == "需关注"
+        assert "留白" in it["note"]
 
-    def test_trade_secret_nda_sentence_passes(self) -> None:
-        """trade-secret NDA 原文逐字（解除/终止劳动关系后＿年止）→ 通过。"""
+    def test_trade_secret_nda_sentence_blank_now_attention(self) -> None:
+        """trade-secret NDA 原文逐字（解除/终止劳动关系后＿年止留白）→ 需关注。"""
         text = "本协议的有效期为本协议签订之日起至双方解除或者终止劳动关系后   年止"
+        it = _item(text, "nda", "agreement_term")
+        assert it["status"] == "需关注"
+
+    def test_nda_anchored_with_explicit_number_still_passes(self) -> None:
+        """显式数字形态仍判通过（F3 数字类正例，防一刀切误伤）。"""
+        text = "本协议的保密期限，为本协议签订之日起至双方终止谈判或合作后三年止。"
         it = _item(text, "nda", "agreement_term")
         assert it["status"] == "通过"
 
@@ -237,9 +247,10 @@ class TestRealCorpusStatuses:
         ("raw-milk-purchase-2016", "procurement", "governing_law", "通过"),
         # 承揽卷无具体法律援引（老钱总评「补适用法律」）→ 维持需关注
         ("work-contract-gf-2000", "procurement", "governing_law", "需关注"),
-        # NDA 起止锚定式（NDA 卷点名 + trade-secret 同写法）
-        ("business-cooperation-nda-guangdong", "nda", "agreement_term", "通过"),
-        ("trade-secret-nda-guangdong", "nda", "agreement_term", "通过"),
+        # NDA 起止锚定式——F3 终态覆盖 T1a（老钱 2026-12-25：留白≠已约定，
+        # 两卷原文「后　年止」即留白，正确落需关注）
+        ("business-cooperation-nda-guangdong", "nda", "agreement_term", "需关注"),
+        ("trade-secret-nda-guangdong", "nda", "agreement_term", "需关注"),
     ]
 
     @pytest.mark.parametrize("fixture,category,item_id,expected", CASES)

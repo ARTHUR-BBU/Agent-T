@@ -87,8 +87,12 @@ AUTHORIZED_FLIPS = frozenset({
     ("energy-hosting-service-2026.docx", "governing_law", "需关注", "通过"),
     ("raw-milk-purchase-2016.docx", "governing_law", "需关注", "通过"),
     ("data-processing-service-2025.docx", "governing_law", "需关注", "通过"),
-    ("trade-secret-nda-guangdong.docx", "agreement_term", "未找到", "通过"),
-    ("business-cooperation-nda-guangdong.docx", "agreement_term", "未找到", "通过"),
+    # F3 留白≠已约定（老钱 2026-12-25 签认，终态覆盖 T1a 授权）：两 NDA 卷
+    # 期限原文即「后   年止」空格留白（trade-secret=解除或者终止劳动关系后、
+    # business=终止谈判或合作后）——T1a 宽松正则判通过属留白放行缺陷面；
+    # F3 显式数字类修复后正确落需关注（期限在场+年数留白，人工补全）
+    ("trade-secret-nda-guangdong.docx", "agreement_term", "未找到", "需关注"),
+    ("business-cooperation-nda-guangdong.docx", "agreement_term", "未找到", "需关注"),
     # A3 标的语义域词表落地（docs/spec-a3-subject-matter-lexicon.md）：
     # 11 词 pass 扩展的 6 份授权翻转（预估 4 份、实跑 6 份——多出 2 份已
     # 逐字验尸：raw-milk 命中质量标准条款本体；data-processing 命中变更

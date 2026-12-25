@@ -67,7 +67,8 @@ from app.services.checklist import (
     _eval_item,
     _existence_fallback_evidence,
 )
-from app.services.missing_clauses import _bare_hit, _keyword_hit, _mc_hit_forbidden
+from app.services.missing_clauses import (_bare_hit, _keyword_hit,
+                                          _mc_hit_forbidden, _negation_excluded)
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,10 @@ def _recheck_one(
             ev_b = _bare_hit(text, [str(w) for w in bare])
             if ev_b is not None:
                 kw = str(ev_b.get("keyword") or "")
+                if _negation_excluded(text, int(ev_b["start"])):
+                    return False, (f"主通道命中被否定守卫拦截：命中词「{kw}」紧邻"
+                                   "否定前缀=明确排除不构成在场证据（老钱 F2/F4 口径，"
+                                   "误纠即把明示弃权写成在场）")
                 if _mc_hit_forbidden(kw):
                     return False, (f"主通道命中被禁令拦截：命中词「{kw}」含定金前缀"
                                    "或保证金裸词（老钱红线，词表扩容自动生效）")
@@ -167,6 +172,10 @@ def _recheck_one(
             ev = _keyword_hit(text, kws)
             if ev is not None:
                 kw = str(ev.get("keyword") or "")
+                if _negation_excluded(text, int(ev["start"])):
+                    return False, (f"主通道命中被否定守卫拦截：命中词「{kw}」紧邻"
+                                   "否定前缀=明确排除不构成在场证据（老钱 F2/F4 口径，"
+                                   "误纠即把明示弃权写成在场）")
                 if _mc_hit_forbidden(kw):
                     return False, (f"主通道命中被禁令拦截：命中词「{kw}」含定金前缀"
                                    "或保证金裸词（老钱红线，词表扩容自动生效）")
@@ -287,6 +296,25 @@ def apply_recheck(
     return items, scorecard_out
 
 
+
+def _mc_deduction_rate(item: dict[str, Any], status: str) -> float:
+    """条目扣分费率（F5 回补上限与 ledger 共用）：与 scorecard.segment_floor
+    分流口径同源——mc 条目按归属表逐条 coef（切闸只作用未找到态：需关注
+    维持现行轻费率），其余走通用费率。通过/其他档位=0。"""
+    if status == "需关注":
+        return 0.4
+    if status == "未找到":
+        if item.get("tag_source") == "missing_clause":
+            sw = item.get("score_weight")
+            if sw not in (None, "none"):
+                try:
+                    return float(sw)
+                except (TypeError, ValueError):
+                    pass
+        return 0.6
+    return 0.0
+
+
 def _rescore_after_recheck(
     sc: Any,
     items: list[dict[str, Any]],
@@ -341,17 +369,67 @@ def _rescore_after_recheck(
             if weight > 0:
                 statuses_orig: list[str] = []
                 statuses_now: list[str] = []
+                mc_orig: list[tuple[str, float]] = []
+                mc_now: list[tuple[str, float]] = []
                 for it in scoring_pool:
                     if str(it.get("segment") or "") != key:
                         continue
                     st_now = str(it.get("status") or "")
+                    st_orig = str(it.get("recheck_original_status") or st_now)
+                    if it.get("tag_source") == "missing_clause":
+                        # mc 分流（T2 归属表逐条档位，与 postprocess 同口径）
+                        coef = _mc_deduction_rate(it, "未找到") if it.get("score_weight") not in (None, "none") else None
+                        coef = coef if coef is not None else 0.6
+                        mc_now.append((st_now, coef))
+                        mc_orig.append((st_orig, coef))
+                        continue
                     statuses_now.append(st_now)
-                    statuses_orig.append(str(it.get("recheck_original_status") or st_now))
+                    statuses_orig.append(st_orig)
                 # 地板算术与 postprocess 同源：scorecard.segment_floor 唯一实现
-                floor_old = scorecard.segment_floor(weight, statuses_orig)
-                floor_new = scorecard.segment_floor(weight, statuses_now)
+                # （带 mc 逐条档位+段内 60% 封顶）
+                floor_old = scorecard.segment_floor(weight, statuses_orig, mc_orig or None)
+                floor_new = scorecard.segment_floor(weight, statuses_now, mc_now or None)
                 old_score = int(s.get("score") or 0)
-                s["score"] = old_score if old_score < floor_old else floor_new
+                if old_score < floor_old:
+                    s["score"] = old_score  # 地板从未实际压分：模型原始分上界
+                else:
+                    # F5 老钱方案 b（2026-12-25 签认）：回补=不当得利返还，
+                    # 上限=min(整段重算地板, 旧分+本次释放费率)——原判不可复原
+                    # 时不得当满分恢复；虚增比误扣更伤基准可信度
+                    released = 0.0
+                    released_names: list[str] = []
+                    for it, old_st in downgraded:
+                        if str(it.get("segment") or "") != key:
+                            continue
+                        rate = max(
+                            0.0,
+                            _mc_deduction_rate(it, old_st)
+                            - _mc_deduction_rate(it, str(it.get("status") or "")),
+                        )
+                        released += rate * weight
+                        released_names.append(str(it.get("name") or it.get("id")))
+                    new_score = int(round(min(float(floor_new), old_score + released)))
+                    capped_by_f5 = new_score < floor_new
+                    s["score"] = new_score
+                    # 留痕四元组（old_score/释放条目/费率/上限取值结果）——
+                    # 回补是用户可感知变动，不许静默（老钱落码附一条）
+                    sc.setdefault("rescore_ledger", []).append({
+                        "segment": key,
+                        "old_score": old_score,
+                        "released_items": released_names,
+                        "released_rate": round(released, 4),
+                        "floor_new": floor_new,
+                        "applied": new_score,
+                        "cap_source": "F5 有据上限" if capped_by_f5 else "整段重算",
+                    })
+                    # 异议回复可见：降档条目 note 追加评分联动一行
+                    for it, _old in downgraded:
+                        if str(it.get("segment") or "") != key:
+                            continue
+                        it["note"] = (str(it.get("note") or "")
+                                      + f"；评分联动：{key} 段 {old_score}→{new_score} 分"
+                                      f"（释放 {len(released_names)} 条费率 {round(released, 2)}，"
+                                      f"{'F5 有据上限' if capped_by_f5 else '整段重算'}）")[:300]
         # 自动生成段评语随复核纠回重算（模型自有评语不含该标记，一字不动）
         comment = str(s.get("comment") or "")
         if comment.startswith("存在需关注/未找到项：") and not s.get("na"):
