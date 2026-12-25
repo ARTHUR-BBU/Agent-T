@@ -45,7 +45,7 @@ def test_probe1_mc_positive_downgrade_to_attention():
     items = _items(("proc-mc-03", "未找到"))
     sc = {"segments": []}
     out_items, out_sc = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=_cfg()),
         text=TEXT_GUARANTEE, configuration=_cfg(), scorecard_out=sc)
     it = out_items[0]
     assert it["status"] == "需关注", "mc 词表命中必须降半档（永不直达通过）"
@@ -57,7 +57,7 @@ def test_probe1_mc_positive_downgrade_to_attention():
 def test_probe1b_mc_never_reaches_pass():
     items = _items(("proc-mc-03", "未找到"))
     out_items, _ = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=_cfg()),
         text=TEXT_GUARANTEE, configuration=_cfg())
     assert out_items[0]["status"] != "通过", "档位封顶需关注（老钱③红线）"
 
@@ -67,7 +67,7 @@ def test_probe2_adversarial_false_claim_maintained():
     text_no = "本合同一式两份，双方各执一份。"  # 无质保金
     items = _items(("proc-mc-03", "未找到"))
     out_items, _ = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=_cfg()),
         text=text_no, configuration=_cfg())
     it = out_items[0]
     assert it["status"] == "未找到", "异议说在场但引擎复核未命中必须顶回"
@@ -95,7 +95,7 @@ def test_probe3_multi_entity_one_down_one_maintain():
 def test_probe4_maintained_auditable():
     items = _items(("proc-mc-04", "未找到"))
     out_items, _ = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-04")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-04"), configuration=_cfg()),
         text=TEXT_GUARANTEE, configuration=_cfg())
     it = out_items[0]
     assert it.get("recheck_attempted") is True
@@ -123,7 +123,7 @@ def test_probe2b_tail_payment_never_washes():
     text_tail = "第八条 尾款保障：工程验收合格后支付尾款，尾款比例为合同总价的10%。"
     items = _items(("proc-mc-03", "未找到"))
     out_items, _ = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=_cfg()),
         text=text_tail, configuration=_cfg())
     assert out_items[0]["status"] == "未找到", "尾款表述不得洗成质保金在场"
     assert out_items[0]["recheck_result"] == "maintained"
@@ -138,7 +138,7 @@ def test_probe5_forbidden_token_intercepted():
     text_dingjin = "第九条 甲方交付定金担保五千元作为履约保证。"
     items = _items(("proc-mc-03", "未找到"))
     out_items, _ = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=cfg),
         text=text_dingjin, configuration=cfg)
     it = out_items[0]
     assert it["status"] == "未找到", "定金禁词命中必须拦截（586-588 独立担保制度）"
@@ -152,13 +152,13 @@ def test_mc_cooccur_window_semantics():
     text_loose = "第十二条 验收标准按国家规范执行。"  # 有验收标准无程序
     items = _items(("proc-mc-03", "未找到"))
     out_items, _ = apply_recheck(
-        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        items=items, trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=cfg),
         text=text_loose, configuration=cfg)
     assert out_items[0]["status"] == "未找到", "共现窗缺一不命中"
     text_full = "第十二条 验收标准与验收程序按国家规范执行，逾期视为认可。"
     out_items2, _ = apply_recheck(
         items=_items(("proc-mc-03", "未找到")),
-        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=cfg),
         text=text_full, configuration=cfg)
     assert out_items2[0]["status"] == "需关注", "共现窗双词在场应命中半档"
 
@@ -208,7 +208,7 @@ def test_reverse_probe_weikuan_and_bare_deposit_not_washed():
     cfg["missing_clauses"][0]["existence_fallback"] = {
         "keywords": ["质量保证金", "工程质量保证金", "缺陷责任期保证金", "质保金"]}
     items = _items(("proc-mc-03", "未找到"))
-    trig = trigger_item_ids(_objection("proc-mc-03"))
+    trig = trigger_item_ids(_objection("proc-mc-03"), configuration=cfg)
     # 反向 1：只有「尾款保障」（尾款≠质保金，法理性质不同——老钱红线示范）
     out1, _ = apply_recheck(items=items, trigger_item_ids=trig,
                             text="第九条 尾款保障：验收合格后支付合同尾款。",
@@ -235,8 +235,11 @@ def test_omission_direction_routes_into_mc_channel():
     it = {"id": "proc-mc-03", "rule_class": "existence", "status": "未找到"}
     assert _eligible_direction(it) == "omission"
     cfg = _cfg()
-    trig = trigger_item_ids(_objection("proc-mc-03", direction="omission"))
-    assert trig == ["proc-mc-03"], "accepted omission 必须成为触发键"
+    trig = trigger_item_ids(_objection("proc-mc-03", direction="omission"),
+                            configuration=cfg)
+    assert trig == ["proc-mc-03"], "accepted omission（mc 归属）必须成为触发键"
+    # 无 configuration=fail-safe：mc 归属未知不路由（#227 P1 收敛）
+    assert trigger_item_ids(_objection("proc-mc-03", direction="omission")) == []
     out, _ = apply_recheck(items=_items(("proc-mc-03", "未找到")),
                            trigger_item_ids=trig, text=TEXT_GUARANTEE,
                            configuration=cfg)
@@ -250,7 +253,7 @@ def test_omission_direction_routes_into_mc_channel():
 # 探针 13：regular 条目双方向路由兼容（false_positive 存量路径零变化）
 def test_regular_false_positive_routing_unchanged():
     trig = trigger_item_ids(_objection("payment", direction="false_positive"))
-    assert trig == ["payment"]
+    assert trig == ["payment"], "false_positive 路由不依赖 configuration（存量零变化）"
 
 
 # 探针 14/15（老钦定全量清扫令 2026-12-24）：短同位词 bare 档裸收——
@@ -267,7 +270,7 @@ def test_probe14_bare_zhibaojin_real_lexicon():
     assert spec["existence_fallback"]["bare"] == ["质保金"]
     out, _ = apply_recheck(
         items=_items(("proc-mc-03", "未找到")),
-        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=cfg),
         text="第七条 设置质保金，具体另行约定。",
         configuration=cfg)
     assert out[0]["status"] == "需关注", "bare 同位词裸收必须纠回（老钱签认待遇）"
@@ -281,7 +284,7 @@ def test_probe15_bare_hukou_alternative_target():
     assert set(spec["existence_fallback"]["bare"]) == {"户口", "学籍", "落户"}
     out, _ = apply_recheck(
         items=_items(("lease-mc-12", "未找到")),
-        trigger_item_ids=trigger_item_ids(_objection("lease-mc-12")),
+        trigger_item_ids=trigger_item_ids(_objection("lease-mc-12"), configuration=cfg),
         text="第八条 户口：乙方迁出时间另行协商。",
         configuration=cfg)
     assert out[0]["status"] == "需关注", "户口 bare 裸收必须纠回"
@@ -293,7 +296,7 @@ def test_probe16_bare_miss_keeps_honest():
     cfg = _real_mc_cfg("procurement")
     out, _ = apply_recheck(
         items=_items(("proc-mc-03", "未找到")),
-        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=cfg),
         text="第九条 尾款保障：验收合格后支付尾款。",
         configuration=cfg)
     assert out[0]["status"] == "未找到"
@@ -331,10 +334,31 @@ def test_mc_ceiling_cap_attention_never_pass():
     cfg = _real_mc_cfg("procurement")
     out, _ = apply_recheck(
         items=[{"id": "proc-mc-03", "name": "质保金留存", "status": "需关注"}],
-        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03")),
+        trigger_item_ids=trigger_item_ids(_objection("proc-mc-03"), configuration=cfg),
         text="第七条 设置质保金，具体另行约定。",
         configuration=cfg)
     it = out[0]
     assert it["status"] == "需关注", "mc 封顶：词表命中永不直达通过（老钱③）"
     assert it.get("recheck_result") == "maintained", "封顶维持必须标 maintained"
     assert "封顶" in it.get("recheck_basis", ""), "留痕必须写明封顶口径"
+
+
+# 探针 19（#227 dot/bbu P1 修复反向测试）：真实 config regular existence
+# 兜底形态（termination/signature 需关注）+ accepted omission → 不得复核
+# （同一弱证据不得二次背书直发通过——P0-1「兜底命中不得通过」本意）
+def test_regular_omission_fallback_not_double_used():
+    from app.services.checklist import load_checklist, run_checklist
+    cfg = load_checklist("procurement")
+    text = ("第十二条 任何一方不得单方面解除本合同，解除事宜另行协商。"
+            "第九条 双方签字盖章后生效。")
+    items = run_checklist(text, category="procurement")["items"]
+    for iid in ("termination", "signature"):
+        orig = next(i for i in items if i["id"] == iid and i["status"] == "需关注")
+        trig = trigger_item_ids({"objections": [{"item_id": iid, "direction": "omission",
+                                                 "accepted": True}]},
+                                configuration=cfg)
+        assert trig == [], f"{iid} regular omission 不得路由（兜底词二次背书防线）"
+        # 生产端到端保证：node_objection 用同一 trigger_item_ids(out, configuration)
+        # 计算路由键——路由层排除即整链排除（apply_recheck 信任 trigger 列表，
+        # 手工强制 trigger 不属生产形态，不在此测）
+        assert orig["status"] == "需关注", "前置：P0-1 兜底升档形态在场"

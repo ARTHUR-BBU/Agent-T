@@ -96,7 +96,8 @@ _BASIS_CONTEXT = 20
 # 共现锚定放行）。
 
 
-def trigger_item_ids(objections_out: Any) -> list[str]:
+def trigger_item_ids(objections_out: Any,
+                     configuration: Any = None) -> list[str]:
     """路由键提取：accepted 异议的 item_id（去重保序）。
 
     红线①的实现锚点：本函数是异议层产物进入复核通道的**唯一**入口，
@@ -104,21 +105,35 @@ def trigger_item_ids(objections_out: Any) -> list[str]:
     引擎复核拿不到任何异议结论（test_t1b 用「异议说错话仍维持原档」
     对抗断言钉死）。
 
-    双方向路由（#221 codex P1 修复）：受理矩阵（objection._eligible_direction）
-    里 false_positive=heuristic+需关注 有命中（误报→反证复核降档），
-    omission=existence 类含全部 mc 条目（漏报→词表复核升半档）——生产管线
-    中 mc/existence 条目的异议方向恒为 omission，只收 false_positive 会让
-    mc 复核通道不可达。两方向都只是触发信号：复核仍由引擎独立反证
-    （方向不进复核输入，红线①语义零变化）。"""
+    双方向路由（#221 codex P1 修复+#227 dot/bbu P1 收敛）：受理矩阵
+    （objection._eligible_direction）里 false_positive=heuristic+需关注 有
+    命中（误报→反证复核降档）；omission=existence 类（mc+普通兜底条目）。
+    **omission 只对 mc 条目路由**（configuration.missing_clauses 归属白名单
+    判定）：普通 existence 条目的兜底词已在 P0-1 升档时消耗过一次（判
+    需关注+明示不得通过），若 accepted omission 再触发复核=**同一弱证据
+    二次背书直发通过**（#221 增量复审实锤：termination/signature 兜底
+    「解除/盖章」命中→改通过，违 P0-1 本意）。mc 条目词表是独立来源
+    （老钱逐词签认）且落点封顶需关注，无二次背书问题。regular omission
+    若未来开路须单独签认+守需关注封顶。"""
+    mc_ids: set[str] = set()
+    if isinstance(configuration, dict):
+        for s in configuration.get("missing_clauses") or []:
+            if isinstance(s, dict) and s.get("id"):
+                mc_ids.add(str(s["id"]))
     ids: list[str] = []
     for o in (objections_out or {}).get("objections") or []:
         if not isinstance(o, dict):
             continue
-        if o.get("accepted") is True and o.get("direction") in (
-                "false_positive", "omission"):
-            iid = str(o.get("item_id") or "")
-            if iid and iid not in ids:
-                ids.append(iid)
+        if o.get("accepted") is not True:
+            continue
+        direction = o.get("direction")
+        iid = str(o.get("item_id") or "")
+        if not iid or iid in ids:
+            continue
+        if direction == "false_positive":
+            ids.append(iid)
+        elif direction == "omission" and iid in mc_ids:
+            ids.append(iid)
     return ids
 
 
