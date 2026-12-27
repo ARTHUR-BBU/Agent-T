@@ -118,6 +118,34 @@ def test_unless_exempted_form_presented_as_fact():
         assert f["rule_id"].startswith("subject#r")
 
 
+# ---------- codex P2 回归：聚合期限命中不吞并独立留白事实 ----------
+
+_PROC_AGG_TEXT = (
+    "合同期限自2026年1月1日起至2026年12月31日止。\n"
+    "第三条 委托期限"
+)
+
+
+def test_aggregated_term_hit_keeps_independent_blank_fact():
+    cfg = _cfg("procurement")
+    engine = run_checklist(_PROC_AGG_TEXT, "procurement", configuration=cfg)
+    term = next(i for i in engine["items"] if i["id"] == "term")
+    # 引擎侧形态钉住：聚合 anchored 通过 + blank_flag 旗标在场（codex 原例场景）
+    assert term["status"] == "通过"
+    assert term.get("blank_flag") is True
+
+    inv = build_fact_inventory(_PROC_AGG_TEXT, engine["items"], cfg)
+    entry = next(e for e in inv["entries"] if e["id"] == "term")
+    blanks = [f for f in entry["facts"] if f["fact_type"] == "blank"]
+    assert blanks, "聚合 hit_type=anchored 伴随独立空白时必须恢复 blank 事实"
+    f = blanks[0]
+    assert f["present"] is True
+    assert _PROC_AGG_TEXT[f["span_start"]:f["span_end"]] == "委托期限"
+    assert "留白" in f["locator"]
+    # populated 期限主事实同时在场（两边都不丢）
+    assert any(x["fact_type"] == "hit" and x["present"] for x in entry["facts"])
+
+
 # ---------- mc 词表命中未出项：完备回填（lease-mc-01） ----------
 
 def test_mc_keyword_hit_covered_without_engine_item():

@@ -233,6 +233,15 @@ def _blank_facts(
                     _locator(text, res.start, res.end)
                     + "（条款骨架在场、内容留白，签署前须填写）",
                     f"matcher:{rule.get('matcher')}"))
+            # 聚合伴随空白（codex P2 修复）：聚合 hit_type（anchored 等）伴随
+            # 独立空白条款时，聚合结果不再吞并留白事实——按 blank_spans 恢复
+            # 独立 blank 事实及其坐标（判定本体仍是引擎的，坐标同源直取）
+            for bs, be, bq in res.blank_spans:
+                facts.append(_fact(
+                    "blank", True, bs, be, bq,
+                    _locator(text, bs, be)
+                    + "（条款骨架在场、内容留白，签署前须填写）",
+                    f"matcher:{rule.get('matcher')}"))
         elif "blank_flag_pattern" in rule:
             raw = _first_pattern_occurrence(text, str(rule["blank_flag_pattern"]))
             if raw is not None:
