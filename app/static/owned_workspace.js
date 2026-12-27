@@ -756,6 +756,71 @@
       {label: "按合同段落", anchor: "#items", children: clauseView},
     ];
   }
+  // 用户补充要求区块（战略令第八节呈现结构，2026-12-27 卡 A 前端切片）：
+  // 原文单独展示（「无」态显式标注，与 Word 报告同口径）；重审卷追加沿用
+  // 标注；审查完成后扫描评分卡段评语，凡带【应补充要求】标记的段结论收进
+  // 本区块（段名+结论文字），用户不用自己去评语里翻。评分卡不可用或评语
+  // 缺失时明示降级一句话，不静默留白。测试桩同款约定：函数内引用的
+  // $/str/show 由冒烟测试按 globalThis 同名桩提供；标记词与「无」类清单
+  // 在函数内自持（L2 按名提取执行不依赖 IIFE 作用域）。
+  function renderUserRequirements(data) {
+    const USER_REQ_MARK = "【应补充要求】";
+    const USER_REQ_NONE_MARKERS = ["无", "没有", "暂无", "不适用", "N/A", "n/a"];
+    const box = $("user-requirements-block");
+    if (!box) return;
+    box.replaceChildren();
+    const d = data && typeof data === "object" ? data : {};
+    const raw = str(d.user_requirements).trim();
+    const none = !raw || USER_REQ_NONE_MARKERS.indexOf(raw) >= 0;
+    const title = document.createElement("h2");
+    title.textContent = "用户补充要求";
+    const text = document.createElement("p");
+    text.className = "owned-user-req-text";
+    text.textContent = none ? "无" : raw;
+    box.append(title, text);
+    if (!none && d.user_requirements_carryover) {
+      const carry = document.createElement("p");
+      carry.className = "owned-muted owned-user-req-carry";
+      carry.textContent = "（本次重审沿用原补充要求，未作修改）";
+      box.append(carry);
+    }
+    show("user-requirements-block", true);
+    // 「无」态没有可收的结论；未到 done 终态不下「模型没给结论」的判断
+    //（processing 中评分卡还没跑，降级断言只在终态成立）
+    if (none || d.status !== "done") return;
+    const scorecard = d.scorecard && typeof d.scorecard === "object" ? d.scorecard : {};
+    const segments = Array.isArray(scorecard.segments) ? scorecard.segments : [];
+    const found = [];
+    for (const seg of segments) {
+      const comment = seg && typeof seg.comment === "string" ? seg.comment : "";
+      if (comment.indexOf(USER_REQ_MARK) < 0) continue;
+      found.push({
+        name: str(seg.name) || str(seg.key) || "评分段",
+        comment: comment.split(USER_REQ_MARK).join("").trim(),
+      });
+    }
+    if (!found.length) {
+      const missed = document.createElement("p");
+      missed.className = "owned-muted owned-user-req-miss";
+      missed.textContent = "本次模型未能就补充要求给出结论";
+      box.append(missed);
+      return;
+    }
+    for (const item of found) {
+      const line = document.createElement("p");
+      line.className = "owned-user-req-conclusion";
+      const name = document.createElement("strong");
+      name.textContent = item.name + "：";
+      line.append(name, item.comment);
+      box.append(line);
+    }
+  }
+  // 补充要求长度预检（与后端 422 口径一致：超 2000 硬拒，不静默截断）
+  function userRequirementsError(value) {
+    const text = str(value).trim();
+    if (text.length > 2000) return "补充要求最多 2000 字，当前 " + text.length + " 字，请精简后再提交。";
+    return "";
+  }
   function renderItemActions(reviewId, item) {
     const actions = capEl("div", "owned-item-actions");
     if (remEligible(item)) actions.append(toggleButton("补充参考", "rem", item.id, reviewId));
@@ -1691,7 +1756,9 @@
     resetInteraction();  // 切合同：上一份的对话/草案/影响分析/提问草稿/展开态全部作废
     currentReview = id; show("export-actions", false); $("export-report").disabled = true;
     setManageBar(null, false, false);  // 新详情：管理条等终态再亮
-    $("items").replaceChildren(); $("capabilities").replaceChildren(); $("detail-title").textContent = "正在加载";
+    $("items").replaceChildren(); $("capabilities").replaceChildren();
+    const reqBox = $("user-requirements-block"); if (reqBox) reqBox.replaceChildren();  // 切合同清上一份的补充要求区块
+    $("detail-title").textContent = "正在加载";
     const toc = $("detail-toc"); if (toc) { toc.replaceChildren(); toc.classList.add("hidden"); }  // 切合同收起本页目录
     $("detail-status").textContent = ""; $("detail-precheck").textContent = "";
     $("detail-stage").textContent = ""; $("detail-stance").textContent = "";
@@ -1718,6 +1785,7 @@
         // 阶段进度（参考版阶段语义接回）：预审/分段节点级进度独立于完成态
         $("detail-stage").textContent = data.stage ? `进度：${STAGE_LABEL[data.stage] || data.stage}` : "";
         renderProgress(data.status, data.stage, data.completion);
+        renderUserRequirements(data);  // 卡 A：补充要求区块（原文/沿用标注/结论收集）随每次详情读口刷新
         setManageBar(id, data.status === "done" || data.status === "error", !!data.archived,
                      data.status === "done");
         $("review-manage").dataset.category = data.category || "";
@@ -1948,6 +2016,11 @@
     if (snapshot.file) form.append("file", snapshot.file); else form.append("pasted_text", snapshot.text);
     form.append("category", choice);
     if (token) form.append("confirmation_token", token); else form.append("stance", snapshot.stance);
+    // 卡 A：补充要求只随首次建任务请求携带；确认分支不重收（与后端同口径
+    // ——确认=同一卷宗继续，重发第二次值会给「改基准」留口子）
+    if (!token && typeof snapshot.requirements === "string" && snapshot.requirements.trim()) {
+      form.append("user_requirements", snapshot.requirements.trim());
+    }
     return form;
   }
   async function submit(snapshot, choice, ticket) {
@@ -1991,7 +2064,11 @@
     event.preventDefault(); const file = $("file").files[0], text = $("text").value.trim();
     if (!!file === !!text) { notice("请选择文件或粘贴正文，两者只能选择一项。"); return; }
     if (!$("category").value || !$("stance").value) { notice("请先选择有效的合同类型和立场。"); return; }
-    submit({file, text, category:$("category").value, stance:$("stance").value}, $("category").value, "");
+    // 卡 A：补充要求长度预检（超 2000 阻止提交，口径与后端 422 一致）
+    const requirements = $("user-requirements") ? $("user-requirements").value : "";
+    const reqError = userRequirementsError(requirements);
+    if (reqError) { notice(reqError); return; }
+    submit({file, text, category:$("category").value, stance:$("stance").value, requirements}, $("category").value, "");
   });
   function confirm(useSuggestion) {
     if (!pending) return; const current = pending; pending = null; $("confirm").close();
@@ -2020,6 +2097,7 @@
   $("new-review").addEventListener("click", () => {
     invalidateExport(); selection++; clearTimeout(timer); resetInteraction(); currentReview = null;
     $("items").replaceChildren(); $("capabilities").replaceChildren();
+    const reqBox = $("user-requirements-block"); if (reqBox) reqBox.replaceChildren();  // 卡 A：补充要求区块随切场清空
     show("detail", false); show("upload-form", true);
     // 空态点击也要有回音（老板反馈 2026-12-19：无审查时点「新审查」页面零变化
     // 像失灵）——明确告知下一步动作，并把上传表单滚进视野

@@ -2583,3 +2583,113 @@ def test_real_account_mobile_viewport_core_flows(pw_browser, tmp_path):  # noqa:
             proc.wait(timeout=15)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_user_requirements_input_precheck_and_block_three_states(desktop_page, base_url):  # noqa: F811
+    """卡 A 前端切片（战略令原则4「用户自己的规则」入口）E2E：
+    ①补充要求输入框随上传提交（user_requirements 字段）；②超 2000 字前端
+    预检阻止提交（不发请求，提示与后端 422 同口径）；③详情区块三态——
+    有要求+沿用标注+收【应补充要求】段结论 / 「无」显式标注 / 评分卡不可用
+    降级明示。"""
+    page = desktop_page
+    uploads = []
+    details = {
+        "one": {
+            "filename": "采购合同", "status": "done",
+            "precheck": {"performed": False, "skip_reason": "disabled"},
+            "items": [], "stage": "", "stance": "",
+            "user_requirements": "重点核查质保期", "user_requirements_carryover": True,
+            "scorecard": {"available": True, "total": 80, "segments": [
+                {"key": "A", "name": "质量验收", "score": 10, "comment": "【应补充要求】质保期 12 个月短于常见 24 个月，建议留意验收条款"},
+                {"key": "B", "name": "付款方式", "score": 12, "comment": "付款节奏正常，与补充要求无关"}],
+                "summary": "有几处要留心。"},
+        },
+        "two": {
+            "filename": "租赁合同", "status": "done",
+            "precheck": {"performed": False, "skip_reason": "disabled"},
+            "items": [], "stage": "", "stance": "",
+            "user_requirements": "无", "user_requirements_carryover": False,
+            "scorecard": {"available": True, "total": 90, "segments": [
+                {"key": "A", "name": "违约责任", "score": 12, "comment": "【应补充要求】不应出现的标记"}],
+                "summary": "未见实质风险。"},
+        },
+        "three": {
+            "filename": "服务合同", "status": "done",
+            "precheck": {"performed": False, "skip_reason": "disabled"},
+            "items": [], "stage": "", "stance": "",
+            "user_requirements": "重点核查违约金上限", "user_requirements_carryover": False,
+            "scorecard": {"available": False, "reason": "llm_error", "total": None, "segments": [], "summary": ""},
+        },
+    }
+    user = {"id": "u1", "username": "alice", "display_name": "甲", "role": "user", "must_change_password": False}
+
+    def accounts(route):
+        path = route.request.url.split("/api/local-accounts", 1)[1]
+        if path == "/session":
+            body, status = {}, 200
+        elif path == "/login":
+            body, status = {"user": user, "csrf_token": "test-token"}, 200
+        elif path == "/contracts/upload":
+            uploads.append(route.request.post_data or "")
+            n = len(uploads)
+            rid = ("one", "two", "three")[n - 1] if n <= 3 else "extra"
+            body, status = {"status": "uploaded", "review_id": rid}, 200
+        elif path.startswith("/contracts/"):
+            rid = path.split("?")[0].split("/")[2]  # /contracts/{rid}[/thread]
+            body, status = details.get(rid, details["one"]), 200
+        else:
+            body, status = {"reviews": [], "turns": []}, 200
+        route.fulfill(status=status, content_type="application/json", body=json.dumps(body, ensure_ascii=False))
+
+    page.route("**/api/local-accounts/**", accounts)
+    page.route("**/api/categories", lambda route: route.fulfill(status=200, content_type="application/json",
+        body=json.dumps({"categories": [{"id": "procurement", "label": "采购合同",
+        "stances": {"allowed": ["neutral"], "labels": {"neutral": "中性（未声明）"}}}]})))
+    _open_workspace(page, base_url)
+    page.locator("#username").fill("alice")
+    page.locator("#password").fill("test-password")
+    page.locator("#login button").click()
+    page.locator("#category option").first.wait_for(state="attached")
+    # 输入框存在性与上限提示（HTML 契约同步断言）
+    req_box = page.locator("#user-requirements")
+    expect(req_box).to_be_visible()
+    assert req_box.get_attribute("maxlength") == "2000"
+    # ① 超长预检：绕过 maxlength 塞 2001 字 → 阻止提交，零请求发出
+    page.locator("#text").fill("虚构采购合同：甲方向乙方购买设备。")
+    req_box.evaluate("el => { el.value = '字'.repeat(2001); }")
+    page.locator("#submit").click()
+    expect(page.locator("#message")).to_have_text(re.compile("最多 2000 字"))
+    assert uploads == []
+    # ② 态一：有要求+重审沿用标注+收【应补充要求】段结论
+    req_box.fill("重点核查质保期")
+    page.locator("#submit").click()
+    block = page.locator("#user-requirements-block")
+    expect(block).to_be_visible()
+    block_text = block.inner_text()
+    assert "用户补充要求" in block_text and "重点核查质保期" in block_text
+    assert "（本次重审沿用原补充要求，未作修改）" in block_text
+    assert "质量验收" in block_text and "质保期 12 个月" in block_text
+    assert "付款方式" not in block_text, "未标记段不得收进区块"
+    assert "【应补充要求】" not in block_text, "标记本身不进展示文本"
+    assert "未能就补充要求给出结论" not in block_text
+    assert len(uploads) == 1 and 'name="user_requirements"' in uploads[0]
+    # ③ 态二：「无」显式标注；有标记的评语也不许冒充补充要求结论
+    page.locator("#new-review").click()  # 上传成功后详情页接管，回上传表单再传下一份
+    page.locator("#text").fill("虚构租赁合同：甲方向乙方租用场地。")  # reset() 已清正文，重填
+    req_box.fill("无")
+    page.locator("#submit").click()
+    expect(block.locator(".owned-user-req-text")).to_have_text("无")  # 等态二真正渲染（区块态一可见）
+    block_text = block.inner_text()
+    assert "用户补充要求" in block_text
+    assert "不应出现的标记" not in block_text
+    assert "沿用" not in block_text and "未能就补充要求给出结论" not in block_text
+    assert 'name="user_requirements"' in uploads[1]
+    # ④ 态三：评分卡不可用 → 降级明示一句话，不静默留白
+    page.locator("#new-review").click()
+    page.locator("#text").fill("虚构服务合同：甲方委托乙方提供运维服务。")
+    req_box.fill("重点核查违约金上限")
+    page.locator("#submit").click()
+    expect(block.locator(".owned-user-req-text")).to_have_text("重点核查违约金上限")
+    expect(block).to_contain_text("本次模型未能就补充要求给出结论")
+    expect(block).to_contain_text("本次模型未能就补充要求给出结论")
+    assert len(uploads) == 3

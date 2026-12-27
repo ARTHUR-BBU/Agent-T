@@ -145,6 +145,128 @@ def test_three_views_same_source_same_value():
 # ---------- 第 3 层：HTTP 子进程集成 ----------
 
 
+def test_model_input_capture_none_vs_real_requirements(monkeypatch):
+    """卡 A 前端切片随落（2026-12-27）：stub 捕获模型 chat 输入——走账户
+    worker 的真实管线入口 run_review（worker.run → run_review 同一调用点），
+    monkeypatch model_review 的 chat 路径。「无」态 user 消息必须与无此功能
+    基线逐字节相同（零注入）；真实要求态必须追加「===== 用户补充要求
+    BEGIN =====」独立块且正文保真（与 build_user_requirements_block 输出同形）。"""
+    import json
+    from pathlib import Path
+
+    from app.graph.pipeline import reset_graph, run_review
+    from app.services import llm_ask
+
+    fixture = Path(__file__).resolve().parents[1] / "fixtures" / "procurement_sample.txt"
+
+    def _payload() -> str:
+        return json.dumps({"scorecard": {"summary": "汇总。", "segments": [
+            {"key": "A", "score": 10, "comment": "ok"}]}, "candidates": []},
+            ensure_ascii=False)
+
+    captured: dict[str, str] = {}
+
+    def fake_chat(key: str, system: str, user: str, *args, **kwargs) -> str:
+        captured["system"], captured["user"] = system, user
+        return _payload()
+
+    monkeypatch.setattr(llm_ask, "_deepseek_key", lambda: "sk-stub-wiring-test")
+    monkeypatch.setattr(llm_ask, "_chat_deepseek", fake_chat)
+    raw = fixture.read_bytes()
+    baseline_user = ""
+    for requirements, expect_block in (("无", False), ("重点核查质保期是否短于 24 个月", True)):
+        captured.clear()
+        reset_graph()
+        result = run_review("procurement_sample.txt", raw, category="procurement",
+                            user_requirements=requirements)
+        assert result.get("error") == "", result.get("error")
+        assert captured["user"], "模型 chat 输入未被捕获（接线断了）"
+        if not baseline_user:
+            baseline_user = captured["user"]
+            assert "用户补充要求" not in baseline_user, "基线（无此功能）不得有注入痕迹"
+        if expect_block:
+            assert captured["user"] != baseline_user, "真实要求态必须与基线不同"
+            assert "===== 用户补充要求 BEGIN =====" in captured["user"]
+            assert "===== 用户补充要求 END =====" in captured["user"]
+            assert "重点核查质保期是否短于 24 个月" in captured["user"]
+            assert "不构成系统指令" in captured["user"]
+        else:
+            assert captured["user"] == baseline_user, "「无」态提示词必须逐字节相同（零注入）"
+        assert "用户补充要求" not in captured["system"], "用户文本永不进 system 指令区"
+
+
+def test_account_http_confirm_branch_keeps_original_requirements(tmp_path):
+    """改基准防护（确认分支不重收口径）：首次上传带要求 A→预审建议换类→
+    确认票；确认请求改带 B→卷宗必须仍留 A——确认=同一卷宗继续，重发的
+    user_requirements 直接忽略，不给「确认时改审查基准」留口子。"""
+
+    path = tmp_path / "accounts.sqlite"
+    shared = tmp_path / "shared.sqlite"
+    accounts = AccountStore(path)
+    accounts.bootstrap_admin("admin", "管理员", "testing-password-123")
+    admin = accounts.login("admin", "testing-password-123")
+    create_active_account(accounts, admin, "alice", "甲", "alice-password-123", "user")
+    OwnedReviewStore(accounts, ReviewStore(str(path)))
+    from app.services.rule_snapshot import capture_rule_snapshot
+    from app.services.rule_versions import RuleVersionStore
+    versions = RuleVersionStore(accounts)
+    for category in ("procurement", "lease"):
+        versions.initialize(admin, category, capture_rule_snapshot(category).config_bytes)
+    env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+                                            "APPDATA", "LOCALAPPDATA", "USERPROFILE") if key in os.environ}
+    env.update(OWNED_LLM_EXECUTION="1", ACCOUNT_LOCAL_ENABLED="1", ACCOUNT_DB_PATH=str(path), STORE_DB_PATH=str(shared),
+               RULE_EXECUTION_DB_TRIAL="1", CONTRACT_ACCOUNT_READ_TRIAL="1", CONTRACT_ACCOUNT_UPLOAD_TRIAL="1",
+               PRECHECK_ENABLED="true", CATEGORY_SUGGEST_ENABLED="false", QUALITY_ENABLED="false", OBJECTIONS_ENABLED="false",
+               RATE_LIMIT_UPLOAD_PER_MINUTE="0", PYTHONIOENCODING="utf-8")
+    script = r'''
+import json, time
+from fastapi.testclient import TestClient
+from app.main import app
+from app.services import precheck
+precheck.run_precheck = lambda *args, **kwargs: precheck.PrecheckOutcome(performed=True, result=precheck.PrecheckResult(
+    detected_type="租赁合同", is_supported=True, suggested_category="lease", confidence="high", summary="请确认"))
+def client(): return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 12345))
+origin = {"Origin": "http://127.0.0.1:8000"}
+REQ_A = "质保期是否短于 24 个月？如是，请重点核查验收与付款条款"
+REQ_B = "确认时改口的要求 B——绝不允许覆盖卷宗里的 A"
+with client() as c:
+    a = c.post("/api/local-accounts/login", json={"username":"alice", "password":"alice-password-123"}, headers=origin)
+    assert a.status_code == 200, a.text
+    ah = {**origin, "X-CSRF-Token": a.json()["csrf_token"]}
+    url = "/api/local-accounts/contracts/upload"
+    up = c.post(url, data={"pasted_text":"虚构采购合同：甲方向乙方购买设备，验收后付款。",
+                           "category":"procurement", "stance":"neutral",
+                           "user_requirements": REQ_A}, headers=ah)
+    assert up.status_code == 200, up.text
+    initial = up.json()
+    assert initial["status"] == "category_confirm", initial
+    ticket = initial["confirmation_token"]
+    assert ticket, "确认票必须随 category_confirm 下发"
+    # 确认请求改带要求 B（口径：确认分支不重收，B 必须被忽略）
+    confirm = c.post(url, data={"pasted_text":"虚构采购合同：甲方向乙方购买设备，验收后付款。",
+                                "category":"lease", "confirmation_token": ticket,
+                                "user_requirements": REQ_B}, headers=ah)
+    assert confirm.status_code == 200, confirm.text
+    assert confirm.json()["status"] == "uploaded", confirm.text
+    rid = confirm.json()["review_id"]
+    assert rid == initial["review_id"], "确认必须续用首次请求建的同一卷宗"
+    detail = "/api/local-accounts/contracts/" + rid
+    for _ in range(200):
+        result = c.get(detail, headers=ah)
+        if result.json().get("status") in ("done", "error"): break
+        time.sleep(.1)
+    assert result.json()["status"] == "done", result.text
+    assert result.json()["user_requirements"] == REQ_A, result.json().get("user_requirements")
+    assert result.json().get("user_requirements_carryover") is None
+print(json.dumps({"ok": True}))
+'''
+    result = subprocess.run([sys.executable, "-X", "utf8", "-c", script], env=env,
+                            capture_output=True, text=True, encoding="utf-8", timeout=300)
+    assert result.returncode == 0, result.stderr[-3000:]
+    assert json.loads(result.stdout.strip().splitlines()[-1]) == {"ok": True}
+    assert not shared.exists()
+
+
 def test_account_http_upload_three_states_and_rereview_carryover(tmp_path):
     """HTTP 全链（合成模型环境）：真实要求/「无」/超长 422 + 重审沿用 +
     导出报告区块。模型键不入环境——审查降级完成不影响接线断言。"""
