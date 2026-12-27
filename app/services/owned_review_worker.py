@@ -27,7 +27,11 @@ _CLAIM_SCHEMA = """CREATE TABLE owned_review_worker_claims (
 _RESULT_KEYS = frozenset({"text", "items", "policies", "error", "clause_index", "scorecard", "blind_candidates",
                           "blind_skipped_messages", "blind_skipped_reason", "blind_enabled", "quality", "objections",
                           "document_version", "completion", "facts", "verify", "rule_pack", "evidence_index",
-                          "consistency_findings"})
+                          "consistency_findings",
+                          # 卡 B 层 2-S1：层 1 事实清单（开关默认关=键不出现零变化；
+                          # 与 jobs._RESULT_FIELDS、详情 _DETAIL_FIELDS 三处同源同值，
+                          # 缺一处用户面即不可见或审查被误判结构无效）
+                          "fact_inventory"})
 _PARTIAL_ALLOWED_KEYS = _RESULT_KEYS | {"stage", "completion"}
 # 租约心跳间隔（秒）：审查运行中周期性续租，防 300s 固定租约被回收器
 # 误杀慢模型长审查（owned_review_jobs.renew_lease docstring 有实证）。
