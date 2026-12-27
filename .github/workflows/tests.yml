@@ -47,7 +47,7 @@ jobs:
         run: |
           pip install --upgrade pip
           pip install -r requirements-lock.txt
-          pip install pytest playwright
+          pip install pytest -r requirements-dev.txt
       # 外审批 3：Playwright 浏览器 E2E 正式进 required CI——此前远程 CI
       # 无浏览器时 e2e 整模块 skip，前端回归只有本地跑（审计点名 752 vs 794 口径差）
       - name: 安装 Chromium
@@ -56,7 +56,14 @@ jobs:
       # 显式排除与本地口径对齐（CI flake：run 34910117239 首跑 429 假红灯）
       # 测试环境显式无 Key（肉饼门禁 P3-5 防御：测试必须确定性，Key 泄进
       # CI 会让 live 层真烧钱；空串在 llm_ask 的 `or None` 口径下等价未设）
-      - name: 运行全量测试（含浏览器 E2E）
+      #
+      # CI 提速批（线 D）：pytest-xdist -n auto 并行化（约 25 分钟串行 → 预计 8-12 分钟）。
+      # --dist loadfile 按文件整组分发：同文件测试不跨 worker 并发，兼容 module 级夹具
+      # 与文件内顺序假设。下方 --ignore 清单=「带启动时限的 e2e」家族：9 个文件
+      # 真实拉起 uvicorn 子进程并按 45s deadline 轮询 /health（CLAUDE.md 铁律：
+      # 这类用例在并行负载下启动变慢会成片假失败，31.4s 被默认 30s 误杀的判例），
+      # 圈到下一个 step 单独串行跑，两步结果集恰好并集=改前全量。
+      - name: 运行全量测试（并行，浏览器 E2E 与启动时限 e2e 除外）
         env:
           DEEPSEEK_API_KEY: ""
           ZHIPU_API_KEY: ""
@@ -64,7 +71,40 @@ jobs:
           XAI_API_KEY: ""
           GROK_API_KEY: ""
           PRECHECK_LIVE: ""
-        run: python -m pytest -q --ignore=tests/test_precheck_corpus.py
+        run: >
+          python -m pytest -q -n auto --dist loadfile
+          --ignore=tests/test_precheck_corpus.py
+          --ignore=tests/test_accounts_frontend.py
+          --ignore=tests/test_candidate_workspace.py
+          --ignore=tests/test_frontend_e2e.py
+          --ignore=tests/test_local_demo_integration.py
+          --ignore=tests/test_local_demo_main_path_e2e.py
+          --ignore=tests/test_local_demo_navigation_e2e.py
+          --ignore=tests/test_owned_workspace_e2e.py
+          --ignore=tests/test_owned_workspace_frontend.py
+          --ignore=tests/test_rule_review_frontend.py
+      # 启动时限 e2e 串行补跑（与并行步互斥，并集=改前全量）：uvicorn 子进程
+      # 启动 + 45s /health 轮询在 xdist 多 worker 抢核下会超时假红；单进程零
+      # 负载跑与改前口径一致。失败即 job 红，无重试宽容。
+      - name: 启动时限 e2e（串行）
+        env:
+          DEEPSEEK_API_KEY: ""
+          ZHIPU_API_KEY: ""
+          GLM_API_KEY: ""
+          XAI_API_KEY: ""
+          GROK_API_KEY: ""
+          PRECHECK_LIVE: ""
+        run: >
+          python -m pytest -q
+          tests/test_accounts_frontend.py
+          tests/test_candidate_workspace.py
+          tests/test_frontend_e2e.py
+          tests/test_local_demo_integration.py
+          tests/test_local_demo_main_path_e2e.py
+          tests/test_local_demo_navigation_e2e.py
+          tests/test_owned_workspace_e2e.py
+          tests/test_owned_workspace_frontend.py
+          tests/test_rule_review_frontend.py
       # F-12 施工批1：17 份真实合同回归迁独立 job（2026-12-24 sprint 整改令①）：
       # docs/** 纯文档变更跳过重道门禁（文档零行为面，26 分钟纯烧钟）；
       # skipped required check 按GitHub 语义视为通过。行为面（app/config/tools）
