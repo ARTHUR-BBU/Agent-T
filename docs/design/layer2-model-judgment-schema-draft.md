@@ -4,13 +4,13 @@
 
 > v0.5→v0.6：①期限聚合匹配器订正——匹配器名 procurement_term，采购与技术服务两品类期限条共用（proc:208/ts:119），非采购独有；按品类留白来源数=租赁 1/保密协议 1/采购 2（保密要求栏+期限）/技术服务 2（保密四栏+期限）②「测试线 19:1x 回源」改日期口径（该次回源无逐秒实测，发现时间在测试线 2026-12-27 19:16:43 的 date 之后）。
 
-> v0.4→v0.5：①留白来源清单补技术服务（四品类保密栏+采购期限占位）②硬约束 5 的 rule_status 口径改照引擎现状（通过或未找到+非阻断旗标，非需关注）+rule_status 映射方案三选一送老钱裁③写明老钱第 10 件空白范本栏目（价款/标的/签署与印章）与现行 blank 范围的差④交叉引用号修正+示例 total 修正+可空标注。
+> v0.4→v0.5：①留白来源清单补技术服务（四品类保密栏+期限聚合占位，匹配器采购/技术服务两品类共用）②硬约束 5 的 rule_status 口径改照引擎现状（通过或未找到+非阻断旗标，非需关注）+rule_status 映射方案三选一送老钱裁③写明老钱第 10 件空白范本栏目（价款/标的/签署与印章）与现行 blank 范围的差④交叉引用号修正+示例 total 修正+可空标注。
 
 > 流程：老钱 v0.3 签认=不能原样落码+4 必改+若干其次项（laoqian-layer2-schema-signing.md）→本版逐条落→测试线送老钱二轮签→codex/bbu 并审（PR #242 同步更新）→过审落 S2。
 
 ## 字段产出方（模型可声称的字段只有一小撮）
 
-- **模型产出**：`model_status`、`model_reason`、`overall_reason`（v0.4 新增）、`hardline_dispute`、`upgrade_evidence`（v0.4 新增，见硬约束 4）、`user_req_tagged`、`extra_findings`、`user_requirements_conclusion`、`segments[*].score/comment`、`tier`、`reference_score`。
+- **模型产出**：`model_status`、`model_reason`、`overall_reason`（v0.4 新增）、`hardline_dispute`、`upgrade_evidence`（见硬约束 3a）、`user_req_tagged`、`extra_findings`、`user_requirements_conclusion`、`segments[*].score/comment`、`tier`、`reference_score`。
 - **程序回填（模型即使产出也忽略）**：`fact`、`rule_status`、`hardline_hit`、`consistent`、`tier_source`、`counters`、`run_meta`——防模型自称 `hardline_hit=false` 绕过硬护栏。
 - 「模型输出 Schema」与「落库记录 Schema」分层；落库=两者合并体。
 
@@ -24,6 +24,7 @@
     { "item_id": "lease-mc-04",
       "fact": { "kind": "…七形态…", "span": [s,e], "quote": "…", "locator": "…", "note": "…" },
       "rule_status": "通过|需关注|未找到|本类不适用|null",
+      "rule_status_mapped": null,       // 方案 B 留痕：blank 条目层 2 映射后档位（引擎原值见 rule_status，blank_mapped 旗标二选一记法，落码时定一）
       "model_status": "通过|需关注|未找到|本类不适用",
       "model_reason": "…",
       "consistent": true,
@@ -51,7 +52,8 @@
                 "rule_attention_upgraded": 0,       // 非硬红线规则需关注带证据改判成功次数（v0.7 拆分）
                 "upgrade_evidence_missing_rejected": 0,  // 缺证据被拒次数（v0.7 拆分）
                 "cap_semantics_violation_clean": 0, "cap_semantics_violation_core": 0,
-                "quote_mismatch_rejected": 0 }
+                "quote_mismatch_rejected": 0,
+                "blank_segment_full_score_violation": 0 }   // 要求包显式要求「留白条目所在段不得给满分」的违反计数
 }
 ```
 
@@ -74,7 +76,7 @@
 1. **枚举**：两套档位枚举分开；severity_hint 仅「需关注|红线」；分数整数。
 2. **硬护栏（硬红线）**：`hardline_hit=true` ⇒ `model_status` 仅两种合法值——「需关注」，或「通过」且带完整四要件 `hardline_dispute`{quote,span,category∈{否定句,例外约定,等价合规写法,未归类},reason}；「本类不适用」拒；未归类计数+标人工；命中永远置顶不删。**总评理由必须提到**：任一 `hardline_hit=true` ⇒ `overall_reason` 非空且须写明该存疑（老钱第 5 件条件②落点，v0.4 新增字段）。
 3. **偏保守铁律（仅两条硬拦，签认版）**：①任一硬红线置顶显示 ②模型判定未执行 ⇒ `tier≠"未见实质风险"`。依据只引老钱第 3 件「不作硬门禁，但必须看得见」（v0.3 括注非其话，删除）。
-3a. **非硬红线规则需关注改判通过必须带证据（v0.4 新增，老钱必改第 1 条）**：`rule_status="需关注"` 且 `hardline_hit=false` 且 `model_status="通过"` ⇒ 必带 `upgrade_evidence`{quote, span} 且逐字校验，缺一即拒+`rule_attention_upgraded++`。
+3a. **非硬红线规则需关注改判通过必须带证据（v0.4 新增，老钱必改第 1 条）**：`rule_status="需关注"` 且 `hardline_hit=false` 且 `model_status="通过"` ⇒ 必带 `upgrade_evidence`{quote, span} 且逐字校验；带证据改判成功计 `rule_attention_upgraded`，缺证据被拒计 `upgrade_evidence_missing_rejected`。
 4. **事实-档位相容**：`kind∈{hit,condition_hit,exempted_hit,superseded_hit}` ⇒ 禁「未找到」；`kind="absent"` 判「需关注」⇒ 必带独立 `evidence_span`；`keyword_hit` 允许「未找到」（词在义务不在）。
 5. **留白（条件 10 含例外；v0.5 口径照引擎现状改+方案送裁）**：`kind="blank"` ⇒ 默认「需关注」，**非关键留白例外**（老钱原话「编号、联系人算通过」）——关键/非关键定死在**规则层**，模型无杠杆。
    - **rule_status 现状口径（测试线 19:1x 回源）**：现行引擎对留白给「通过或未找到+非阻断旗标」，checklist.py:948-950「旗标≠风险警报（不判需关注、不进封顶口径）」、procurement yaml:312「未找到+blank_flag 旗标（不是风险警报）」——v0.4 写「blank 条目 rule_status 须为需关注」与引擎现状不符，撤回。rule_status 是程序回填，照现状就是通过或未找到。
@@ -97,7 +99,11 @@
 
 ## 提示词要求包
 
-等价写法组+na 映射（1-①）；none 缺失属常态（1-②）；同一事实不重复计（2）；两道上限语义转显式要求+clean/core 计数（3-①②，程序算/按首次输出/核心块按固定条目清单/本类不适用剔除——老钱四条口径）；**四档尺子原话**：「倾斜成片**且有一处**钱上的硬伤……**或者有效力层面硬伤**的，是风险很大」（v0.4 修正缩写错误，成片修饰倾斜）；**方向明写「分越高越安全」**；留白固定句；「只列风险不列备注」；分数区间 90/70/50+硬红线置顶时参考分不得 ≥90。
+等价写法组+na 映射（1-①）；none 缺失属常态（1-②）；同一事实不重复计（2）；两道上限语义转显式要求+clean/core 计数（3-①②，程序算/按首次输出/核心块按固定条目清单/本类不适用剔除——老钱四条口径）；**四档尺子原话**：「倾斜成片**且有一处**钱上的硬伤……**或者有效力层面硬伤**的，是风险很大」（v0.4 修正缩写错误，成片修饰倾斜）；**方向明写「分越高越安全」**；「只列风险不列备注」；分数区间 90/70/50+硬红线置顶时参考分不得 ≥90；
+- 留白三句（老钱二轮条件 3+第 6 条，进提示词模块的清单项）：
+  - 「留白统一按需关注呈现，固定句『骨架在场、内容空白、签署前须填写』」
+  - 「留白条目所在段不得给满分」（显式要求非硬拦，违反计 blank_segment_full_score_violation）
+  - 「absent 判需关注时，若原文显示该栏为空白占位（有标题无内容），model_reason 须用固定句『骨架在场、内容空白、签署前须填写』」
 
 ## 盲评断言（老钱四条件全落）
 
