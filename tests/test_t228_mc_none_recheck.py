@@ -4,7 +4,14 @@
 
 用例一（bbu 原句）：lease 卷含「户口：乙方迁出时间另行协商」→ lease-mc-12
 （D 段 none 档）出条未找到；deposit 未找到经复核纠回需关注。
-用例二（押金简化）：同构 D 段场景。
+用例二（押金简化）：传入与用例一同一组条目（_ITEMS），仅省去绝对值钉值
+断言（冗余覆盖，无害——照实写，不称「同构」，老钱意见书 2026-12-27）。
+用例三（bbu 第二轮全局封顶面）：七段满分卡，两态 total/caps/D 分逐项钉值，
+另补 D 段评语断言（评语重写分支必须执行且不得混入注记条目名——老钱
+有条件确认的条件件）。
+用例四（同段注记+评语重写）：D 段已有 regular 硬伤保持需关注、默认评语带
+「存在需关注/未找到项：」前缀、同段有注记档（none）未找到→两态评语逐字
+相等且不含注记条目名（老钱条件件②）。
 断言：两态 D 段分相等（缺陷形态：flag-on 比 flag-off 凭空少 mc_none_coef×权重）。
 """
 import copy
@@ -94,7 +101,9 @@ def test_bbu_lease_mc12_flag_equal():
 
 
 def test_deposit_simple_flag_equal():
-    """押金简化用例：同构场景双态等值。"""
+    """押金简化用例：传入与用例一同一组条目（_ITEMS），仅断言两态相等、
+    不钉绝对值（冗余覆盖，无害；原 docstring「同构 D 段场景」措辞不实，
+    照实改写——老钱意见书 2026-12-27 指出）。"""
     off, on = _assert_flags_equal(_ITEMS)
     assert off == on
 
@@ -103,7 +112,11 @@ def test_bbu_full_card_global_cap():
     """bbu 第二轮反例（全局封顶面）：七段满分 100 评分卡+原句出条
     lease-mc-12(none,未找到,D)+一条 D 段 regular 需关注复核纠回通过——
     双态都必须 total==100 / caps_applied==[] / D 段 20（缺陷形态：flag-on
-    把注记档计入全局硬封顶 hard_names，满分卷被误压 74）。"""
+    把注记档计入全局硬封顶 hard_names，满分卷被误压 74）。
+    老钱条件件（2026-12-27 意见书）：补 D 段评语断言——D 段预置带
+    「存在需关注/未找到项：」前缀的评语（评语重写分支在此被真实执行，
+    此前三测试评语全为空串、该分支零覆盖），纠回重写后两态评语必须
+    一致且不含注记条目名。"""
     import copy
     weights = {"A": 12, "B": 24, "C": 14, "D": 20, "E": 10, "F": 10, "G": 10}
     sc = {
@@ -112,6 +125,10 @@ def test_bbu_full_card_global_cap():
         "segments": [{"key": k, "name": k, "weight": w, "score": w,
                       "comment": "", "na": False} for k, w in weights.items()],
     }
+    # 预置缺陷形态评语（评分卡曾被缺陷路径写入 mc 名），触发评语重写分支
+    [s for s in sc["segments"] if s["key"] == "D"][0]["comment"] = (
+        "存在需关注/未找到项：户口学籍占用条款（住宅且有落户入学需求时）"
+    )
     mc12 = dict(_mc12_real[0])  # D 段 none 档未找到（真实出条形态）
     et = {"id": "early_termination", "segment": "D", "status": "通过",
           "tag_source": "rule", "name": "提前解约与违约金",
@@ -133,3 +150,55 @@ def test_bbu_full_card_global_cap():
         assert out.get("caps_applied") == [], (
             f"flag={'ON' if flag else 'OFF'} caps_applied 应为空，实得 {out.get('caps_applied')}"
         )
+        # 老钱条件件：D 段评语断言（重写分支已执行——纠回后 D 段无剩余
+        # 需关注/未找到的 regular 条目，评语应清空且不含注记条目名）
+        assert d.get("comment") == "", (
+            f"flag={'ON' if flag else 'OFF'} D 段评语应清空，实得 {d.get('comment')!r}"
+        )
+        assert "户口学籍" not in str(d.get("comment") or ""), (
+            f"flag={'ON' if flag else 'OFF'} 默认评语混入注记条目名"
+        )
+
+
+def test_same_segment_regular_hard_with_none_not_found():
+    """老钱条件件②：D 段已有 regular 硬伤（deposit 保持需关注）+ 默认评语带
+    「存在需关注/未找到项：」前缀 + 同段有注记档（none）未找到 →
+    两态（flag-off/on）D 段评语逐字相等且不含注记条目名；顺带钉两态
+    D 段分相等=12（deposit 0.4×20，mc-12 none 零费率）。"""
+    deposit = {"id": "deposit", "segment": "D", "status": "需关注",
+               "tag_source": "rule", "name": "押金"}
+    et = {"id": "early_termination", "segment": "D", "status": "通过",
+          "tag_source": "rule", "name": "提前解约与违约金",
+          "recheck_original_status": "需关注"}
+    mc12 = dict(_mc12_real[0])  # D 段 none 档未找到（真实出条形态）
+    items = [deposit, et, mc12]
+    comments = []
+    for flag in (False, True):
+        c = load_checklist("lease")
+        c["missing_clauses_scoring"] = flag
+        sc = {
+            "available": True, "reason": None, "total": 20, "tier": {"label": "t"},
+            "summary": "", "caps_applied": [], "disclaimer": "", "advisory_only": True,
+            # 复核前形态：D 段两条 regular 需关注被常规路径写入默认评语（带
+            # 前缀+两条名），D 分=4（两条 0.4×20 地板）；纠回 et 后重算
+            "segments": [{"key": "D", "name": "D", "weight": 20, "score": 4,
+                          "comment": "存在需关注/未找到项：押金、提前解约与违约金",
+                          "na": False}],
+        }
+        out = _rescore_after_recheck(copy.deepcopy(sc), copy.deepcopy(items),
+                                     [(dict(et), "需关注")], configuration=c)
+        d = [s for s in out.get("segments") or [] if s.get("key") == "D"][0]
+        assert int(d.get("score") or 0) == 12, (
+            f"flag={'ON' if flag else 'OFF'} D 段应为 12，实得 {d.get('score')}"
+        )
+        assert d.get("comment") == "存在需关注/未找到项：押金", (
+            f"flag={'ON' if flag else 'OFF'} D 段评语应只剩 regular 硬伤名，"
+            f"实得 {d.get('comment')!r}"
+        )
+        assert "户口学籍" not in str(d.get("comment") or ""), (
+            f"flag={'ON' if flag else 'OFF'} 默认评语混入注记条目名"
+        )
+        comments.append(str(d.get("comment") or ""))
+    assert comments[0] == comments[1], (
+        f"两态评语不逐字相等：flag-off={comments[0]!r} vs flag-on={comments[1]!r}"
+    )
