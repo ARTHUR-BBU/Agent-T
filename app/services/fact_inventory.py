@@ -33,13 +33,13 @@ build_fact_inventory(text, items, configuration) -> dict：
                                       # 风险形态在场但补全信息全文命中
                   | "blank"         # 条款在场但内容留白（P2 期限锚定旗标形态）
                   | "condition_hit" # mc 条件式红线触发（与判断同源坐标）
-                  | "keyword_hit"   # mc 词表命中（已写，未触发条件红线）
+                  | "keyword_hit"   # mc 词表命中（词形在场，未触发条件红线）
                   | "absent",       # 未命中（缺失类）
       "present": bool,              # 命中形态在原文中是否存在
       "span_start": int | None,     # 原文绝对坐标（present=False 时为 None）
       "span_end": int | None,
       "quote": str,                 # 候选句摘句（present=False 时为 ""）
-      "locator": str,               # 「第 N 行」；缺失类固定「全文检索确认无」
+      "locator": str,               # 「第 N 行」；缺失类固定「配置词表未检出」
       "source": str,                # 事实来源判定手段留痕
       ...                           # source 相关附加字段（rule_id/exempted 等）
     }
@@ -73,7 +73,7 @@ from app.services.checklist import (
     _run_matcher,
 )
 
-ABSENT_LOCATOR = "全文检索确认无"
+ABSENT_LOCATOR = "配置词表未检出"
 
 _NA_PHASE = "need_attention"
 _PASS_PHASE = "pass"
@@ -263,7 +263,8 @@ def _mc_facts(text: str, item: dict[str, Any]) -> list[dict[str, Any]]:
     end = item.get("evidence_end")
     if status == STATUS_NOT_FOUND:
         # 缺失=引擎词表全文检索（含目录排除）后无命中：present=False +
-        # 「全文检索确认无」标记（#221 口径：缺失类事实形态）
+        # 「配置词表未检出」标记（措辞只陈述检索动作，不替模型下「确无」结论
+        # ——卡 B 立论：规则只报事实，判定交模型）
         return [_absent_fact()]
     fact_type = "condition_hit" if status == "红线" else "hit"
     quote = str(item.get("quote") or "")
@@ -295,12 +296,16 @@ def _uncovered_mc_entries(
             continue
         hit = _keyword_hit(text, [str(k) for k in spec.get("keywords") or []])
         if hit is not None:
+            kw = str(hit.get("keyword") or "")
             fact = _fact("keyword_hit", True, hit["start"], hit["end"],
                          text[hit["start"]:hit["end"]],
                          _locator(text, hit["start"], hit["end"])
-                         + "（必备条款已写，未触发条件红线）",
+                         + f"（词表命中「{kw}」，仅为字面检索结果，义务是否成立待模型判定）",
                          "mc_keyword")
-            fact["keyword"] = str(hit.get("keyword") or "")
+            fact["keyword"] = kw
+            # present 指词形在场（字面检索），非义务成立判定（措辞不越界，
+            # bbu 反例：「乙方无需开具发票」词形在场≠开具义务在场）
+            fact["note"] = "present 指词形在场（字面检索），非义务成立判定"
         else:
             fact = _absent_fact()
         entries.append({

@@ -2,12 +2,15 @@
 """层 1 规则事实清单（fact_inventory.py）单元测试。
 
 覆盖：命中条目 span/quote 与引擎证据同源、缺失条目 present=false +
-「全文检索确认无」、unless 豁免形态的事实呈现、mc 词表命中未出项的完备
-回填、lease 与 procurement 两品类管线各一、清单结构契约。
+「配置词表未检出」、unless 豁免形态的事实呈现、mc 词表命中未出项的完备
+回填、lease 与 procurement 两品类管线各一、清单结构契约、事实层措辞不越界
+（bbu 四句：规则只报事实，判定交模型）。
 """
 from __future__ import annotations
 
 from pathlib import Path
+
+import pytest
 
 from app.services.checklist import load_checklist, run_checklist
 from app.services.fact_inventory import ABSENT_LOCATOR, build_fact_inventory
@@ -56,7 +59,7 @@ def test_hit_fact_span_and_quote_match_engine_evidence():
         assert f["quote"] == src["quote"]
 
 
-# ---------- 缺失条目：present=false + 「全文检索确认无」 ----------
+# ---------- 缺失条目：present=false + 「配置词表未检出」 ----------
 
 _LEASE_MISSING_TEXT = (
     "第一条 出租人将房屋出租给承租人居住使用。\n"
@@ -78,7 +81,7 @@ def test_missing_clause_entry_present_false():
     assert fact["fact_type"] == "absent"
     assert fact["span_start"] is None and fact["span_end"] is None
     assert fact["quote"] == ""
-    assert fact["locator"] == ABSENT_LOCATOR == "全文检索确认无"
+    assert fact["locator"] == ABSENT_LOCATOR == "配置词表未检出"
 
 
 def test_regular_missing_entry_present_false():
@@ -190,6 +193,39 @@ def test_lease_pipeline_entry_shape():
     assert engine_ids <= inv_ids
     assert inv["counts"]["present"] + inv["counts"]["absent"] == inv["counts"]["total"]
     assert inv["counts"]["total"] >= len(engine_ids)
+
+
+# ---------- bbu 四句回归：事实层措辞不越界（真实采购 YAML，零 LLM） ----------
+# 卡 B 立论：规则只报事实，判定交模型——locator 不得替模型下「已写/确无」结论
+# （bbu 反例：「乙方无需开具发票」词形在场≠开具义务在场）
+
+_BBU_SENTENCES = [
+    # (原文, mc id, 预期事实形态)
+    ("乙方无需开具发票。", "proc-mc-04", "keyword_hit"),  # 否定句：词形在场非义务在场
+    ("乙方在付款前开具发票。", "proc-mc-04", "keyword_hit"),
+    ("第七条 乙方应向甲方提供税票。", "proc-mc-04", "absent"),  # 词表未检出≠确无
+    ("第十条 双方约定不设质保金比例。", "proc-mc-03", "keyword_hit"),  # 不设+词形同段
+]
+
+
+@pytest.mark.parametrize("sentence,mc_id,expected_type", _BBU_SENTENCES)
+def test_bbu_fact_layer_wording_never_judges(sentence, mc_id, expected_type):
+    cfg = _cfg("procurement")
+    engine = run_checklist(sentence, "procurement", configuration=cfg)
+    inv = build_fact_inventory(sentence, engine["items"], cfg)
+    entry = next(e for e in inv["entries"] if e["id"] == mc_id)
+    for f in entry["facts"]:
+        assert "已写" not in f["locator"]
+        assert "确认无" not in f["locator"]
+    fact = entry["facts"][0]
+    assert fact["fact_type"] == expected_type
+    if expected_type == "keyword_hit":
+        assert fact["present"] is True
+        assert "仅为字面检索结果" in fact["locator"]
+        assert fact["note"].startswith("present 指词形在场")
+    else:
+        assert fact["present"] is False
+        assert fact["locator"] == ABSENT_LOCATOR
 
 
 # ---------- 结构契约 ----------
