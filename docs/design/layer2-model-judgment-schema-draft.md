@@ -1,6 +1,6 @@
 # 层 2 模型判定输出 Schema 草案（v0.9，2026-12-27）
 
-> 变更记录：v0.7（二轮签条件）→v0.8（退回三处补齐+两建议）→**v0.9**（老钱三轮四条随手改+六条外审处置：facts 数组/rule_status 加「红线」/引文校验只对模型产出/硬护栏按具体写法粒度/输入口径节恢复/items id 唯一）。schema_version 同步 0.9。
+> 变更记录：v0.7→v0.8（退回补齐）→v0.9（三轮四条+六条外审）→**v0.10**（老钱追加裁定：期限 hit+blank 分列映射/硬护栏按 rule_class=hardline 写法判/层 1 事实须带 rule_class/consistent+consistent_mapped 双轨；v0.9 退回四条全落）。schema_version 0.10。
 
 > v0.6→v0.7：硬约束 5 定稿=方案 B+老钱四附加条件；overall_reason 挪顶层与 tier 同级+降级程序回填固定句；3a 计数器拆两个；硬约束 11 补过渡期不展示；JSON 示例数字换占位符；evidence_span 画进 JSON；schema_version 0.7。
 
@@ -17,7 +17,7 @@
 ## 字段产出方（模型可声称的字段只有一小撮）
 
 - **模型产出**：`model_status`、`model_reason`、`overall_reason`（v0.4 新增）、`hardline_dispute`、`upgrade_evidence`（见硬约束 3a）、`user_req_tagged`、`extra_findings`、`user_requirements_conclusion`、`segments[*].score/comment`、`tier`、`reference_score`。
-- **程序回填（模型即使产出也忽略）**：`fact`、`rule_status`、`hardline_hit`、`consistent`、`tier_source`、`counters`、`run_meta`——防模型自称 `hardline_hit=false` 绕过硬护栏。
+- **程序回填（模型即使产出也忽略）**：`facts`（数组）、`rule_status`、`hardline_hit`、`consistent`、`tier_source`、`counters`、`run_meta`——防模型自称 `hardline_hit=false` 绕过硬护栏。
 - 「模型输出 Schema」与「落库记录 Schema」分层；落库=两者合并体。
 
 ## 顶层结构（落库记录形态）
@@ -25,7 +25,7 @@
 ```json
 {
   "run_meta": { "run_id": "…", "batch_id": "…", "model": "…", "prompt_version": "…",
-                "rule_version_hash": "…", "stance": "…", "schema_version": "0.9" },
+                "rule_version_hash": "…", "stance": "…", "schema_version": "0.10" },
   "items": [
     { "item_id": "lease-mc-04",
       "facts": [ /* 同一条目可有多事实（codex P2：采购期限条 hit+blank 并存是主干实态，fact_inventory.py:137-144 依次追加）；
@@ -35,7 +35,8 @@
       "rule_status_mapped": null,       // 方案 B 留痕（记法定一）：非 blank 条目恒 null；blank 条目=「需关注」——单一字段记法
       "model_status": "通过|需关注|未找到|本类不适用",
       "model_reason": "…",
-      "consistent": true,               // 口径（待老钱签时确认）：对**引擎原值** rule_status 算（忠实记录规则与模型异同）；映射值只作层 2 视图交模型的基准，不进 consistent
+      "consistent": true,               // 按引擎**原值** rule_status 算（老钱裁定：你的建议被采纳）
+      "consistent_mapped": null,        // v0.10 新增：对映射后值算；盲评两数都报，原值不一致率中「其中留白映射 N 条」单列，不抬高模型不一致率
       "hardline_hit": false,            // 程序回填，取值定义见「hardline_hit 取值」节
       "hardline_dispute": null,         // 四要件（quote/span/category/reason）
       "upgrade_evidence": null,         // 硬约束 3a：非硬红线的规则需关注被改判「通过」时必带 {quote, span}
@@ -74,7 +75,7 @@
 | absent | false | 缺失类 |
 | blank | false（关键留白另行按条目档位约束） | 留白不是硬红线命中 |
 | exempted_hit | **false（v0.4 定死）** | 引擎已判豁免（T1c 修掉的误报家族），再置顶=把修掉的误报又钉回去 |
-| superseded_hit | **true 仅当该条目属 29 条清单**（七形态定义见下） | 完备型兜底下风险形态在场（present=True）——老钱待答问题据此回答：**算风险形态在场**（定义：风险形态原文在场，只是补全信息由后出条款提供，「后出条款压前条」正是此形态，列入在场禁判「未找到」集合） |
+| superseded_hit | **命中写法的 rule_class=hardline 时 true**（与 hit 同口径，按写法不按条目——老钱追加裁定更正） | 完备型兜底下风险形态在场（present=True）；算风险形态在场（定义：风险形态原文在场，补全信息由后出条款提供） |
 
 **七形态定义（整理给老钱，源=fact_inventory.py docstring）**：hit=引擎命中主事实（坐标同源）；exempted_hit=unless/否定上下文/豁免链保护的命中；superseded_hit=完备型兜底（pass_fulltext_fallback）下风险形态在场但补全信息全文命中；blank=条款在场内容留白；condition_hit=mc 条件式红线触发；keyword_hit=mc 词表命中（词形在场未触发条件）；absent=未命中。本类不适用不出条目。
 
@@ -89,8 +90,9 @@
 5. **留白（条件 10 含例外；v0.5 口径照引擎现状改+方案送裁）**：`kind="blank"` ⇒ 默认「需关注」，**非关键留白例外**（老钱原话「编号、联系人算通过」）——关键/非关键定死在**规则层**，模型无杠杆。
    - **rule_status 现状口径（测试线 19:1x 回源）**：现行引擎对留白给「通过或未找到+非阻断旗标」，checklist.py:948-950「旗标≠风险警报（不判需关注、不进封顶口径）」、procurement yaml:312「未找到+blank_flag 旗标（不是风险警报）」——v0.4 写「blank 条目 rule_status 须为需关注」与引擎现状不符，撤回。rule_status 是程序回填，照现状就是通过或未找到。
    - **留白档位映射——老钱二轮已裁=方案 B，附四附加条件（定稿）**：
-     - B 本体：引擎照现状出旗标，层 2 判定服务对 `kind="blank"` 条目把规则档位映射为「需关注」再交给模型（只层 2 视图内改写，不碰引擎与封顶）
-     - 条件 1 映射留痕：落库同时记引擎原值 rule_status 与映射后值（`rule_status_mapped` 或 `blank_mapped` 旗标）
+     - B 本体（老钱追加裁定 v0.10 修订）：**按事实判、按条目聚合**——含 blank 事实的条目映射档位=「需关注」，条目内其他事实原样保留；纯 blank 条目用固定句「骨架在场、内容空白、签署前须填写」；「已写明期限+另有空白占位」的条目两个事实分列（hit 在前标「已写明」、blank 在后标「另有留白」，各自带 quote/span），model_reason 与用户面必须先说已写明、再说另有空白
+     - rule_status_mapped 三态：纯 blank→「需关注」；hit+blank 并存→「需关注」（引擎原值是通过）；无 blank→null
+     - 条件 1 映射留痕：落库同时记引擎原值 rule_status 与映射后值（单一字段 `rule_status_mapped`，v0.10 定稿）
      - 条件 2 只改档位不进封顶不改分数
      - 条件 3 要求包两句：留白统一按需关注呈现+固定句；「留白条目所在段不得给满分」=显式要求（非硬拦），违反进计数器 `blank_segment_full_score_violation` 单列报
      - 条件 4 技术服务期限留白按 B 映射=解锁 2026-10-16 锁定——**动之前把那张样卷摆给老钱看（已列 S2 施工单 Pass List）**
@@ -113,6 +115,7 @@
   - 「留白统一按需关注呈现，固定句『骨架在场、内容空白、签署前须填写』」
   - 「留白条目所在段不得给满分」（显式要求非硬拦，违反计 blank_segment_full_score_violation）
   - 「absent 判需关注时，若原文显示该栏为空白占位（有标题无内容），model_reason 须用固定句『骨架在场、内容空白、签署前须填写』」
+  - 「同一检查项既有已写明内容又有空白占位时，解释须按『已写明 X；另有 Y 栏空白，签署前须填写或删除』句式，不得只说留白」（老钱追加裁定）
 
 ## 盲评断言（老钱四条件全落）
 
@@ -122,8 +125,8 @@
 
 1. **T1c「6 类误报形态」回查**：T1c 记录（PR #215+其测试文件）显示的是 **6 处实例、同一形态**——施工卷「视为认可…变更估价申请/材料/试车」审批默示认可被验收拟制判据误挂红线，修法=正向词锚定+句内但书论证。**不存在第 4-6 类的清单**。建议：卡 B 文字更正为「T1c 修复的误报实例 6 处（同一形态）」；误报形态编目维持 3 类（否定句/例外约定/等价合规写法）+未归类兜底。此句错在卡 B 初稿（算工程账，不算老钱账）。
 2. **superseded_hit 是否算风险形态在场**：算（见 hardline_hit 取值节定义——present=True，风险形态原文在场，补全信息由后出条款提供）。
-3. **留白范围回查（引擎实际出 blank 的范围，主干 8007e6b；v0.5 补全）**：五个配置来源——**四品类保密栏 blank_flag_pattern**（checklist_lease.yaml:438 保密条、checklist_nda.yaml:126 保密范围条、checklist_procurement.yaml:344 保密要求条、checklist_technical_service.yaml:446 保密内容/涉密人员范围/保密期限/泄密责任四栏）+**期限聚合匹配器空白占位**（匹配器 procurement_term：checklist_procurement.yaml:208 采购期限条、checklist_technical_service.yaml:119 技术服务期限条共用——**非采购独有**；按品类留白来源数：租赁 1、保密协议 1、采购 2、技术服务 2）。**无编号/联系人类留白来源，签章栏不在扫描范围**（引擎不扫签署区，老钱「签署=签章栏不含签署日期」的理解与现状一致，且现状根本不出此类 blank）——老钱倾向的「规则层定死关键项」与现状天然一致：现有 blank 来源全是关键栏目。
+3. **留白范围回查（引擎实际出 blank 的范围，主干 8007e6b；v0.5 补全）**：五个配置来源——**四品类保密栏 blank_flag_pattern**（checklist_lease.yaml:438 保密条、checklist_nda.yaml:126 保密范围条、checklist_procurement.yaml:344 保密要求条、checklist_technical_service.yaml:446 保密内容/涉密人员范围/保密期限/泄密责任四栏）+**期限聚合匹配器空白占位**（匹配器 procurement_term：checklist_procurement.yaml:208 采购期限条、checklist_technical_service.yaml:119 技术服务期限条共用——非采购独有；按品类留白来源数：租赁 1、保密协议 1、采购 2、技术服务 2）。**无编号/联系人类留白来源，签章栏不在扫描范围**（引擎不扫签署区，老钱「签署=签章栏不含签署日期」的理解与现状一致，且现状根本不出此类 blank）——老钱倾向的「规则层定死关键项」与现状天然一致：现有 blank 来源全是关键栏目。
 
-## 待老钱二轮签清单
+## 老钱签认轨迹（二轮条件已落 v0.7-v0.8；三轮随手改四条已落 v0.9；追加裁定已落本版）
 
 硬约束 2（含 overall_reason 落点）/3（铁律版）/3a（新增）/5（例外+范围回查）/8（降级全款）/10（红线待遇+观察项）/盲评四条件/hardline_hit 取值表/superseded_hit 答复/T1c 回查结论。
