@@ -47,6 +47,10 @@ build_fact_inventory(text, items, configuration) -> dict：
                                     # 判硬护栏，Schema 按 rule_class=hardline
                                     # 判 hardline_hit；mc 侧与引擎同口径恒
                                     # existence）
+      "primary": bool,              # hit 事实专用：引擎按顺序首中出档的主事实
+                                    # =True（档位由它承载）；同条目其他需关注
+                                    # 写法的无保护命中=False（#243 复核缺口：
+                                    # 普通写法排前时不补记则硬红线事实缺席）
       ...                           # source 相关附加字段（rule_id/exempted 等）
     }
 
@@ -151,16 +155,60 @@ def _regular_facts(
     start = item.get("evidence_start")
     end = item.get("evidence_end")
     if start is not None and end is not None:
-        # 命中事实：坐标与判断同源（引擎已算好，直接引用不重扫——P1-N01 口径）
-        facts.append(_fact(
-            "hit", True, start, end, str(item.get("quote") or ""),
-            _locator(text, start, end), _hit_source(item, status),
-            _engine_rule_class(item, "heuristic")))
+        # 命中事实：坐标与判断同源（引擎已算好，直接引用不重扫——P1-N01 口径）；
+        # 引擎首中=主事实（primary=True，档位由它承载）
+        facts.append({
+            **_fact("hit", True, start, end, str(item.get("quote") or ""),
+                    _locator(text, start, end), _hit_source(item, status),
+                    _engine_rule_class(item, "heuristic")),
+            "primary": True,
+        })
+    # #243 复核缺口：引擎按顺序只取需关注首中出档，普通写法排在硬红线写法
+    # 前面、两种都写了时主事实 rule_class=heuristic 而硬红线事实缺席——层 2
+    # 按 29 条具体写法判硬护栏会被绕过。补记需关注规则里每一条无保护命中
+    # （各带自身 rule_class 与坐标，判定原语与引擎同源；不改引擎判定）
+    facts.extend(_attention_rule_facts(text, item, cfg_item))
     facts.extend(_exemption_facts(text, item, cfg_item))
     facts.extend(_superseded_facts(text, item, cfg_item))
     facts.extend(_blank_facts(text, item, cfg_item))
     if not facts:
         facts.append(_absent_fact(_engine_rule_class(item, "heuristic")))
+    return facts
+
+
+def _attention_rule_facts(
+    text: str,
+    item: dict[str, Any],
+    cfg_item: Optional[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """需关注规则里**每一条**无保护命中的事实面（引擎首中之外的部分）。
+
+    引擎只按顺序取首个需关注命中出档（判定路径零改动——先建后删铁律）；
+    事实清单必须对全部需关注写法保持完备：同条目普通写法在前、硬红线写法
+    在后且合同两种都写了时，硬红线写法的在场是硬护栏事实（老钱追加裁定，
+    #243 复核缺口）。仅在引擎已出需关注档时补记（引擎未出档的形态由
+    _exemption_facts/_superseded_facts 负责，不重复不抢戏）。"""
+    if cfg_item is None or item.get("status") != STATUS_ATTENTION:
+        return []
+    item_id = str(cfg_item.get("id") or "")
+    engine_rule_id = item.get("rule_id")
+    facts: list[dict[str, Any]] = []
+    for n, rule in enumerate(_phase_rules(cfg_item, _NA_PHASE)):
+        rule_id = f"{item_id}#r{n}"
+        if rule_id == engine_rule_id:
+            continue  # 引擎首中=主事实，已按引擎坐标记录
+        ev = _first_unprotected_occurrence(text, rule)
+        if ev is None:
+            continue
+        facts.append({
+            **_fact("hit", True, ev["start"], ev["end"],
+                    _quote_from_evidence(text, ev),
+                    _locator(text, ev["start"], ev["end"])
+                    + "（引擎按顺序取首中出档，此处为该条目另一需关注写法的无保护命中，硬护栏判定按各自 rule_class 对号）",
+                    _NA_PHASE, _rule_class(rule, cfg_item)),
+            "rule_id": rule_id,
+            "primary": False,
+        })
     return facts
 
 

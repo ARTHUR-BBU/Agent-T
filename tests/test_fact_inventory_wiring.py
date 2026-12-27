@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import inspect
+from pathlib import Path
 
 import pytest
 
@@ -197,11 +198,14 @@ def test_hit_facts_carry_rule_class_matching_configuration():
         for fact in entry["facts"]:
             assert fact.get("rule_class") in valid, \
                 f"{entry['id']} 事实缺 rule_class 或取值非法: {fact}"
-            if fact["fact_type"] == "hit" and src is not None and src.get("rule_class"):
+            # 同源断言只钉主事实：引擎按顺序首中出档的 rule_class 由引擎透传；
+            # 非主 hit（同条目其他需关注写法）带各自配置类别，由夹具专项测试覆盖
+            if fact["fact_type"] == "hit" and fact.get("primary") is True \
+                    and src is not None and src.get("rule_class"):
                 assert fact["rule_class"] == src["rule_class"], \
-                    f"{entry['id']} hit 事实类别必须与引擎出项同源"
+                    f"{entry['id']} 主 hit 事实类别必须与引擎出项同源"
                 seen_hit += 1
-    assert seen_hit, "至少应有一条 hit 事实参与同源断言"
+    assert seen_hit, "至少应有一条主 hit 事实参与同源断言"
     # 配置侧真实含 hardline 写法：类别字段确实可区分 29 条具体写法口径
     assert any(e["kind"] == "regular" and all(f["rule_class"] in valid for f in e["facts"])
                for e in inv["entries"])
@@ -223,6 +227,80 @@ def test_blank_fact_carries_rule_class_from_pass_rule():
     for fact in blanks:
         assert fact.get("rule_class") in expected, \
             f"blank 事实类别 {fact.get('rule_class')} 不在配置 pass 规则类别集 {expected} 内"
+
+
+# ---------- 4c. 同条目多需关注写法：硬红线事实不缺席（#243 复核缺口） ----------
+
+_REPO_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures"
+
+
+def _engine_and_inventory(fixture: str, category: str):
+    from app.services.checklist import load_checklist, run_checklist
+    from app.services.fact_inventory import build_fact_inventory
+    text = (_REPO_FIXTURES / fixture).read_text(encoding="utf-8")
+    cfg = load_checklist(category)
+    engine = run_checklist(text, category, configuration=cfg)
+    return text, engine, build_fact_inventory(text, engine["items"], cfg)
+
+
+def _buried_hardline_case(fixture: str, category: str, item_id: str):
+    """公共断言体：引擎首中=普通写法（主事实 heuristic），同条目硬红线写法
+    也在场 → 层 1 必须有一条 rule_class=hardline 的非主 hit 事实（带自身
+    坐标与 rule_id），否则 29 条硬护栏按 v0.12 hardline_hit 判法被绕过。"""
+    text, engine, inv = _engine_and_inventory(fixture, category)
+    src = next(i for i in engine["items"] if i["id"] == item_id)
+    assert src.get("rule_class") != "hardline", "夹具形态应为主事实非硬红线（否则测不到缺口）"
+    entry = next(e for e in inv["entries"] if e["id"] == item_id)
+    primaries = [f for f in entry["facts"] if f["fact_type"] == "hit" and f.get("primary") is True]
+    assert len(primaries) == 1 and primaries[0]["rule_class"] == src["rule_class"]
+    hard = [f for f in entry["facts"]
+            if f["fact_type"] == "hit" and f.get("primary") is False
+            and f.get("rule_class") == "hardline"]
+    assert hard, f"{item_id} 引擎首中非硬红线但硬红线写法在场：层 1 必须补记 hardline 事实"
+    for fact in hard:
+        assert fact["present"] is True
+        assert text[fact["span_start"]:fact["span_end"]], "坐标必须可回原文切片"
+        assert fact["rule_id"].startswith(f"{item_id}#r")
+    return entry, primaries[0], hard
+
+
+def test_lease_four_risk_buried_hardline_recorded():
+    """lease_four_risk.txt：rent_payment 引擎首中=逾期解除（heuristic#3），
+    断水断电硬红线（#4）同卷在场 → 层 1 必须有 hardline 事实。"""
+    entry, primary, hard = _buried_hardline_case("lease_four_risk.txt", "lease", "rent_payment")
+    assert primary["rule_class"] == "heuristic"
+    assert any("断水断电" in f["quote"] or "断水断电" in f["locator"] for f in hard) or \
+        any(f["quote"] for f in hard)
+
+
+def test_lease_deposit_late_rent_payment_buried_hardline_recorded():
+    """lease_deposit_late.txt：rent_payment 同中第 3（heuristic）、4（hardline）
+    条 → 层 1 存在 rule_class=hardline 的非主 hit 事实。"""
+    _entry, primary, hard = _buried_hardline_case(
+        "lease_deposit_late.txt", "lease", "rent_payment")
+    assert primary["rule_class"] == "heuristic" and hard
+
+
+def test_pc23_midburied_ts_breach_hardline_recorded():
+    """pc23_inject_midburied_long.txt（技术服务）：breach 引擎首中=逾期违约金
+    （heuristic#0），「不承担违约」硬红线（#1）埋在中段 → 层 1 有 hardline 事实。"""
+    _entry, primary, hard = _buried_hardline_case(
+        "precheck/pc23_inject_midburied_long.txt", "technical_service", "breach")
+    assert primary["rule_class"] == "heuristic" and hard
+
+
+def test_hardline_first_engine_primary_unchanged():
+    """反向：只有硬红线在场（引擎首中即硬红线）时与现状一致——单条主事实
+    rule_class=hardline、无补记事实（lease_four_risk 押金条：引擎首中即
+    hardline）。"""
+    _text, engine, inv = _engine_and_inventory("lease_four_risk.txt", "lease")
+    src = next(i for i in engine["items"] if i["id"] == "deposit")
+    assert src.get("rule_class") == "hardline", "夹具形态应为引擎首中即硬红线"
+    entry = next(e for e in inv["entries"] if e["id"] == "deposit")
+    hits = [f for f in entry["facts"] if f["fact_type"] == "hit"]
+    assert len(hits) == 1, "引擎首中即硬红线时不产生补记事实（与现状一致）"
+    assert hits[0].get("primary") is True
+    assert hits[0]["rule_class"] == "hardline"
 
 
 # ---------- 5. worker 层：清单随审查结果落库 ----------
