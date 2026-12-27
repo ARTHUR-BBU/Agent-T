@@ -123,9 +123,10 @@ def _user_requirements_section(doc: Any, row: dict[str, Any]) -> None:
     显式标注（存在性可见，符合老板补充令第八节呈现结构）。
     重审卷（user_requirements_carryover）追加沿用标注：用户必须能看出本次
     重审按什么基准审的（卡 A 第二批复核补充条1，2026-12-27）。
-    测试线复核增补（2026-12-27）：收带【应补充要求】标记的段结论（段名+
-    结论文字）——收集逻辑与详情接口共用同一纯函数（不许两套）；评分卡
-    不可用或评语无标记时明示降级一句话，不静默留白。"""
+    测试线复核增补（2026-12-27）：收带【应补充要求】标记的段评语（段名+
+    评语原文，标记保留——bbu 复核：不拆句不伪称逐条提取，小标题如实叫
+    「含补充要求标记的评语」）——收集逻辑与详情接口共用同一纯函数（不许
+    两套）；评分卡不可用或评语无标记时明示降级一句话，不静默留白。"""
     from app.services.user_requirements import (
         collect_marked_conclusions,
         normalize_user_requirements,
@@ -145,14 +146,13 @@ def _user_requirements_section(doc: Any, row: dict[str, Any]) -> None:
     doc.add_paragraph(raw)
     if carryover:
         doc.add_paragraph("（本次重审沿用原补充要求，未作修改）").runs[0].italic = True
-    doc.add_paragraph("（标注【应补充要求】的结论主要来自上述补充要求）").runs[
-        0
-    ].italic = True
-    # 收结论：与详情接口同一纯函数（同一份收集逻辑，页面与报告不漂移）
+    # 收带标记评语：与详情接口同一纯函数（同一份收集逻辑，页面与报告不漂移）
     conclusions = collect_marked_conclusions(row.get("scorecard"))
-    for item in conclusions:
-        doc.add_paragraph(f"{item['name']}：{item['comment']}")
-    if not conclusions:
+    if conclusions:
+        doc.add_paragraph("含补充要求标记的评语：")
+        for item in conclusions:
+            doc.add_paragraph(f"{item['name']}：{item['comment']}")
+    else:
         doc.add_paragraph("本次模型未能就补充要求给出结论").runs[0].italic = True
 
 

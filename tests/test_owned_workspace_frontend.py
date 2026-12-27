@@ -2600,7 +2600,7 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
             "items": [], "stage": "", "stance": "",
             "user_requirements": "重点核查质保期", "user_requirements_carryover": True,
             "user_requirements_conclusions": [
-                {"name": "质量验收", "comment": "质保期 12 个月短于常见 24 个月，建议留意验收条款"}],
+                {"name": "质量验收", "comment": "【应补充要求】质保期 12 个月短于常见 24 个月"}],
             "scorecard": {"available": True, "total": 80, "segments": [
                 {"key": "A", "name": "质量验收", "score": 10, "comment": "【应补充要求】质保期 12 个月短于常见 24 个月，建议留意验收条款"},
                 {"key": "B", "name": "付款方式", "score": 12, "comment": "付款节奏正常，与补充要求无关"}],
@@ -2610,7 +2610,7 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
             "filename": "租赁合同", "status": "done",
             "precheck": {"performed": False, "skip_reason": "disabled"},
             "items": [], "stage": "", "stance": "",
-            "user_requirements": "无", "user_requirements_carryover": False,
+            "user_requirements": "无", "user_requirements_carryover": True,
             "user_requirements_conclusions": [
                 {"name": "违约责任", "comment": "不应出现的标记"}],  # 误发也不许收（「无」态）
             "scorecard": {"available": True, "total": 90, "segments": [
@@ -2674,7 +2674,8 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
     assert "（本次重审沿用原补充要求，未作修改）" in block_text
     assert "质量验收" in block_text and "质保期 12 个月" in block_text
     assert "付款方式" not in block_text, "未标记段不得收进区块"
-    assert "【应补充要求】" not in block_text, "标记本身不进展示文本"
+    assert "【应补充要求】" in block_text, "bbu 二复核：标记必须保留在展示文本"
+    assert "含补充要求标记的评语：" in block_text, "小标题不得伪称逐条结论"
     assert "未能就补充要求给出结论" not in block_text
     # 战略令第八节（测试线复核指令）：区块必须排在审查条目与 AI 发现之后
     order = page.evaluate("""() => {
@@ -2688,11 +2689,13 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
     page.locator("#text").fill("虚构租赁合同：甲方向乙方租用场地。")  # reset() 已清正文，重填
     req_box.fill("无")
     page.locator("#submit").click()
-    expect(block.locator(".owned-user-req-text")).to_have_text("无")  # 等态二真正渲染（区块态一可见）
+    # 等态二真正渲染（区块态一可见）：「无」+重审沿用 = 合成一句（Word 同口径）
+    expect(block.locator(".owned-user-req-text")).to_have_text("无（本次重审沿用原补充要求）")
     block_text = block.inner_text()
     assert "用户补充要求" in block_text
     assert "不应出现的标记" not in block_text
-    assert "沿用" not in block_text and "未能就补充要求给出结论" not in block_text
+    assert "未作修改" not in block_text, "「无」态沿用走合成句，不出现独立沿用行"
+    assert "未能就补充要求给出结论" not in block_text
     assert 'name="user_requirements"' in uploads[1]
     # ④ 态三：评分卡不可用 → 降级明示一句话，不静默留白
     page.locator("#new-review").click()

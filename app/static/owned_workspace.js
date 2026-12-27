@@ -772,20 +772,23 @@
     const d = data && typeof data === "object" ? data : {};
     const raw = str(d.user_requirements).trim();
     const none = !raw || USER_REQ_NONE_MARKERS.indexOf(raw) >= 0;
+    const carryover = !!d.user_requirements_carryover;
     const title = document.createElement("h2");
     title.textContent = "用户补充要求";
     const text = document.createElement("p");
     text.className = "owned-user-req-text";
-    text.textContent = none ? "无" : raw;
+    // 「无」态重审沿用：与 Word 报告同口径合成一句（测试线复核整改②：
+    // 两端不得一个只有「无」一个带沿用说明）
+    text.textContent = none ? (carryover ? "无（本次重审沿用原补充要求）" : "无") : raw;
     box.append(title, text);
-    if (!none && d.user_requirements_carryover) {
+    if (!none && carryover) {
       const carry = document.createElement("p");
       carry.className = "owned-muted owned-user-req-carry";
       carry.textContent = "（本次重审沿用原补充要求，未作修改）";
       box.append(carry);
     }
     show("user-requirements-block", true);
-    // 「无」态没有可收的结论；未到 done 终态不下「模型没给结论」的判断
+    // 「无」态没有可收的评语；未到 done 终态不下「模型没给结论」的判断
     //（processing 中评分卡还没跑，降级断言只在终态成立）
     if (none || d.status !== "done") return;
     const found = (Array.isArray(d.user_requirements_conclusions) ? d.user_requirements_conclusions : [])
@@ -797,6 +800,12 @@
       box.append(missed);
       return;
     }
+    // bbu 复核（2026-12-27）：评语原文带标记整段展示、不拆句不伪称逐条
+    // 提取——小标题如实叫「含补充要求标记的评语」，不冒充「结论」
+    const sub = document.createElement("p");
+    sub.className = "owned-muted owned-user-req-subtitle";
+    sub.textContent = "含补充要求标记的评语：";
+    box.append(sub);
     for (const item of found) {
       const line = document.createElement("p");
       line.className = "owned-user-req-conclusion";

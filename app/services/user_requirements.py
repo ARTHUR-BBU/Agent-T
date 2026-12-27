@@ -57,14 +57,18 @@ def build_user_requirements_block(normalized: Dict[str, str]) -> str:
 
 
 def collect_marked_conclusions(scorecard: Any) -> List[Dict[str, str]]:
-    """收结论（战略令第八节呈现结构，2026-12-27 测试线复核指令）：扫描评分卡
-    各段评语，凡带【应补充要求】标记的段结论收为 ``[{"name","comment"}]``。
+    """收带【应补充要求】标记的段评语（战略令第八节呈现结构，2026-12-27
+    测试线复核指令）：扫描评分卡各段评语，凡含标记的整段收为
+    ``[{"name","comment"}]``——**标记保留在文本里**（bbu 复核：不拆句不做
+    语义解析，标记不删，展示层小标题明示这是「含补充要求标记的评语」而非
+    逐条提取的结论），评分卡 ``available`` 不为真时一律回空（不可用的残留
+    评语不得产出）。
 
     纯函数、只依赖落库数据——详情接口与 Word 报告共用这一份收集逻辑
     （不许两套实现漂移）；同输入恒同输出，满足 Word 报告确定性契约。
-    标记本身不进展示文本；无标记/缺评语/评分卡缺失一律回空列表（调用方
-    据此做「模型未能给出结论」的降级明示）。"""
-    if not isinstance(scorecard, dict):
+    无标记/缺评语/评分卡缺失或不可用一律回空列表（调用方据此做
+    「模型未能给出结论」的降级明示）。"""
+    if not isinstance(scorecard, dict) or scorecard.get("available") is not True:
         return []
     segments = scorecard.get("segments")
     if not isinstance(segments, list):
@@ -76,9 +80,9 @@ def collect_marked_conclusions(scorecard: Any) -> List[Dict[str, str]]:
         comment = seg.get("comment")
         if not isinstance(comment, str) or CONCLUSION_MARK not in comment:
             continue
-        stripped = comment.replace(CONCLUSION_MARK, "").strip()
-        if not stripped:
+        # 仅剩标记无实文的评语不上屏（无内容 ≠ 有内容）
+        if not comment.replace(CONCLUSION_MARK, "").strip():
             continue
         name = str(seg.get("name") or seg.get("key") or "评分段")
-        out.append({"name": name, "comment": stripped})
+        out.append({"name": name, "comment": comment.strip()})
     return out

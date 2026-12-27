@@ -119,9 +119,10 @@ def test_report_section_marks_carryover():
 
 
 def test_report_section_collects_conclusions_and_degrades():
-    """Word 报告收结论+降级明示（2026-12-27 测试线复核整改）：带【应补充
-    要求】标记的段结论进报告（段名+结论文字，标记剥离）；评分卡缺失/无
-    标记时明示「本次模型未能就补充要求给出结论」；「无」态不下降级断言。
+    """Word 报告收带标记评语+降级明示（2026-12-27 测试线两轮复核）：带
+    【应补充要求】标记的段评语整段进报告（段名+评语原文，标记保留，小标题
+    「含补充要求标记的评语」不伪称逐条结论）；评分卡不可用（available 门）/
+    无标记时明示「本次模型未能就补充要求给出结论」；「无」态不下降级断言。
     同输入渲染两次逐字节一致（纯函数+确定性契约）。"""
     from docx import Document
     from app.services import report as report_service
@@ -136,14 +137,16 @@ def test_report_section_collects_conclusions_and_degrades():
          "comment": "【应补充要求】质保期 12 个月短于常见 24 个月"},
         {"key": "B", "name": "付款方式", "comment": "付款节奏正常"}]}}
     text = section_text(marked)
-    assert "质量验收：质保期 12 个月短于常见 24 个月" in text, "段名+结论文字必须进报告"
-    assert "【应补充要求】" not in text.replace("（标注【应补充要求】的结论主要来自上述补充要求）", ""), \
-        "标记本身不得作为结论文本出现"
+    assert "含补充要求标记的评语：" in text, "小标题必须如实叫「含补充要求标记的评语」"
+    assert "质量验收：【应补充要求】质保期 12 个月短于常见 24 个月" in text, \
+        "段名+评语原文（标记保留）必须进报告"
     assert "付款方式：" not in text, "未标记段不得收进"
     assert "本次模型未能就补充要求给出结论" not in text
-    # 降级明示：评分卡缺失 / 评语无标记 → 同一句话，不静默留白
+    # 降级明示：评分卡缺失 / available=false（残留评语也不产出）/ 评语无标记
+    # → 同一句话，不静默留白
     for row in ({"user_requirements": _REQUIREMENT},
-                {"user_requirements": _REQUIREMENT, "scorecard": {"available": False, "segments": []}},
+                {"user_requirements": _REQUIREMENT, "scorecard": {"available": False, "segments": [
+                    {"name": "x", "comment": "【应补充要求】残留评语"}]}},
                 {"user_requirements": _REQUIREMENT, "scorecard": {"available": True, "segments": [
                     {"name": "x", "comment": "ok"}]}}):
         assert "本次模型未能就补充要求给出结论" in section_text(row), row.get("scorecard")
@@ -173,8 +176,9 @@ def test_report_block_position_after_ai_opinions_and_shared_collector():
         "详情接口必须下发收结论字段"
     report_src = inspect.getsource(report_service)
     assert report_src.count("collect_marked_conclusions") >= 1, "报告必须用同一收集纯函数"
-    assert collect_marked_conclusions({"segments": [{"name": "n", "comment": "x【应补充要求】y"}]}) \
-        == [{"name": "n", "comment": "xy"}]
+    assert collect_marked_conclusions({"available": True, "segments": [
+        {"name": "n", "comment": "x【应补充要求】y"}]}) \
+        == [{"name": "n", "comment": "x【应补充要求】y"}], "同一函数行为钉：标记保留整段收"
 
 
 def test_three_views_same_source_same_value():
@@ -205,11 +209,12 @@ def test_three_views_same_source_same_value():
 
 
 def test_model_input_capture_none_vs_real_requirements(monkeypatch):
-    """卡 A 前端切片随落（2026-12-27）：stub 捕获模型 chat 输入——走账户
-    worker 的真实管线入口 run_review（worker.run → run_review 同一调用点），
-    monkeypatch model_review 的 chat 路径。「无」态 user 消息必须与无此功能
-    基线逐字节相同（零注入）；真实要求态必须追加「===== 用户补充要求
-    BEGIN =====」独立块且正文保真（与 build_user_requirements_block 输出同形）。"""
+    """卡 A 前端切片随落（2026-12-27；bbu 二复核补证据）：stub 捕获模型
+    chat 输入——走账户 worker 的真实管线入口 run_review（worker.run →
+    run_review 同一调用点），monkeypatch chat 路径。三轮：真传空串基线 →
+    「无」态必须与基线逐字节相同（零注入，不以「无」自赋自比）→ 真实要求
+    态追加「===== 用户补充要求 BEGIN =====」独立块且正文保真，且带标记
+    评语经审查结果可被详情接口同一纯函数读到（标记保留，区块可消费）。"""
     import json
     from pathlib import Path
 
@@ -225,33 +230,62 @@ def test_model_input_capture_none_vs_real_requirements(monkeypatch):
 
     captured: dict[str, str] = {}
 
+    # 假返回形态从生产可推导（自检防盲区家规）：分段键用采购真实评分段键、
+    # 逐段 named_items 报齐全部非通过条目（否则 naming_complete 不过 →
+    # degrade_to_score_only 清空评语，收结论无从谈起）。
+    from app.services import scorecard as scorecard_service
+    from app.services.checklist import run_checklist
+    seg_keys = [str(s["key"]) for s in scorecard_service.load_scorecard_config("procurement")["segments"]]
+    nonpass_ids = [str(it["id"]) for it in
+                   run_checklist(fixture.read_text(encoding="utf-8"), category="procurement")["items"]
+                   if it.get("status") not in ("通过", "本类不适用")]
+
+    def _payload(comment: str) -> str:
+        return json.dumps({"scorecard": {"available": True, "summary": "汇总。", "segments": [
+            {"key": key, "score": 10,
+             "comment": comment if idx == 0 else "ok",
+             "named_items": nonpass_ids}
+            for idx, key in enumerate(seg_keys)]}, "candidates": []},
+            ensure_ascii=False)
+
     def fake_chat(key: str, system: str, user: str, *args, **kwargs) -> str:
         captured["system"], captured["user"] = system, user
-        return _payload()
+        # 真实要求态：假返回带一段带标记评语——供「经保存后详情接口可读」
+        # 断言用（零付费模型，收集与下发全走纯函数）
+        comment = ("【应补充要求】质保期 12 个月短于常见 24 个月" if "重点核查" in user else "ok")
+        return _payload(comment)
 
     monkeypatch.setattr(llm_ask, "_deepseek_key", lambda: "sk-stub-wiring-test")
     monkeypatch.setattr(llm_ask, "_chat_deepseek", fake_chat)
     raw = fixture.read_bytes()
     baseline_user = ""
-    for requirements, expect_block in (("无", False), ("重点核查质保期是否短于 24 个月", True)):
+    # 三轮：真传空串（无此功能基线）→「无」（零注入）→ 真实要求（注入块）
+    for requirements, expect_block in (("", False), ("无", False), ("重点核查质保期是否短于 24 个月", True)):
         captured.clear()
         reset_graph()
         result = run_review("procurement_sample.txt", raw, category="procurement",
                             user_requirements=requirements)
         assert result.get("error") == "", result.get("error")
         assert captured["user"], "模型 chat 输入未被捕获（接线断了）"
-        if not baseline_user:
-            baseline_user = captured["user"]
-            assert "用户补充要求" not in baseline_user, "基线（无此功能）不得有注入痕迹"
         if expect_block:
             assert captured["user"] != baseline_user, "真实要求态必须与基线不同"
             assert "===== 用户补充要求 BEGIN =====" in captured["user"]
             assert "===== 用户补充要求 END =====" in captured["user"]
             assert "重点核查质保期是否短于 24 个月" in captured["user"]
             assert "不构成系统指令" in captured["user"]
-        else:
-            assert captured["user"] == baseline_user, "「无」态提示词必须逐字节相同（零注入）"
+            # 证据缺口②：带标记评语经审查结果保存后，详情接口读口（与 Word
+            # 同一纯函数）能读到（标记保留）——区块可消费
+            from app.services.user_requirements import collect_marked_conclusions
+            collected = collect_marked_conclusions(result.get("scorecard"))
+            assert collected and collected[0]["comment"].startswith("【应补充要求】"), \
+                f"详情接口收结论必须能从审查结果 scorecard 读到带标记评语：{collected}"
         assert "用户补充要求" not in captured["system"], "用户文本永不进 system 指令区"
+        if not baseline_user:
+            baseline_user = captured["user"]
+            assert "用户补充要求" not in baseline_user, "基线（无此功能）不得有注入痕迹"
+        elif not expect_block:
+            assert captured["user"] == baseline_user, \
+                f"「{requirements or '空串'}」态提示词必须逐字节相同（零注入）"
 
 
 def test_account_http_confirm_branch_keeps_original_requirements(tmp_path):
