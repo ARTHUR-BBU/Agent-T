@@ -208,7 +208,7 @@
 **缺陷独立条目**：开闸态（missing_clauses_scoring on）下，非注记档（0.4/0.6 档）mc 条目的「未找到」在**复核重算路径**（objection_recheck.py `_rescore_after_recheck`）会进全局硬封顶名单（89/74）与默认评语名单，在**常规评分路径**（scorecard.py `postprocess`，mc 分流 continue）不会——同组条目两条路径结果不同。实测后果（测试线实跑复现）：lease-mc-09（0.4 档，D 段未找到）+ lessor_title（A 段需关注）异议纠回通过后，总分 87→复核重算 92→被压 74 并写封顶提示（提示还点名用户未异议过的 mc 条目名）；同组条目直接走常规路径=92「未见实质风险」caps_applied 空。换 lease-mc-04（0.6 档）同形（74 对 88）。与第六节注记档缺陷同族，但档位面不同（本次=非注记档，第六节=none 档）。
 
 **时间线（如实全录）**：发现人=法务老钱（2026-12-27 读码得出，未实跑，见意见书第二节末段「新发现」）→ 复现=测试线（同日实跑，探针 `.scratch-laneC/probes/probe-cap-parity-1227.py`+`.out.txt`，夹具=真实引擎对 fixtures-real/zhejiang-vehicle-lease-2024.docx 的出条，零 LLM）→ 修复=本 PR（objection_recheck.py 复核路径消费侧两处名单对齐常规路径 continue 语义；missing_clauses.py 引擎本体未动）→ 回归=同组条目两条路径开闸态 total/caps_applied/各段 comment/tier 逐字相等（tests/test_mc_cap_parity.py，红→绿对照验证）。
-**合并记录**：本缺陷修复随 PR #238（分支 fix-mc-cap-parity）合并，合并提交哈希=（待主会话在 #238 合并后报数补入）。
+**合并记录**：本缺陷修复随 PR #238（分支 fix-mc-cap-parity）合并，合并提交哈希=**2061e73aba69e5409811bbadfc1edfda1ecd8736**（main=2061e73，2026-12-27）。
 
 **修复口径与定性出处（两条并列）**：
 1. **明文口径**：老钱 2026-12-27 意见书（.scratch-laneC/laoqian-229-confirm.md）第二节第 2 条——「以常规路径为准，mc 只做段内扣分、不触发全局封顶；否则 60% 段内封顶这条护栏形同虚设，而且灰度证据全部出自常规路径」。
