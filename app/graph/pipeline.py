@@ -222,6 +222,7 @@ def node_model_review(state: ReviewState) -> ReviewState:
                 clause_index=state.get("clause_index"),
                 budget=state.get("budget"),
                 rule_config=snapshot.configuration() if snapshot else None,
+                user_requirements=state.get("user_requirements") or "",
             )
     except OwnedTransportError:
         raise
@@ -470,6 +471,7 @@ def run_review(
     review_id: str | None = None,
     rule_snapshot: RuleSnapshot | None = None,
     precheck_hint: dict[str, Any] | None = None,
+    user_requirements: str = "",
 ) -> dict[str, Any]:
     from app.services.evidence import rule_engine_version
 
@@ -496,6 +498,7 @@ def run_review(
             "rule_snapshot": snapshot,
             "rule_pack": rule_pack,
             "precheck_hint": precheck_hint,
+            "user_requirements": user_requirements,
         })
     ))
     # 批 2b-①：落库前做一次读路径同源归一化（canonical 化：坐标校验 +

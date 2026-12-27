@@ -243,6 +243,7 @@ def _start_review(
     rule_provenance: dict[str, Any] | None = None,
     parsed_text: str | None = None,
     trace_id: str | None = None,
+    user_requirements: str = "",
 ) -> str:
     """建档 + 启动后台审查线程（外部审计二轮 PR-C 从 upload 抽取）。
 
@@ -297,7 +298,7 @@ def _start_review(
     def _run_review_worker(
         review_id: str, fname: str, content: bytes, cat: str, budget: object | None,
         reused_text: str | None, stance: str = "neutral",
-        trace_id: str | None = None,
+        trace_id: str | None = None, user_requirements: str = "",
     ) -> None:
         # B2-3 §2.1：daemon 线程 contextvar 不自动继承——worker 顶部显式续证，
         # 管线内 record_node/transport 天然读到同一 trace（全链同号）
@@ -324,7 +325,9 @@ def _start_review(
                     review_id=review_id,
                     rule_snapshot=rule_snapshot,
                     precheck_hint=precheck_hint_from(precheck_record),
+                    user_requirements=user_requirements,
                 )
+
                 if result.get("error"):
                     store.update(
                         review_id,
@@ -383,7 +386,8 @@ def _start_review(
 
     threading.Thread(
         target=_run_review_worker,
-        args=(rid, filename, raw, category, budget, parsed_text, stance, trace_id),
+        args=(rid, filename, raw, category, budget, parsed_text, stance, trace_id,
+              user_requirements),
         daemon=True,
     ).start()
     # B2-3 §2.1：建单后按 trace 回填此前未关联的调用行（幂等，失败仅告警）
@@ -415,6 +419,7 @@ async def upload(
     stance: str = Form("neutral"),
     force: bool = Form(False),
     confirmation_token: str = Form("", max_length=128),
+    user_requirements: str = Form(""),
 ):
     # 品类必须显式合法（外部审计：未知品类此前会静默回退采购清单）
     try:
@@ -437,6 +442,13 @@ async def upload(
         raise HTTPException(status_code=503, detail="合同类型规则暂不可用，请稍后再试") from exc
     if configuration.get("hidden") or not stance_service.is_allowed(category, stance, configuration=configuration):
         raise HTTPException(status_code=422, detail=f"该合同类型不支持立场：{stance}")
+    # 卡 A（用户补充要求入口）：长度硬校验前置（超限 4xx，不静默截断）；
+    # 「无」态归一为零注入形态（None 语义由提示词层结构保证）
+    try:
+        from app.services.user_requirements import normalize_user_requirements
+        normalize_user_requirements(user_requirements)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
     # The selected entry must describe the same bytes that the worker will use,
     # even if the file changed after the initial list was read.
     supported_categories = [
@@ -682,6 +694,7 @@ async def upload(
             parsed_text=contract_text, trace_id=trace_id, rule_snapshot=snapshot,
             rule_provenance=({"source": "database_test", "category": category, "content_sha256": selected.sha256,
                               "version_id": selected.version_id, "generation": selected.generation} if selected else None),
+            user_requirements=user_requirements,
         )
     except Exception:
         _review_slots.release()
