@@ -65,6 +65,10 @@ class ReviewState(TypedDict, total=False):
     # P1-5 品类存疑警示：预审 suspect/summary 裁剪形态 {"suspect": bool, "summary": str}，
     # 由调用方从 precheck_record 注入，node_quality/node_objection 透传到提示词警示行
     precheck_hint: dict[str, Any] | None
+    # 卡 A（战略令开发件 A）：用户补充要求——codex P1（2026-12-27）：必须在
+    # State schema 声明，否则 LangGraph 静默丢弃未声明键，node_model_review
+    # 恒读空 fallback（worker 落库与 Word 展示正常=失效被掩盖）
+    user_requirements: str
     # 阶段 1.1：条款索引（clause_index.build_clause_index 产物），由 node_parse
     # 基于入库同款全文构建，坐标锚定该 text；纯展示增强，error 路径不产出
     clause_index: Any
@@ -222,6 +226,7 @@ def node_model_review(state: ReviewState) -> ReviewState:
                 clause_index=state.get("clause_index"),
                 budget=state.get("budget"),
                 rule_config=snapshot.configuration() if snapshot else None,
+                user_requirements=state.get("user_requirements") or "",
             )
     except OwnedTransportError:
         raise
@@ -470,6 +475,7 @@ def run_review(
     review_id: str | None = None,
     rule_snapshot: RuleSnapshot | None = None,
     precheck_hint: dict[str, Any] | None = None,
+    user_requirements: str = "",
 ) -> dict[str, Any]:
     from app.services.evidence import rule_engine_version
 
@@ -496,6 +502,7 @@ def run_review(
             "rule_snapshot": snapshot,
             "rule_pack": rule_pack,
             "precheck_hint": precheck_hint,
+            "user_requirements": user_requirements,
         })
     ))
     # 批 2b-①：落库前做一次读路径同源归一化（canonical 化：坐标校验 +

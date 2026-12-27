@@ -78,6 +78,7 @@ def run_model_review(
     clause_index: Optional[dict[str, Any]] = None,
     budget: Optional[Any] = None,
     rule_config: Optional[dict[str, Any]] = None,
+    user_requirements: str = "",
 ) -> dict[str, Any]:
     """Run the merged pass. Returns scorecard + blind halves.
 
@@ -181,6 +182,17 @@ def run_model_review(
     else:
         system = scorecard.build_system_prompt(segments, policies or [])
         user = scorecard.build_user_prompt(text or "", scoring_items)
+
+    # 卡 A（用户补充要求入口，战略令 2026-12-27）：none 态零注入——block 为
+    # 空串时 user 与无此功能时逐字节相同；text 态独立块尾拼（自带声明行+
+    # BEGIN/END 标记，用户文本永不进 system 指令区）
+    from app.services.user_requirements import (
+        build_user_requirements_block,
+        normalize_user_requirements,
+    )
+    _block = build_user_requirements_block(normalize_user_requirements(user_requirements))
+    if _block:
+        user = user + "\n\n" + _block
 
     # 预算检查点（阶段 0.5）：调用前扣减，耗尽走软降级（同 llm_error 形态，
     # 不硬失败）。重试前同样检查——「第 1 次成功、重试时预算尽」也正确降级
