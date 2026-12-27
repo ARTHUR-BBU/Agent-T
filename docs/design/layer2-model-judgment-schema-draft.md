@@ -1,4 +1,6 @@
-# 层 2 模型判定输出 Schema 草案（v0.7，2026-12-27，老钱二轮签条件全落，送三轮签）
+# 层 2 模型判定输出 Schema 草案（v0.9，2026-12-27）
+
+> 变更记录：v0.7（二轮签条件）→v0.8（退回三处补齐+两建议）→**v0.9**（老钱三轮四条随手改+六条外审处置：facts 数组/rule_status 加「红线」/引文校验只对模型产出/硬护栏按具体写法粒度/输入口径节恢复/items id 唯一）。schema_version 同步 0.9。
 
 > v0.6→v0.7：硬约束 5 定稿=方案 B+老钱四附加条件；overall_reason 挪顶层与 tier 同级+降级程序回填固定句；3a 计数器拆两个；硬约束 11 补过渡期不展示；JSON 示例数字换占位符；evidence_span 画进 JSON；schema_version 0.7。
 
@@ -7,6 +9,10 @@
 > v0.4→v0.5：①留白来源清单补技术服务（四品类保密栏+期限聚合占位，匹配器采购/技术服务两品类共用）②硬约束 5 的 rule_status 口径改照引擎现状（通过或未找到+非阻断旗标，非需关注）+rule_status 映射方案三选一送老钱裁③写明老钱第 10 件空白范本栏目（价款/标的/签署与印章）与现行 blank 范围的差④交叉引用号修正+示例 total 修正+可空标注。
 
 > 流程：老钱 v0.3 签认=不能原样落码+4 必改+若干其次项（laoqian-layer2-schema-signing.md）→本版逐条落→测试线送老钱二轮签→codex/bbu 并审（PR #242 同步更新）→过审落 S2。
+
+## 输入口径（bbu 外审第 5 条，恢复节）
+
+主判定输入=层 1 事实清单+规则档位与规则原文要求包+用户补充要求原文+**合同原文（全文，长文可定位回取——模型按 span/条目定位取读，不整卷塞提示词）**。
 
 ## 字段产出方（模型可声称的字段只有一小撮）
 
@@ -19,15 +25,17 @@
 ```json
 {
   "run_meta": { "run_id": "…", "batch_id": "…", "model": "…", "prompt_version": "…",
-                "rule_version_hash": "…", "stance": "…", "schema_version": "0.7" },
+                "rule_version_hash": "…", "stance": "…", "schema_version": "0.9" },
   "items": [
     { "item_id": "lease-mc-04",
-      "fact": { "kind": "…七形态…", "span": [s,e], "quote": "…", "locator": "…", "note": "…" },
-      "rule_status": "通过|需关注|未找到|本类不适用|null",
-      "rule_status_mapped": null,       // 方案 B 留痕：blank 条目层 2 映射后档位（引擎原值见 rule_status，blank_mapped 旗标二选一记法，落码时定一）
+      "facts": [ /* 同一条目可有多事实（codex P2：采购期限条 hit+blank 并存是主干实态，fact_inventory.py:137-144 依次追加）；
+                    相容约束与留白约束对数组内**每个事实**生效：任一在场形态事实⇒禁判未找到；任一 blank 事实⇒触发留白映射；absent+判需关注⇒evidence_span */ 
+                { "kind": "…", "span": [s,e], "quote": "…", "locator": "…", "note": "…" } ],
+      "rule_status": "通过|需关注|未找到|红线|本类不适用|null",   // 「红线」=引擎条件式红线 STATUS_REDLINE（missing_clauses.py:508，层 1 存 engine_status）；null=引擎未出项（fact_inventory.py:316），层 1 以 absent/keyword 形态补事实
+      "rule_status_mapped": null,       // 方案 B 留痕（记法定一）：非 blank 条目恒 null；blank 条目=「需关注」——单一字段记法
       "model_status": "通过|需关注|未找到|本类不适用",
       "model_reason": "…",
-      "consistent": true,
+      "consistent": true,               // 口径（待老钱签时确认）：对**引擎原值** rule_status 算（忠实记录规则与模型异同）；映射值只作层 2 视图交模型的基准，不进 consistent
       "hardline_hit": false,            // 程序回填，取值定义见「hardline_hit 取值」节
       "hardline_dispute": null,         // 四要件（quote/span/category/reason）
       "upgrade_evidence": null,         // 硬约束 3a：非硬红线的规则需关注被改判「通过」时必带 {quote, span}
@@ -61,7 +69,7 @@
 
 | fact.kind | hardline_hit（程序） | 说明 |
 |---|---|---|
-| hit / condition_hit | 该条目属 29 条硬红线清单时 true，否则 false | 主事实在场 |
+| hit / condition_hit | **命中的具体写法属 29 条硬红线写法清单时 true，否则 false**（老板口径=19 条目 29 条具体写法，按写法算不按条目——条目内普通写法命中不算硬红线置顶；bbu 外审第 4 条，优先级最高） | 主事实在场 |
 | keyword_hit | false | 词形在场未触发条件红线，不属硬红线命中 |
 | absent | false | 缺失类 |
 | blank | false（关键留白另行按条目档位约束） | 留白不是硬红线命中 |
@@ -72,12 +80,12 @@
 
 ## Schema 层硬约束（失败→定向重问一次→仍败降级）
 
-0. **items 全集**：item_id 集合与层 1 清单严格相等，缺条或多条拒。
+0. **items 全集且唯一**：item_id 集合与层 1 清单严格相等（不缺不多）**且无重复 id**，任一违反拒。
 1. **枚举**：两套档位枚举分开；severity_hint 仅「需关注|红线」；分数整数。
-2. **硬护栏（硬红线）**：`hardline_hit=true` ⇒ `model_status` 仅两种合法值——「需关注」，或「通过」且带完整四要件 `hardline_dispute`{quote,span,category∈{否定句,例外约定,等价合规写法,未归类},reason}；「本类不适用」拒；未归类计数+标人工；命中永远置顶不删。**总评理由必须提到**：任一 `hardline_hit=true` ⇒ `overall_reason` 非空且须写明该存疑（老钱第 5 件条件②落点，v0.4 新增字段）。
+2. **硬护栏（硬红线）**：`hardline_hit=true` ⇒ `model_status` 仅两种合法值——「需关注」，或「通过」且带完整四要件 `hardline_dispute`{quote,span,category∈{否定句,例外约定,等价合规写法,未归类},reason}；「本类不适用」拒；未归类计数+标人工；命中永远置顶不删。**总评理由必须提到**：任一 `hardline_hit=true` ⇒ 顶层字段 `overall_reason` 非空且须写明该存疑（老钱第 5 件条件②落点）。
 3. **偏保守铁律（仅两条硬拦，签认版）**：①任一硬红线置顶显示 ②模型判定未执行 ⇒ `tier≠"未见实质风险"`。依据只引老钱第 3 件「不作硬门禁，但必须看得见」（v0.3 括注非其话，删除）。
 3a. **非硬红线规则需关注改判通过必须带证据（v0.4 新增，老钱必改第 1 条）**：`rule_status="需关注"` 且 `hardline_hit=false` 且 `model_status="通过"` ⇒ 必带 `upgrade_evidence`{quote, span} 且逐字校验；带证据改判成功计 `rule_attention_upgraded`，缺证据被拒计 `upgrade_evidence_missing_rejected`。
-4. **事实-档位相容**：`kind∈{hit,condition_hit,exempted_hit,superseded_hit}` ⇒ 禁「未找到」；`kind="absent"` 判「需关注」⇒ 必带独立 `evidence_span`；`keyword_hit` 允许「未找到」（词在义务不在）。
+4. **事实-档位相容（对 facts 数组每项生效）**：`kind∈{hit,condition_hit,exempted_hit,superseded_hit}` ⇒ 禁「未找到」；`kind="absent"` 判「需关注」⇒ 必带独立 `evidence_span`；`keyword_hit` 允许「未找到」（词在义务不在）。
 5. **留白（条件 10 含例外；v0.5 口径照引擎现状改+方案送裁）**：`kind="blank"` ⇒ 默认「需关注」，**非关键留白例外**（老钱原话「编号、联系人算通过」）——关键/非关键定死在**规则层**，模型无杠杆。
    - **rule_status 现状口径（测试线 19:1x 回源）**：现行引擎对留白给「通过或未找到+非阻断旗标」，checklist.py:948-950「旗标≠风险警报（不判需关注、不进封顶口径）」、procurement yaml:312「未找到+blank_flag 旗标（不是风险警报）」——v0.4 写「blank 条目 rule_status 须为需关注」与引擎现状不符，撤回。rule_status 是程序回填，照现状就是通过或未找到。
    - **留白档位映射——老钱二轮已裁=方案 B，附四附加条件（定稿）**：
@@ -85,14 +93,15 @@
      - 条件 1 映射留痕：落库同时记引擎原值 rule_status 与映射后值（`rule_status_mapped` 或 `blank_mapped` 旗标）
      - 条件 2 只改档位不进封顶不改分数
      - 条件 3 要求包两句：留白统一按需关注呈现+固定句；「留白条目所在段不得给满分」=显式要求（非硬拦），违反进计数器 `blank_segment_full_score_violation` 单列报
-     - 条件 4 技术服务期限留白按 B 映射=解锁 2026-10-16 锁定——**动之前把那张样卷摆给老钱看**（施工前置检查项）
+     - 条件 4 技术服务期限留白按 B 映射=解锁 2026-10-16 锁定——**动之前把那张样卷摆给老钱看（已列 S2 施工单 Pass List）**
+     - 盲评对照表技术服务期限留白行标「层 2 映射·引擎原值未找到·待老钱看样卷」
      - 现状档位并存事实（测试线补全，老钱记测试线的账）：采购期限留白自 T1a（12-23）起已是需关注（proc yaml:216-219 need_attention require_hit_type:["blank"]）；技术服务期限与四品类保密栏=未找到+旗标；有实质期限但另有空白占位=通过+旗标
      - 方案 A（改规则层）不进 S2，独立规则变更卡挂账走规则准入，老钱看过样卷再定
    - **范围差写明（澄清 3）**：老钱第 10 件点名的空白范本栏目是价款、标的、签署与印章；现行引擎 blank 来源=四品类保密栏（lease:438/nda:126/proc:344/ts:446）+采购期限聚合匹配器空白占位——价款/标的/签署栏留白**不出 blank**，只会出「未找到」。两套范围的对应关系在层 2 要求包里写明，避免模型按第 10 件想象留白面。
    - 固定句「骨架在场、内容空白、签署前须填写」进要求包。
-6. **引文可核**：quote+span 与合同原文逐字校验，不符拒+计数。
+6. **引文可核（v0.9 收窄）**：逐字校验**只对模型产出的 quote**（extra_findings、hardline_dispute、upgrade_evidence、user_requirements_conclusion.span 引文）——程序回填的 fact.quote 不是逐字（checklist.py:1143 前后 40 字+换行转空格+省略号），对它校验会错拒且重问修不了；程序回填侧另行保存精确切片与坐标备核。
 7. **自洽**：total=程序求和；tier 落 reference_score 区间（90/70/50 整数，老钱签认线不改不加档；贴线值按贴线处理不当整档漏判）；不符重问时**先确认档位再改数字**（`retier_blocked_rescored` 留痕改的是哪个，防止重问把档位往下压）。
-8. **降级（老钱第 8 件全款）**：折算映射冻结带版本（非退役公式分；两道上限在折算里必须硬——模型不在只剩它挡）；整卷回退（无部分降级），先重试失败批再整卷降级，降级率按原因单列报；`tier_source="rule_fallback"`、条目档位回退规则档位、total/reference_score 置 null；临时总评≠「未见实质风险」（折算若折出未见实质风险，临时总评取「有几处要留心」）；`user_requirements_conclusion.answer_given=false`+`unanswered_note="模型未执行，补充要求未作答"`（不得静默不得显示成「无」）；**`extra_findings` 置空**（v0.4 新增写死）；随标文案区分「规则折算未发现需关注项」vs「发现 N 处」——用户动作是重跑不是去找条款。
+8. **降级（老钱第 8 件全款）**：折算映射冻结带版本（非退役公式分；两道上限在折算里必须硬——模型不在只剩它挡）；整卷回退（无部分降级），先重试失败批再整卷降级，降级率按原因单列报；`tier_source="rule_fallback"`、条目档位回退规则档位、total/reference_score 置 null；临时总评≠「未见实质风险」（折算若折出未见实质风险，临时总评取「有几处要留心」）；`user_requirements_conclusion.answer_given=false`+`unanswered_note="模型未执行，补充要求未作答"`（不得静默不得显示成「无」）；**`extra_findings` 置空**（v0.4 新增写死）；随标文案区分「规则折算未发现需关注项」vs「发现 N 处」——用户动作是重跑不是去找条款；**overall_reason（顶层字段）程序回填固定句，不得为空**。
 9. **「无」补充要求态**：conclusions=[] 且无 user_req_tagged=true。
 10. **额外发现红线档（老钱条件）**：severity_hint=「红线」⇒ quote/span/reason 强制缺一即拒；呈现置顶标「AI 额外发现」（呈现层义务）；任一红线 ⇒ `tier≠"未见实质风险"`（Schema 硬拦——自洽约束，只往保守压，防自相矛盾，不防漏报）；不算进 29 条、不进「被异议=0」分母；「只列风险不列提示性备注」进要求包（否则备注挤进需关注）；**观察项**：红线标滥观察——盲评单列「无红线级风险样卷上红线条数」，金标外红线按第 7 件②送老钱裁；第三档等盲评分布再定。
 11. **过渡期并存**：S2 关时用户面走现行段评语扫描（#241 形态），并存到 S3；**层 2 视图切换前不对用户展示，只用于盲评与内部对照**。
