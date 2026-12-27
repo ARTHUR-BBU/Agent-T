@@ -364,9 +364,11 @@ def _rescore_after_recheck(
       代码强制，不捏造模型意见）。
     未受影响分段逐字节不动；封顶/总分/tier 按更新后全量条目重算（mc
     注记是否进评分沿用 missing_clauses_scoring 切闸，与
-    model_review._scoring_items 同口径）；仅确定性默认 summary 文案按
-    新总分重写，模型评语一字不动。评分卡不可用/无分段（降级形态）时
-    原样返回，不做半截改写。
+    model_review._scoring_items 同口径；mc 只做段内扣分、不进全局
+    89/74 封顶名单与默认评语名单——与常规路径 scorecard.postprocess
+    的 continue 语义对齐，老钱 2026-12-27 裁定）；仅确定性默认 summary
+    文案按新总分重写，模型评语一字不动。评分卡不可用/无分段（降级形
+    态）时原样返回，不做半截改写。
     """
     if not isinstance(sc, dict) or not sc.get("available"):
         return sc
@@ -374,7 +376,8 @@ def _rescore_after_recheck(
     if not isinstance(segments, list) or not segments:
         return sc
     # mc 切闸（与 model_review._scoring_items 同口径）：pool 是**唯一评分输入**
-    # （floor 分流/全局硬封顶 hard_names/默认扣分评语 names 三处共用）——
+    # （floor 分流共用；全局硬封顶 hard_names 与默认扣分评语 names 在 pool 之
+    # 上再排 mc，见下方两处分流注记）——
     # #228 follow-up（bbu 反例 2026-12-27 第二轮）：原实现在 flag-on 时 pool
     # 不排 none 档，导致 473-489 全局硬封顶把注记档未找到计入 hard_names
     # （满分卷被误压 74 封顶）+458-467 默认评语混入注记条目。修复：开闸态
@@ -462,21 +465,37 @@ def _rescore_after_recheck(
                                       f"（释放 {len(released_names)} 条费率 {round(released, 2)}，"
                                       f"{'F5 有据上限' if capped_by_f5 else '整段重算'}）")[:300]
         # 自动生成段评语随复核纠回重算（模型自有评语不含该标记，一字不动）
+        # mc 封顶路径一致性（老钱读码发现 2026-12-27，以常规路径为准）：
+        # scorecard.postprocess（常规路径）的默认评语名单 seg_hard_names 在 mc
+        # 分流处 continue，不含 mc 条目名——此处对齐：mc 不进默认评语名单
+        # （只做段内扣分，不点名；否则用户会看到常规路径从未提示过的 mc 名）
         comment = str(s.get("comment") or "")
         if comment.startswith("存在需关注/未找到项：") and not s.get("na"):
             names = [
                 str(it.get("name") or str(it.get("id") or ""))
                 for it in scoring_pool
                 if str(it.get("segment") or "") == key
+                and it.get("tag_source") != "missing_clause"
                 and it.get("status") in (STATUS_ATTENTION, STATUS_NOT_FOUND)
             ]
             s["comment"] = ("存在需关注/未找到项：" + "、".join(names)) if names else ""
     total = sum(int(s.get("score") or 0) for s in segments)
     old_total = int(sc.get("total") or 0)
-    # 硬性封顶按更新后全量条目重算
+    # 硬性封顶按更新后全量条目重算。
+    # mc 封顶路径一致性（老钱读码发现 2026-12-27，裁决口径=以常规路径为准）：
+    # 明文口径=老钱 2026-12-27 意见书（.scratch-laneC/laoqian-229-confirm.md）
+    # 第二节第 2 条「以常规路径为准，mc 只做段内扣分、不触发全局封顶」；
+    # 沉默证据=T2 开工卡（.scratch-laneC/t2-open-card.md）第二节施工内容
+    # 第 2 条只设段内 60% 封顶，全文无 mc 进全局 89/74 名单的明文。
+    # 代码对齐面：scorecard.postprocess（常规路径）463-477 行 mc 进段内
+    # 扣分表后 continue——不入 seg_hard_names（全局名单）也不触发 core 段
+    # 判定；缺省 None 存量条目虽按 0.6 进池，同样按 tag_source 在此排除
+    # （口径跟条目身份走，不跟档位走；关闸态 mc 本就不在池，行为不变）。
     hard_names: list[str] = []
     core_hard = False
     for it in scoring_pool:
+        if it.get("tag_source") == "missing_clause":
+            continue
         if it.get("status") in (STATUS_ATTENTION, STATUS_NOT_FOUND):
             hard_names.append(str(it.get("name") or str(it.get("id") or "")))
             if str(it.get("segment") or "") in scorecard.CORE_SEGMENTS:
