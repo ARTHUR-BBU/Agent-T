@@ -40,7 +40,11 @@ class MatchResult:
     """匹配器命中对象（五字段，一次匹配多处复用：状态/quote/hits/全文兜底）。
 
     blank_flag（可选第六字段，P2 期限锚定新增，默认 False 向后兼容）：
-    有实质期限命中但另有独立空白占位条款——通过 + 非阻断旗标（老钱裁定）。"""
+    有实质期限命中但另有独立空白占位条款——通过 + 非阻断旗标（老钱裁定）。
+    blank_spans（可选第七字段，卡B层1 codex P2 修复新增，默认空向后兼容）：
+    聚合命中伴随的独立空白条款坐标 (start, end, quote) 列表——聚合 hit_type
+    （anchored 等）不再吞并独立留白事实，事实侦查层按此恢复空白事实坐标
+    （判定本体不变，纯附加信息）。"""
 
     matched: bool
     start: int | None
@@ -48,6 +52,7 @@ class MatchResult:
     evidence: str
     hit_type: str
     blank_flag: bool = False
+    blank_spans: tuple[tuple[int, int, str], ...] = ()
 
 
 _MATCHERS: dict[str, Callable[[str], MatchResult]] = {}
@@ -218,14 +223,16 @@ def _match_procurement_term(text: str) -> MatchResult:
         cls, s, e, q = pending[0]
         return MatchResult(True, s, e, q, "pending")
     if anchored or has_unlabeled:
+        blank_spans = tuple((s, e, q) for _c, s, e, q in blanks)
         if anchored:
             _, s, e, q = anchored[0]
-            return MatchResult(True, s, e, q, "anchored", blank_flag=bool(blanks))
+            return MatchResult(True, s, e, q, "anchored", blank_flag=bool(blanks),
+                               blank_spans=blank_spans)
         # 无标签数字链路：hit_type 保留原身份（存量行为，老钱签字前置条件）；
         # 坐标用链路命中本身（_match 消费要求坐标非空）
         us, ue, uq = has_unlabeled  # type: ignore[misc]
         return MatchResult(True, us, ue, uq, "unlabeled_numeric",
-                           blank_flag=bool(blanks))
+                           blank_flag=bool(blanks), blank_spans=blank_spans)
     if blanks:
         cls, s, e, q = blanks[0]
         return MatchResult(True, s, e, q, "blank")
