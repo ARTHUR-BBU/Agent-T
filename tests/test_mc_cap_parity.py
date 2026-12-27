@@ -25,13 +25,22 @@ total / caps_applied / 各段 comment / tier **逐字相等**。
 - 「模型原分低于地板」分支（A 段，模型分 5 < 地板）→
   test_parity_model_score_below_floor
 - 关闸态两路径等值（行为不变）→ test_parity_flag_off
+- 0.6 档 × D 段 × 未找到、**缺失条款自己被纠回**降半档为需关注（生产异议
+  成功落点）→ test_parity_mc_downgraded_to_attention
+- 两条 0.6 档 × D 段 × 未找到（60% 段内封顶咬合）纠回其一 →
+  test_parity_two_mc06_one_downgraded_segment_cap
+- 0.4 档 × A 段 × 未找到纠回为需关注 + 同段 regular 需关注（需关注态 mc
+  的生产形态）→ test_parity_mc_attention_after_own_recheck
 - 有意不覆盖：none 注记档（tests/test_t228_mc_none_recheck.py 已盖）；
-  需关注态 mc（引擎对 mc 只出未找到/红线，需关注态生产不可达——防御态
-  见 objection_recheck.py 需关注封顶钳注释，「探针形态生产不可达」判例）；
   缺省不写 score_weight（四品类 yaml 38 条全部显式写档位无一缺省——老钱
   意见书第一节查证在案）；「模型原分落在旧下限与新下限之间」的同段纠回格
-  ——已知不等值带（F5 方案 b 固有局限，#225 既有挂账，详见裁决书
-  AUDIT_228_a9a1fcd.md 第七节，本 PR 不修不扩范围）。
+  ——已知不等值带（压过分分支混同「被压平」与「原分恰在下限」所致，
+  #225 既有挂账，定性详见裁决书 AUDIT_228_a9a1fcd.md 第 7.1 节，本 PR
+  不修不扩范围）。
+
+可达性口径（老钱 2026-12-27 C3 更正，原「需关注态 mc 生产不可达」说法作废）：
+引擎初次出条不出需关注；objection_recheck 降档分流把纠回成功的缺失条款降
+半档为需关注——这才是需关注态 mc 在生产上的形态，本文件予以覆盖。
 """
 import copy
 import sys
@@ -84,11 +93,16 @@ def _regular(item_id: str, status: str, **overrides) -> dict:
 
 
 def _post_state(items, downgraded_ids):
-    """复核纠回后的条目终态（与 apply_recheck 降档落码同形态）。"""
+    """复核纠回后的条目终态（与 apply_recheck 降档落码同形态）：
+    regular 需关注→通过；缺失条款（含未找到）降半档→需关注——mc 永不
+    直达通过（老钱③：词表命中只证字面在场，objection_recheck 分流语义）。"""
     out = copy.deepcopy(items)
     for iid, old_st in downgraded_ids:
         tgt = next(p for p in out if p["id"] == iid)
-        tgt["status"] = "通过"
+        if tgt.get("tag_source") == "missing_clause":
+            tgt["status"] = "需关注"
+        else:
+            tgt["status"] = "通过"
         tgt["recheck_original_status"] = old_st
     return out
 
@@ -114,7 +128,10 @@ def _recheck_path(pre_items, downgraded_ids, flag, payload=None):
     dg = []
     for iid, old_st in downgraded_ids:
         tgt = next(p for p in post_items if p["id"] == iid)
-        tgt["status"] = "通过"
+        if tgt.get("tag_source") == "missing_clause":
+            tgt["status"] = "需关注"
+        else:
+            tgt["status"] = "通过"
         tgt["recheck_original_status"] = old_st
         dg.append((tgt, old_st))
     return copy.deepcopy(_rescore_after_recheck(pre, post_items, dg, configuration=cfg))
@@ -125,6 +142,7 @@ def _brief(sc):
         "total": sc.get("total"),
         "tier": sc.get("tier"),
         "caps_applied": sc.get("caps_applied"),
+        "scores": {s["key"]: s.get("score") for s in sc.get("segments") or []},
         "comments": {s["key"]: s.get("comment") for s in sc.get("segments") or []},
     }
 
@@ -250,6 +268,69 @@ def test_parity_model_score_below_floor():
         "地板从未压分：A 段应保持模型原始分 5（不白送）"
     )
     assert brief["caps_applied"] == []
+
+
+# ── C1（老钱定向确认 2026-12-27）：缺失条款条目自己被纠回——生产异议成功
+#    落点（此前所有测试/探针被纠回的都是常规条目）──
+
+def test_parity_mc_downgraded_to_attention():
+    """C1-格一：0.6 档 lease-mc-04 D 段未找到，用户异议成功→mc 降半档为
+    需关注（mc 永不直达通过）：复核前 D=8 总分 88，纠回后两路径 D=12
+    总分 92；留痕 released_rate=4.0/floor_new=12/applied=12（整段重算）。"""
+    mc = _mc("lease-mc-04", status="未找到")
+    assert mc.get("score_weight") == "0.6", f"夹具前置校验：mc-04 应为 0.6 档，实得 {mc.get('score_weight')}"
+    assert mc.get("segment") == "D"
+    brief = _assert_parity([mc], [("lease-mc-04", "未找到")])
+    assert brief["total"] == 92 and brief["caps_applied"] == []
+    assert brief["scores"]["D"] == 12, f"纠回后 D 应为 12，实得 {brief['scores']['D']}"
+    post = _recheck_path([copy.deepcopy(mc)], [("lease-mc-04", "未找到")], True)
+    ledger = post.get("rescore_ledger") or []
+    assert len(ledger) == 1 and ledger[0]["released_rate"] == 4.0
+    assert ledger[0]["floor_new"] == 12 and ledger[0]["applied"] == 12
+    assert ledger[0]["cap_source"] == "整段重算"
+
+
+def test_parity_two_mc06_one_downgraded_segment_cap():
+    """C1-格二：两条 0.6 档 D 段未找到（扣 24 触 60% 段内封顶=8），纠回其中
+    一条（lease-mc-04 降半档）——预期两路径 D=8 总分 88，留痕
+    released_rate=4.0/floor_new=8/applied=8（封顶咬合）。
+    构造形态生产可达性标注（#221 判例）：lease 卷 D 段仅 mc-04 一条 0.6，
+    第二条 0.6 由 mc-09 改档位构造（真实 0.4）——改档形态生产不可达，本格
+    为 60% 段内封顶咬合的机制覆盖格。"""
+    mc4 = _mc("lease-mc-04", status="未找到")
+    mc9 = _mc("lease-mc-09", status="未找到", score_weight="0.6")  # 构造：真实 0.4
+    assert mc4.get("segment") == "D" and mc9.get("segment") == "D"
+    brief = _assert_parity([mc4, mc9], [("lease-mc-04", "未找到")])
+    assert brief["total"] == 88, f"期望 88（60% 段内封顶咬合），实得 {brief['total']}"
+    assert brief["scores"]["D"] == 8
+    assert brief["caps_applied"] == []
+    post = _recheck_path(
+        [copy.deepcopy(mc4), copy.deepcopy(mc9)], [("lease-mc-04", "未找到")], True)
+    ledger = post.get("rescore_ledger") or []
+    assert len(ledger) == 1 and ledger[0]["released_rate"] == 4.0
+    assert ledger[0]["floor_new"] == 8 and ledger[0]["applied"] == 8, (
+        f"封顶咬合留痕不符：{ledger}"
+    )
+
+
+def test_parity_mc_attention_after_own_recheck():
+    """C3：需关注态 mc 的生产形态（纠回成功的缺失条款降半档，引擎初次出条
+    不出此态）——lease-mc-02（A/0.4）未找到经异议纠回为需关注，同段
+    lessor_title 需关注保持：两路径 A=2 总分 89，封顶提示只含【出租权限】
+    （mc 需关注不进全局封顶名单——本 PR 修复语义在需关注态同样成立）。"""
+    mc = _mc("lease-mc-02", status="未找到")
+    sj = _regular("lessor_title", "需关注")
+    assert mc.get("segment") == "A" and sj.get("segment") == "A"
+    brief = _assert_parity([mc, sj], [("lease-mc-02", "未找到")])
+    assert brief["total"] == 89, f"期望 89（A=2 常规硬伤封顶），实得 {brief['total']}"
+    assert brief["scores"]["A"] == 2
+    assert brief["caps_applied"] == [
+        "因存在【出租权限】需关注/未找到项，总分已按上限 89 封顶（失分不能互相抵扣）"
+    ], f"封顶提示只准点名 regular 硬伤，实得 {brief['caps_applied']}"
+    assert brief["comments"]["A"] == "存在需关注/未找到项：出租权限"
+    # 复核后 mc 现档确为需关注（降半档生产形态）
+    post_items = _post_state([mc], [("lease-mc-02", "未找到")])
+    assert next(p for p in post_items if p["id"] == "lease-mc-02")["status"] == "需关注"
 
 
 # ── 关闸态不回归（mc 本就不进池，行为不变）──
