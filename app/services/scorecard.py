@@ -461,11 +461,16 @@ def postprocess(
             st = status_of_item.get(iid)
             it_full = item_by_id.get(iid) or {}
             if it_full.get("tag_source") == "missing_clause":
-                # mc 条目：score_weight 照录档位（0.6/0.4；none/缺省=现行
-                # 0.6 兜底——切闸只作用未找到态，需关注走 DEDUCTION_ATTENTION
+                # mc 条目：score_weight 照录档位（0.6/0.4；缺省=现行 0.6 兜底
+                # ——切闸只作用未找到态，需关注走 DEDUCTION_ATTENTION）
+                # #228 follow-up：注记档（none）不入 mc 评分表——防御性对齐
+                # _scoring_items（上游已滤，此路径本应不可达；原 none→0.6
+                # 兜底与池排除语义相抵，留之即留隐患）
                 sw = it_full.get("score_weight")
+                if sw == "none":
+                    continue  # 不入 regular 列表也不入 mc 表（注记档零评分面）
                 try:
-                    coef = float(sw) if sw not in (None, "none") else DEDUCTION_NOT_FOUND
+                    coef = float(sw) if sw is not None else DEDUCTION_NOT_FOUND
                 except (TypeError, ValueError):
                     coef = DEDUCTION_NOT_FOUND
                 seg_mc_statuses.append((st, coef))
