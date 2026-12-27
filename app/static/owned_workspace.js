@@ -709,21 +709,23 @@
     // 视图一：按风险等级（风险优先：红线→需关注→未找到→通过→本类不适用；
     // 旧数据可能出现的「已争议撤回」等未列档位归「其他」兜底，不丢节点）
     const order = ["红线", "需关注", "未找到", "通过", "本类不适用"];
-    const grouped = [];
+    const grouped = [];   // [{items, isOther}]——兜底组用显式旗标，不用位置推断
     const listed = new Set();
     for (const st of order) {
       const group = items.filter((it) => it.status === st);
-      if (group.length) { listed.add(st); grouped.push(group); }
+      if (group.length) { listed.add(st); grouped.push({items: group, isOther: false}); }
     }
     const rest = items.filter((it) => !listed.has(it.status));
-    if (rest.length) grouped.push(rest);
-    const riskView = grouped.map((group) => ({
-      label: `${group[0].status || "其他"}（${group.length}）`,
+    if (rest.length) grouped.push({items: rest, isOther: true});
+    const riskView = grouped.map(({items: group, isOther}) => ({
+      // 兜底组组名固定「其他」——混合未列档位的条目不能冒充第一条的状态
+      label: `${isOther ? "其他" : group[0].status}（${group.length}）`,
       anchor: anchorOf(group[0].id),   // 分组节点定位到组内第一条
       children: group.map(leafOf),
     }));
-    // 视图二：按合同段落（primary_clause_id 优先、clause_ids 首个兜底，经
-    // clause_index 映射成段落标题；未定位到条款的条目归「未定位条款」一组）
+    // 视图二：按合同段落。归组键=条款编号（primary_clause_id 优先、clause_ids
+    // 首个兜底；同标题的不同条款是不同组），标题只用于显示；标题重复时组名
+    // 附条款编号区分。未定位到条款的条目归「未定位条款」一组。
     const headings = {};
     const index = data && data.clause_index;
     if (index && Array.isArray(index.clauses)) {
@@ -732,15 +734,23 @@
     const byClause = new Map();
     for (const it of items) {
       const cid = it.primary_clause_id || (Array.isArray(it.clause_ids) ? it.clause_ids[0] : "") || "";
-      const key = (cid && headings[cid]) || "未定位条款";
+      const key = cid || "未定位条款";
       if (!byClause.has(key)) byClause.set(key, []);
       byClause.get(key).push(it);
     }
-    const clauseView = [...byClause.entries()].map(([heading, group]) => ({
-      label: `${heading}（${group.length}）`,
-      anchor: anchorOf(group[0].id),
-      children: group.map(leafOf),
-    }));
+    // 标题重复检测：同标题出现在多个条款编号→组名附编号，否则只用标题
+    const headingCount = new Map();
+    for (const key of byClause.keys()) {
+      if (key === "未定位条款") continue;
+      const h = headings[key] || key;
+      headingCount.set(h, (headingCount.get(h) || 0) + 1);
+    }
+    const clauseView = [...byClause.entries()].map(([key, group]) => {
+      const heading = key === "未定位条款" ? key : (headings[key] || key);
+      const label = key !== "未定位条款" && headingCount.get(heading) > 1
+        ? `${heading}（${key}）` : heading;
+      return {label: `${label}（${group.length}）`, anchor: anchorOf(group[0].id), children: group.map(leafOf)};
+    });
     return [
       {label: "按风险等级", anchor: "#items", children: riskView},
       {label: "按合同段落", anchor: "#items", children: clauseView},
