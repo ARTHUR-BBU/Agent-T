@@ -25,7 +25,7 @@ def test_cancel_during_precheck_retains_slot_and_marks_job_failed(monkeypatch):
         return None
 
     async def fake_input(request):
-        return b"fictional", "fiction.txt", "file", "procurement", "neutral", ""
+        return b"fictional", "fiction.txt", "file", "procurement", "neutral", "", ""
 
     class Jobs:
         def create(self, *args, **kwargs):
@@ -92,7 +92,7 @@ def test_thread_start_failure_marks_task_failed_and_releases_slot(monkeypatch):
     monkeypatch.setattr(upload, "_start", cannot_start)
     with pytest.raises(HTTPException) as exc:
         upload._workflow(object(), "token", Path("fake"),
-                         (b"fictional", "fiction.txt", "file", "procurement", "neutral", ""), threading.Event())
+                         (b"fictional", "fiction.txt", "file", "procurement", "neutral", "", ""), threading.Event())
     assert exc.value.status_code == 503 and failed == ["job"]
     assert semaphore.acquire(blocking=False)
     semaphore.release()
@@ -113,7 +113,7 @@ def test_cancel_during_job_creation_does_not_run_precheck(monkeypatch):
         return None
 
     async def fake_input(request):
-        return b"fictional", "fiction.txt", "file", "procurement", "neutral", ""
+        return b"fictional", "fiction.txt", "file", "procurement", "neutral", "", ""
 
     class Jobs:
         def create(self, *args, **kwargs):
