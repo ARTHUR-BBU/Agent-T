@@ -35,6 +35,7 @@ from app.services.evidence import (
     locate_quote_span,
 )
 from app.services.store import store as review_store
+from app.services.user_requirements import collect_marked_conclusions
 
 router = APIRouter(prefix="/local-accounts/contracts")
 logger = logging.getLogger(__name__)
@@ -376,6 +377,10 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50, vi
             # 历史草稿按行动指引呈现，不展示旧草稿
             from app.services.owned_remediation import read_view as _remediation_view
             return {"id": row["id"], **{key: data.get(key) for key in _DETAIL_FIELDS},
+                    # 卡 A（战略令第八节，2026-12-27 测试线复核指令）：补充要求段
+                    # 结论随详情下发——收集与 Word 报告共用同一纯函数，页面渲染
+                    # 只消费结果，不另写第二套扫描逻辑
+                    "user_requirements_conclusions": collect_marked_conclusions(data.get("scorecard")),
                     "remediations": _remediation_view(data),
                     "remediation_states": _load_owned_remediation_states(conn, review_id),
                     "precheck": _precheck_view(data),
