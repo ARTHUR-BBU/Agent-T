@@ -118,14 +118,19 @@ def _normalize_docx_zip(data: bytes) -> bytes:
 
 def _user_requirements_section(doc: Any, row: dict[str, Any]) -> None:
     """卡 A（战略令开发件 A）：用户补充要求区块——原文单独展示；「无」态
-    显式标注（存在性可见，符合老板补充令第八节呈现结构）。"""
+    显式标注（存在性可见，符合老板补充令第八节呈现结构）。
+    重审卷（user_requirements_carryover）追加沿用标注：用户必须能看出本次
+    重审按什么基准审的（卡 A 第二批复核补充条1，2026-12-27）。"""
     raw = str(row.get("user_requirements") or "").strip()
+    carryover = bool(row.get("user_requirements_carryover"))
     if not raw or raw in ("无", "没有", "暂无", "不适用", "N/A", "n/a"):
         doc.add_heading("用户补充要求", level=1)
-        doc.add_paragraph("无")
+        doc.add_paragraph("无（本次重审沿用原补充要求）" if carryover else "无")
         return
     doc.add_heading("用户补充要求", level=1)
     doc.add_paragraph(raw)
+    if carryover:
+        doc.add_paragraph("（本次重审沿用原补充要求，未作修改）").runs[0].italic = True
     doc.add_paragraph("（标注【应补充要求】的结论主要来自上述补充要求）").runs[
         0
     ].italic = True

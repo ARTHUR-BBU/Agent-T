@@ -39,7 +39,10 @@ from app.services.store import store as review_store
 router = APIRouter(prefix="/local-accounts/contracts")
 logger = logging.getLogger(__name__)
 _DETAIL_FIELDS = ("filename", "category", "category_label", "status", "stage", "stance", "items",
-                  "scorecard", "text_preview", "rule_provenance", "completion")
+                  "scorecard", "text_preview", "rule_provenance", "completion",
+                  # 卡 A 第二批：补充要求原文随详情下发（重审沿用时前端可见
+                  # 「本次重审按什么基准审的」；carryover 标记只重审卷携带）
+                  "user_requirements", "user_requirements_carryover")
 _PRECHECK_REASONS = frozenset({"disabled", "no_llm_key", "llm_error", "parse_failed", "budget_exceeded", "busy", "category_confirmation"})
 # 能力模块运行态判别（任务书「如实区分已有内容、无命中、未运行、模型失败、锚点缺失」）：
 # reason ∈ {disabled, not_attempted, no_llm_key} = 没跑（功能关/未配置模型）；
