@@ -321,7 +321,11 @@ def _mc_deduction_rate(item: dict[str, Any], status: str) -> float:
     if status == "未找到":
         if item.get("tag_source") == "missing_clause":
             sw = item.get("score_weight")
-            if sw not in (None, "none"):
+            if sw == "none":
+                # #228 follow-up：注记档零费率（none 不进扣分面，与其不进
+                # 评分池一致——原兜底漏网会虚增释放额）
+                return 0.0
+            if sw is not None:
                 try:
                     return float(sw)
                 except (TypeError, ValueError):
@@ -369,12 +373,18 @@ def _rescore_after_recheck(
     segments = sc.get("segments")
     if not isinstance(segments, list) or not segments:
         return sc
-    # mc 切闸（与 model_review 评分输入同口径）
+    # mc 切闸（与 model_review._scoring_items 同口径）：pool 是**唯一评分输入**
+    # （floor 分流/全局硬封顶 hard_names/默认扣分评语 names 三处共用）——
+    # #228 follow-up（bbu 反例 2026-12-27 第二轮）：原实现在 flag-on 时 pool
+    # 不排 none 档，导致 473-489 全局硬封顶把注记档未找到计入 hard_names
+    # （满分卷被误压 74 封顶）+458-467 默认评语混入注记条目。修复：开闸态
+    # 同样排除 none 档（与 _scoring_items 只排 'none' 精确对齐）；configuration
+    # 为 None（仅测试直调路径，生产 pipeline 恒传 snapshot）按关闸保守口径。
+    flag_on = bool(configuration) and configuration.get("missing_clauses_scoring") is True
     scoring_pool = [
         it for it in items or []
-        if configuration is None
-        or configuration.get("missing_clauses_scoring") is True
-        or it.get("tag_source") != "missing_clause"
+        if it.get("tag_source") != "missing_clause"
+        or (flag_on and it.get("score_weight") != "none")
     ]
     affected = {str(it.get("segment") or "") for it, _old in downgraded}
     for s in segments:
@@ -393,8 +403,14 @@ def _rescore_after_recheck(
                     st_orig = str(it.get("recheck_original_status") or st_now)
                     if it.get("tag_source") == "missing_clause":
                         # mc 分流（T2 归属表逐条档位，与 postprocess 同口径）
-                        coef = _mc_deduction_rate(it, "未找到") if it.get("score_weight") not in (None, "none") else None
-                        coef = coef if coef is not None else 0.6
+                        # #228 follow-up（bbu 反例 2026-12-27）：注记档（none）
+                        # 不进复核评分池——原 397 行兜底 `else 0.6` 把下面的
+                        # None 打回 0.6，none 排除被自己的 fallback 杀死；
+                        # 对齐 _scoring_items：只排 'none'，缺省 None 存量条目
+                        # 照旧 0.6 进池（不越权改缺省语义）
+                        if it.get("score_weight") == "none":
+                            continue
+                        coef = _mc_deduction_rate(it, "未找到")
                         mc_now.append((st_now, coef))
                         mc_orig.append((st_orig, coef))
                         continue
