@@ -81,6 +81,14 @@ _L2_PRELUDE = r"""
 function el(tag) {
   const node = {
     tag, className: "", textContent: "", type: "", children: [],
+    // renderToc 需要 classList/replaceChildren（审查树改造 2026-12-27）：
+    // add/remove 记录到 node._classes 供断言「无目录时隐藏」
+    classList: {
+      add(c) { (node._classes = node._classes || new Set()).add(c); },
+      remove(c) { if (node._classes) node._classes.delete(c); },
+      toggle() {},
+    },
+    replaceChildren(...c) { node.children = c; },
     append(...c) { node.children.push(...c); },
   };
   return node;
@@ -163,3 +171,159 @@ console.log("L2 GUARDS OK");
 process.exit(0);
 """
     assert "L2 GUARDS OK" in _run_node(script)
+
+
+# ---------- L2：审查树骨架（战略令第八节，2026-12-27 切片） ----------
+
+def test_l2_build_review_tree_grouping():
+    """分级分类两视图：按风险等级（风险优先+计数）/按合同段落（条款标题归组）。"""
+    script = _L2_PRELUDE + """
+globalThis.CSS = { escape: (s) => s };   // Node 无 CSS 全局，条目 id 均为安全字符
+const fn = extract("buildReviewTree");
+const data = {
+  clause_index: { clauses: [
+    { id: "c01", heading: "保密条款", start: 0, end: 10 },
+    { id: "c02", heading: "违约责任", start: 10, end: 20 },
+  ] },
+  items: [
+    { id: "a1", name: "保密范围", status: "红线", primary_clause_id: "c01" },
+    { id: "a2", name: "违约金", status: "需关注", primary_clause_id: "c02" },
+    { id: "a3", name: "交付时间", status: "红线", clause_ids: ["c02"] },
+    { id: "a4", name: "争议解决", status: "通过" },
+    { id: "a5", name: "不可抗力", status: "已争议撤回" },
+  ],
+};
+const sections = fn(data);
+if (sections.length !== 2) fail("expect 2 views, got " + sections.length);
+const [risk, clause] = sections;
+if (risk.label !== "按风险等级" || clause.label !== "按合同段落") fail("view labels");
+// 风险优先：红线组在最前、含计数；未列档位归固定「其他」组（测试线复核：
+// 组名不得冒充第一条的状态）
+if (risk.children[0].label !== "红线（2）") fail("risk first group: " + risk.children[0].label);
+if (risk.children[1].label !== "需关注（1）") fail("risk second group");
+const otherGroup = risk.children[risk.children.length - 1];
+if (otherGroup.label !== "其他（1）") fail("unlisted status fallback");
+if (risk.children.reduce((n, g) => n + g.children.length, 0) !== 5) fail("risk leaf total lost");
+// 段落归组：primary_clause_id→标题；未定位条款兜底一组
+if (clause.children[0].label !== "保密条款（1）") fail("clause heading group");
+const unlocated = clause.children[clause.children.length - 1];
+if (unlocated.label !== "未定位条款（2）") fail("unlocated fallback");
+if (unlocated.children[0].label !== "通过 争议解决") fail("leaf label");
+// 叶子锚点可定位条目卡片（选择器与条目卡片 data-item-id 契合）
+if (risk.children[0].children[0].anchor !== '.owned-item[data-item-id="a1"]') fail("leaf anchor");
+console.log("L2 TREE GROUPING OK");
+process.exit(0);
+"""
+    assert "L2 TREE GROUPING OK" in _run_node(script)
+
+
+def test_l2_review_tree_same_heading_and_other_group():
+    """回归（测试线复核 2026-12-27）：①同标题不同条款不并组且锚点各跳各的；
+    ②混合未列档位条目全部进固定「其他」组。"""
+    script = _L2_PRELUDE + """
+globalThis.CSS = { escape: (s) => s };
+const fn = extract("buildReviewTree");
+// ① 同标题「保密条款」挂在 c01/c07 两个条款编号上——按编号归组必须成两组
+const data = {
+  clause_index: { clauses: [
+    { id: "c01", heading: "保密条款", start: 0, end: 10 },
+    { id: "c07", heading: "保密条款", start: 40, end: 60 },
+  ] },
+  items: [
+    { id: "a1", name: "保密范围", status: "需关注", primary_clause_id: "c01" },
+    { id: "a2", name: "保密期限", status: "需关注", primary_clause_id: "c07" },
+  ],
+};
+const clauseView = fn(data)[1];
+if (clauseView.children.length !== 2) fail("same-heading clauses must not merge");
+const [g1, g2] = clauseView.children;
+if (!g1.label.includes("c01") || !g2.label.includes("c07")) fail("duplicated heading needs clause id: " + g1.label + " / " + g2.label);
+if (g1.anchor !== '.owned-item[data-item-id="a1"]') fail("group1 anchor");
+if (g2.anchor !== '.owned-item[data-item-id="a2"]') fail("group2 anchor");
+// ② 未列档位混合（已争议撤回+任意旧值）→ 一组，组名固定「其他」+计数正确
+const mixed = fn({ items: [
+  { id: "b1", name: "甲", status: "已争议撤回" },
+  { id: "b2", name: "乙", status: "已争议撤回" },
+  { id: "b3", name: "丙", status: "神秘旧档位" },
+] })[0];
+if (mixed.children.length !== 1) fail("unlisted statuses must be one group");
+if (mixed.children[0].label !== "其他（3）") fail("other group label: " + mixed.children[0].label);
+if (mixed.children[0].children.length !== 3) fail("other group leaves");
+console.log("L2 TREE REGRESSION OK");
+process.exit(0);
+"""
+    assert "L2 TREE REGRESSION OK" in _run_node(script)
+
+
+def test_l2_build_review_tree_guards():
+    """防御面：无条目回空；有条款索引无条目坐标→全部归「未定位条款」不抛错。"""
+    script = _L2_PRELUDE + """
+globalThis.CSS = { escape: (s) => s };
+const fn = extract("buildReviewTree");
+if (fn({}).length !== 0) fail("no data");
+if (fn({ items: [] }).length !== 0) fail("empty items");
+if (fn({ items: [{ name: "x" }] }).length !== 0) fail("item without id filtered");
+const only = fn({ items: [
+  { id: "a", name: "甲", status: "需关注" },
+  { id: "b", name: "乙", status: "需关注", primary_clause_id: "c99" },  // 索引里没有的条款 id
+] });
+const clauseView = only[1];
+// 按编号归组：无坐标条目归「未定位条款」；有编号但索引缺标题的条目独立成组、
+// 组名回退用编号显示（不得与无坐标条目并组）
+if (clauseView.children.length !== 2) fail("expect 2 groups");
+if (clauseView.children[0].label !== "未定位条款（1）") fail("unlocated group: " + clauseView.children[0].label);
+if (clauseView.children[1].label !== "c99（1）") fail("id-only group: " + clauseView.children[1].label);
+console.log("L2 TREE GUARDS OK");
+process.exit(0);
+"""
+    assert "L2 TREE GUARDS OK" in _run_node(script)
+
+
+def test_l2_render_toc_three_levels():
+    """renderToc 三级树渲染：分组叶子（owned-toc-leaf）+点击接线到 jumpToSelector。"""
+    script = _L2_PRELUDE + """
+const jumps = [];
+globalThis.jumpToSelector = (s) => jumps.push(s);
+globalThis.capEl = (tag, cls, text) => {   // 与生产 capEl(tag, cls, text) 同形
+  const n = el(tag); if (cls) n.className = cls;
+  if (text !== undefined && text !== null) n.textContent = String(text);
+  return n;
+};
+globalThis.$ = () => toc;
+globalThis.actionButton = (label, cls, handler) => {
+  const b = el("button"); b.className = cls; b.textContent = label;
+  b._label = label; b.click = () => handler();
+  return b;
+};
+const toc = el("nav");
+const fn = extract("renderToc");
+fn([{
+  label: "按风险等级", anchor: "#items",
+  children: [{
+    label: "红线（1）", anchor: '.owned-item[data-item-id="a1"]',
+    children: [{ label: "红线 保密范围", anchor: '.owned-item[data-item-id="a1"]' }],
+  }],
+}]);
+const flat = JSON.stringify(toc, (k, v) => v instanceof Set ? [...v] : v);
+for (const t of ["本页目录", "按风险等级", "红线（1）", "红线 保密范围", "owned-toc-leaf"]) {
+  if (!flat.includes(t)) fail("missing " + t);
+}
+if (toc._classes && toc._classes.has("hidden")) fail("toc should be visible");
+// 点击叶子 → 定位到条目卡片锚点
+const leafLi = toc.children.find((n) => n.className === "owned-toc-list")
+  .children.find((n) => n.className === "owned-toc-section")
+  .children.find((n) => n.className === "owned-toc-list")
+  .children.find((n) => n.className === "owned-toc-child");
+const leafUl = leafLi.children.find((n) => n.className === "owned-toc-list");
+const leafBtn = leafUl.children.find((n) => n.className === "owned-toc-leaf").children[0];
+leafBtn.click();
+if (jumps.length !== 1 || jumps[0] !== '.owned-item[data-item-id="a1"]') fail("leaf click jump");
+// 空目录：隐藏不抛错（原有行为回归钉）
+const hidden = el("nav");
+globalThis.$ = () => hidden;
+fn([]);
+if (!hidden._classes || !hidden._classes.has("hidden")) fail("empty toc should hide");
+console.log("L2 TOC THREE LEVELS OK");
+process.exit(0);
+"""
+    assert "L2 TOC THREE LEVELS OK" in _run_node(script)

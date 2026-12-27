@@ -910,10 +910,12 @@ def test_impact_zone_toc_and_verify_jump(desktop_page, base_url):  # noqa: F811
     page.locator("#cap-verify").get_by_role("button", name="去确认 ↗").click()
     expect(row).to_have_class(re.compile(r"owned-flash"))
     # ④ 左栏本页目录：分区齐全；点目录项同样闪烁定位
+    # 审查树骨架（战略令第八节，2026-12-27）：原「清单逐条」平铺分区改为
+    # 分级分类两视图（按风险等级/按合同段落），条目名下沉为叶子仍在目录内
     toc = page.locator("#detail-toc")
     expect(toc).to_be_visible()
     toc_text = toc.inner_text()
-    for section in ("清单逐条", "AI 发现", "对您的影响（观点）", "需要你确认", "合同条款目录"):
+    for section in ("按风险等级", "按合同段落", "AI 发现", "对您的影响（观点）", "需要你确认", "合同条款目录"):
         assert section in toc_text
     assert "交付条款" in toc_text and "金额矛盾" in toc_text and "金额是否含税" in toc_text
     toc.get_by_role("button", name="金额矛盾").click()

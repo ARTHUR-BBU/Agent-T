@@ -54,6 +54,7 @@
 .owned-toc h3 { margin:0 0 6px; font-size:13px; color:var(--color-text-secondary); }
 .owned-toc-list { list-style:none; margin:0; padding:0; }
 .owned-toc-child { margin-left:14px; }
+.owned-toc-leaf { margin-left:14px; }
 .owned-toc-link { display:block; width:100%; text-align:left; padding:4px 6px; background:transparent; border:0; border-radius:6px; font:inherit; font-size:13px; color:var(--color-text-primary); cursor:pointer; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .owned-toc-section > .owned-toc-link { font-weight:600; }
 .owned-toc-link:hover { background:#e8f1fb; color:#005bb5; }
