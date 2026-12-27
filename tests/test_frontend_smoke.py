@@ -128,6 +128,23 @@ def test_l1_iife_loads_cleanly():
     assert "L1 LOAD OK" in out
 
 
+# ---------- L0：页面结构（卡 A 前端切片：补充要求输入框+报告区块） ----------
+
+def test_upload_form_has_user_requirements_field():
+    """上传表单必须有补充要求输入框：2000 字上限+placeholder 示例；详情页
+    必须有用户补充要求区块容器（与 Word 报告区块同名的呈现结构）。"""
+    html = (ROOT / "app" / "static" / "owned_workspace.html").read_text(encoding="utf-8")
+    assert 'id="user-requirements"' in html, "上传表单缺补充要求输入框"
+    assert "textarea" in html.split('id="user-requirements"')[0][-200:], "补充要求输入框必须是 textarea"
+    assert 'maxlength="2000"' in html, "输入框必须带 2000 字上限"
+    assert "placeholder" in html.split('id="user-requirements"')[1][:400], "输入框必须带示例 placeholder"
+    assert 'id="user-requirements-block"' in html, "详情页缺用户补充要求区块容器"
+    # 战略令第八节（测试线复核指令 2026-12-27）：区块必须在审查条目与 AI
+    # 发现（#items、#capabilities）之后——「用户自己的部分」独立放后面
+    assert html.find('id="items"') < html.find('id="capabilities"') < html.find('id="user-requirements-block"'), \
+        "补充要求区块必须排在审查条目与 AI 发现之后"
+
+
 # ---------- L2：关键渲染函数注册表（新渲染函数在此加用例） ----------
 
 def test_l2_render_missing_clauses_section_full():
@@ -327,3 +344,96 @@ console.log("L2 TOC THREE LEVELS OK");
 process.exit(0);
 """
     assert "L2 TOC THREE LEVELS OK" in _run_node(script)
+
+
+# ---------- L2：用户补充要求（卡 A 前端切片，2026-12-27） ----------
+
+def test_l2_user_requirements_length_precheck():
+    """长度预检与后端 422 口径一致：2000 字放行、2001 字硬拒且提示带上限。"""
+    script = _L2_PRELUDE + """
+globalThis.str = (v) => (typeof v === "string" ? v : "");
+const fn = extract("userRequirementsError");
+if (fn("") !== "") fail("empty must pass");
+if (fn("无") !== "") fail("none marker must pass");
+if (fn("字".repeat(2000)) !== "") fail("2000 exactly must pass");
+const err = fn("字".repeat(2001));
+if (!err || err.indexOf("2000") < 0 || err.indexOf("2001") < 0) fail("over-limit message: " + err);
+console.log("L2 USER REQ PRECHECK OK");
+process.exit(0);
+"""
+    assert "L2 USER REQ PRECHECK OK" in _run_node(script)
+
+
+def test_l2_render_user_requirements_three_states():
+    """区块三态（2026-12-27 测试线复核整改：收结论改消费详情接口下发的
+    user_requirements_conclusions——与 Word 报告共用后端同一纯函数，页面
+    不另写扫描）：①「无」显式标注且不收结论，「无」+重审沿用合成一句
+    （与 Word 同口径）；②有要求+沿用标注+收带标记评语（bbu 二复核：标记
+    保留不删，小标题如实叫「含补充要求标记的评语」）；③评语缺失降级明示
+    一句话，不静默留白。"""
+    script = _L2_PRELUDE + """
+globalThis.str = (v) => (typeof v === "string" ? v : "");
+const shown = [];
+globalThis.show = (id, yes) => shown.push([id, yes]);
+const fn = extract("renderUserRequirements");
+// 态①a：「无」（无沿用）——即使误发了评语数组也不收
+const box1 = el("section");
+globalThis.$ = () => box1;
+fn({ user_requirements: "无", status: "done",
+  user_requirements_conclusions: [{ name: "违约责任", comment: "违约金过高" }] });
+let flat = JSON.stringify(box1);
+if (!flat.includes("用户补充要求")) fail("block title");
+const textNode1 = box1.children.find((n) => n.className === "owned-user-req-text");
+if (!textNode1 || textNode1.textContent !== "无") fail("none-state explicit label");
+if (flat.includes("违约金过高")) fail("none-state must not collect conclusions");
+if (flat.includes("未能就补充要求给出结论")) fail("none-state must not show degraded line");
+if (flat.includes("沿用")) fail("none-state no carryover note");
+// 态①b：「无」+重审沿用 → 合成一句，与 Word 报告同口径（bbu 二复核②）
+const box1b = el("section");
+globalThis.$ = () => box1b;
+fn({ user_requirements: "无", user_requirements_carryover: true, status: "done",
+  user_requirements_conclusions: [] });
+const textNode1b = box1b.children.find((n) => n.className === "owned-user-req-text");
+if (!textNode1b || textNode1b.textContent !== "无（本次重审沿用原补充要求）") {
+  fail("none+carryover combined label: " + (textNode1b && textNode1b.textContent));
+}
+// 态②：有要求+沿用标注+收带标记评语（标记保留，小标题不伪称结论）
+const box2 = el("section");
+globalThis.$ = () => box2;
+fn({ user_requirements: "重点核查质保期", user_requirements_carryover: true, status: "done",
+  user_requirements_conclusions: [
+    { name: "质量验收", comment: "【应补充要求】质保期 12 个月短于常见 24 个月" }] });
+flat = JSON.stringify(box2);
+if (!flat.includes("重点核查质保期")) fail("requirement raw text");
+if (!flat.includes("（本次重审沿用原补充要求，未作修改）")) fail("carryover note");
+if (!flat.includes("质量验收") || !flat.includes("质保期 12 个月")) fail("collected comment (name+text)");
+if (!flat.includes("【应补充要求】")) fail("marker must be kept in display text (bbu)");
+if (!flat.includes("含补充要求标记的评语：")) fail("subtitle wording (not called conclusions)");
+if (!flat.includes("owned-user-req-conclusion")) fail("comment element class");
+// 态③a：评语缺失（评分卡不可用/评语无标记时后端都下发空数组）
+const box3 = el("section");
+globalThis.$ = () => box3;
+fn({ user_requirements: "重点核查质保期", status: "done", user_requirements_conclusions: [] });
+if (!JSON.stringify(box3).includes("本次模型未能就补充要求给出结论")) fail("degraded line (empty conclusions)");
+// 态③b：字段缺失（旧详情形态防御）
+const box4 = el("section");
+globalThis.$ = () => box4;
+fn({ user_requirements: "重点核查质保期", status: "done" });
+if (!JSON.stringify(box4).includes("本次模型未能就补充要求给出结论")) fail("degraded line (missing field)");
+// 防御面：坏形态条目过滤/空数据/未终态不下降级断言
+const box5 = el("section");
+globalThis.$ = () => box5;
+fn({});
+fn({ user_requirements: "重点核查质保期", status: "processing",
+  user_requirements_conclusions: [{ name: "x", comment: "" }, null, "junk"] });
+if (JSON.stringify(box5).includes("本次模型未能就补充要求给出结论")) fail("processing must not claim degraded");
+const box6 = el("section");
+globalThis.$ = () => box6;
+fn({ user_requirements: "重点核查质保期", status: "done",
+  user_requirements_conclusions: [{ name: "x", comment: "" }, null, "junk"] });
+if (!JSON.stringify(box6).includes("本次模型未能就补充要求给出结论")) fail("junk entries must degrade, not crash");
+if (!shown.some(([id, yes]) => id === "user-requirements-block" && yes)) fail("block must be shown");
+console.log("L2 USER REQ RENDER OK");
+process.exit(0);
+"""
+    assert "L2 USER REQ RENDER OK" in _run_node(script)
