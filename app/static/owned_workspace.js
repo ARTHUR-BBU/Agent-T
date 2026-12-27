@@ -288,12 +288,9 @@
       if (it && it.id) itemById[it.id] = it;
     }
     const sections = [];   // 本页目录（左栏树状定位，老板反馈 2026-12-21）
-    sections.push({
-      label: "清单逐条", anchor: "#items",
-      children: (Array.isArray(data.items) ? data.items : [])
-        .filter((it) => it && it.id)
-        .map((it) => ({label: `${it.status || ""} ${it.name || it.id}`, anchor: '.owned-item[data-item-id="' + CSS.escape(String(it.id)) + '"]'})),
-    });
+    // 审查树骨架（战略令第八节，2026-12-27）：原「清单逐条」平铺改为分级
+    // 分类两视图（按风险等级/按合同段落），叶子点击定位到条目卡片
+    for (const treeSection of buildReviewTree(data)) sections.push(treeSection);
     // —— 统一 AI 发现（B7-5a 口径：观察+核验问题合并，人工状态随行）——
     // 老板反馈 2026-12-21 拆卡：事实类（有原文锚点、可确认入清单）留在「AI 发现」；
     // 观点类（对您的影响）独立成卡+作用说明——此前混在一卡里没有归属，
@@ -660,7 +657,9 @@
       () => jumpToSelector('.owned-item[data-item-id="' + CSS.escape(String(itemId)) + '"]'));
   }
   // 本页目录（老板反馈 2026-12-21）：右栏分块在左栏的树状定位。
-  // sections=[{label, anchor(selector), children:[{label, anchor}]}]；children 最多 60 条防失控。
+  // sections=[{label, anchor(selector), children:[{label, anchor, children?}]}]；
+  // children/grandchildren 各最多 60 条防失控。第三级（owned-toc-leaf）为
+  // 审查树骨架新增（战略令第八节，2026-12-27）：分组下的条目叶子。
   function renderToc(sections) {
     const toc = $("detail-toc");
     if (!toc) return;
@@ -678,6 +677,16 @@
         for (const c of kids) {
           const cli = capEl("li", "owned-toc-child");
           cli.append(actionButton(c.label, "owned-toc-link", () => jumpToSelector(c.anchor)));
+          const leaves = (c.children || []).filter((l) => l && l.label && l.anchor).slice(0, 60);
+          if (leaves.length) {
+            const leafList = capEl("ul", "owned-toc-list");
+            for (const leaf of leaves) {
+              const leafLi = capEl("li", "owned-toc-leaf");
+              leafLi.append(actionButton(leaf.label, "owned-toc-link", () => jumpToSelector(leaf.anchor)));
+              leafList.append(leafLi);
+            }
+            cli.append(leafList);
+          }
           sub.append(cli);
         }
         li.append(sub);
@@ -686,6 +695,66 @@
     }
     toc.append(root);
     toc.classList.remove("hidden");
+  }
+  // 左侧审查树数据映射（战略令第八节骨架，2026-12-27）：从详情读口已有结构
+  // 推导两个分类视图（按风险等级/按合同段落），叶子节点锚到条目卡片点击定位。
+  // 本切片只做定位骨架：编辑/问答等后续能力留后续切片。
+  // 自足性约定（前端冒烟 L2 按名提取执行，函数体不得引用 IIFE 作用域标识）：
+  // 档位顺序在函数内自持，与 STATUS_ORDER 同源维护，改档位时两处同步。
+  function buildReviewTree(data) {
+    const items = (data && Array.isArray(data.items) ? data.items : []).filter((it) => it && it.id);
+    if (!items.length) return [];
+    const anchorOf = (id) => '.owned-item[data-item-id="' + CSS.escape(String(id)) + '"]';
+    const leafOf = (it) => ({label: `${it.status || ""} ${it.name || it.id}`.trim(), anchor: anchorOf(it.id)});
+    // 视图一：按风险等级（风险优先：红线→需关注→未找到→通过→本类不适用；
+    // 旧数据可能出现的「已争议撤回」等未列档位归「其他」兜底，不丢节点）
+    const order = ["红线", "需关注", "未找到", "通过", "本类不适用"];
+    const grouped = [];   // [{items, isOther}]——兜底组用显式旗标，不用位置推断
+    const listed = new Set();
+    for (const st of order) {
+      const group = items.filter((it) => it.status === st);
+      if (group.length) { listed.add(st); grouped.push({items: group, isOther: false}); }
+    }
+    const rest = items.filter((it) => !listed.has(it.status));
+    if (rest.length) grouped.push({items: rest, isOther: true});
+    const riskView = grouped.map(({items: group, isOther}) => ({
+      // 兜底组组名固定「其他」——混合未列档位的条目不能冒充第一条的状态
+      label: `${isOther ? "其他" : group[0].status}（${group.length}）`,
+      anchor: anchorOf(group[0].id),   // 分组节点定位到组内第一条
+      children: group.map(leafOf),
+    }));
+    // 视图二：按合同段落。归组键=条款编号（primary_clause_id 优先、clause_ids
+    // 首个兜底；同标题的不同条款是不同组），标题只用于显示；标题重复时组名
+    // 附条款编号区分。未定位到条款的条目归「未定位条款」一组。
+    const headings = {};
+    const index = data && data.clause_index;
+    if (index && Array.isArray(index.clauses)) {
+      for (const c of index.clauses) if (c && c.id) headings[c.id] = c.heading || c.id;
+    }
+    const byClause = new Map();
+    for (const it of items) {
+      const cid = it.primary_clause_id || (Array.isArray(it.clause_ids) ? it.clause_ids[0] : "") || "";
+      const key = cid || "未定位条款";
+      if (!byClause.has(key)) byClause.set(key, []);
+      byClause.get(key).push(it);
+    }
+    // 标题重复检测：同标题出现在多个条款编号→组名附编号，否则只用标题
+    const headingCount = new Map();
+    for (const key of byClause.keys()) {
+      if (key === "未定位条款") continue;
+      const h = headings[key] || key;
+      headingCount.set(h, (headingCount.get(h) || 0) + 1);
+    }
+    const clauseView = [...byClause.entries()].map(([key, group]) => {
+      const heading = key === "未定位条款" ? key : (headings[key] || key);
+      const label = key !== "未定位条款" && headingCount.get(heading) > 1
+        ? `${heading}（${key}）` : heading;
+      return {label: `${label}（${group.length}）`, anchor: anchorOf(group[0].id), children: group.map(leafOf)};
+    });
+    return [
+      {label: "按风险等级", anchor: "#items", children: riskView},
+      {label: "按合同段落", anchor: "#items", children: clauseView},
+    ];
   }
   function renderItemActions(reviewId, item) {
     const actions = capEl("div", "owned-item-actions");
