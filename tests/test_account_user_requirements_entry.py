@@ -118,6 +118,65 @@ def test_report_section_marks_carryover():
     assert "无" in none_carry and "沿用" in none_carry
 
 
+def test_report_section_collects_conclusions_and_degrades():
+    """Word 报告收结论+降级明示（2026-12-27 测试线复核整改）：带【应补充
+    要求】标记的段结论进报告（段名+结论文字，标记剥离）；评分卡缺失/无
+    标记时明示「本次模型未能就补充要求给出结论」；「无」态不下降级断言。
+    同输入渲染两次逐字节一致（纯函数+确定性契约）。"""
+    from docx import Document
+    from app.services import report as report_service
+
+    def section_text(row):
+        doc = Document()
+        report_service._user_requirements_section(doc, row)
+        return "\n".join(p.text for p in doc.paragraphs)
+
+    marked = {"user_requirements": _REQUIREMENT, "scorecard": {"available": True, "segments": [
+        {"key": "A", "name": "质量验收", "score": 10,
+         "comment": "【应补充要求】质保期 12 个月短于常见 24 个月"},
+        {"key": "B", "name": "付款方式", "comment": "付款节奏正常"}]}}
+    text = section_text(marked)
+    assert "质量验收：质保期 12 个月短于常见 24 个月" in text, "段名+结论文字必须进报告"
+    assert "【应补充要求】" not in text.replace("（标注【应补充要求】的结论主要来自上述补充要求）", ""), \
+        "标记本身不得作为结论文本出现"
+    assert "付款方式：" not in text, "未标记段不得收进"
+    assert "本次模型未能就补充要求给出结论" not in text
+    # 降级明示：评分卡缺失 / 评语无标记 → 同一句话，不静默留白
+    for row in ({"user_requirements": _REQUIREMENT},
+                {"user_requirements": _REQUIREMENT, "scorecard": {"available": False, "segments": []}},
+                {"user_requirements": _REQUIREMENT, "scorecard": {"available": True, "segments": [
+                    {"name": "x", "comment": "ok"}]}}):
+        assert "本次模型未能就补充要求给出结论" in section_text(row), row.get("scorecard")
+    # 「无」态：不下「模型没给结论」的判断（无要求无可收）
+    assert "本次模型未能就补充要求给出结论" not in section_text({"user_requirements": "无"})
+    # 确定性：同输入渲染两次，段落序列完全一致（纯函数无时钟/随机源）
+    assert section_text(marked) == section_text(dict(marked))
+
+
+def test_report_block_position_after_ai_opinions_and_shared_collector():
+    """呈现结构钉（战略令第八节原话，测试线复核指令 2026-12-27）：
+    ①Word 报告中补充要求区块排在 AI 额外审查（_ai_opinions）之后——用户
+    自己的部分独立放后面；②报告与详情接口共用同一收集纯函数，不许两套。"""
+    import inspect
+
+    from app.services import report as report_service
+
+    src = inspect.getsource(report_service.build_report_docx)
+    assert src.index("_ai_opinions(doc, row)") < src.index("_user_requirements_section(doc, row)"), \
+        "补充要求区块必须排在 AI 额外审查之后"
+    from app.api import routes_local_owned_reviews as reviews
+    from app.services.user_requirements import collect_marked_conclusions
+    reviews_src = inspect.getsource(reviews)
+    assert 'collect_marked_conclusions(data.get("scorecard"))' in reviews_src, \
+        "详情接口必须用同一收集纯函数、同一取法（落库 scorecard 同源）"
+    assert '"user_requirements_conclusions"' in reviews_src.replace("'", '"'), \
+        "详情接口必须下发收结论字段"
+    report_src = inspect.getsource(report_service)
+    assert report_src.count("collect_marked_conclusions") >= 1, "报告必须用同一收集纯函数"
+    assert collect_marked_conclusions({"segments": [{"name": "n", "comment": "x【应补充要求】y"}]}) \
+        == [{"name": "n", "comment": "xy"}]
+
+
 def test_three_views_same_source_same_value():
     """测试线补充（2026-12-27）三处白名单同源同值钉：worker 传入模型的值
     （original.get）、详情接口透出值（_DETAIL_FIELDS）、导出报告渲染值

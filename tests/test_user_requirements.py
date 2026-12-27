@@ -116,6 +116,33 @@ def test_text_mode_block_has_marking_instruction():
     assert "comment" in block
 
 
+def test_collect_marked_conclusions_pure_shared():
+    """收结论纯函数（2026-12-27 测试线复核指令：页面与 Word 共用一份收集
+    逻辑，不许两套）：带标记段收进且标记剥离；未标记段不上；纯函数同输入
+    恒同输出（Word 确定性契约）；防御面缺评分卡/缺评语一律回空。"""
+    from app.services.user_requirements import collect_marked_conclusions
+
+    scorecard = {"available": True, "segments": [
+        {"key": "A", "name": "质量验收", "score": 10,
+         "comment": "【应补充要求】质保期 12 个月短于常见 24 个月"},
+        {"key": "B", "name": "付款方式", "score": 12, "comment": "付款节奏正常"},
+        {"key": "C", "name": "违约责任", "comment": "【应补充要求】"},
+    ]}
+    out = collect_marked_conclusions(scorecard)
+    assert out == [{"name": "质量验收", "comment": "质保期 12 个月短于常见 24 个月"}]
+    # 同输入恒同输出（纯函数，Word 确定性契约的结构保证）
+    assert collect_marked_conclusions(scorecard) == out
+    # 防御面：评分卡缺失/形态坏/无评语 → 空列表（调用方降级明示）
+    assert collect_marked_conclusions(None) == []
+    assert collect_marked_conclusions({"segments": []}) == []
+    assert collect_marked_conclusions({"segments": "bad"}) == []
+    assert collect_marked_conclusions({"segments": [{"comment": 123}, "junk"]}) == []
+    # 「句首或句中」标记都能收（测试线确认的当前形态）
+    mid = collect_marked_conclusions({"segments": [
+        {"name": "保密", "comment": "范围合理，【应补充要求】建议核对期限"}]})
+    assert mid == [{"name": "保密", "comment": "范围合理，建议核对期限"}]
+
+
 def test_state_schema_declares_user_requirements():
     """codex P1 回归（2026-12-27）：ReviewState 必须声明 user_requirements——
     LangGraph StateGraph 丢弃未声明键，声明缺失=功能静默失效。"""

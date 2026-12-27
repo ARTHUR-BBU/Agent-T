@@ -2599,6 +2599,8 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
             "precheck": {"performed": False, "skip_reason": "disabled"},
             "items": [], "stage": "", "stance": "",
             "user_requirements": "重点核查质保期", "user_requirements_carryover": True,
+            "user_requirements_conclusions": [
+                {"name": "质量验收", "comment": "质保期 12 个月短于常见 24 个月，建议留意验收条款"}],
             "scorecard": {"available": True, "total": 80, "segments": [
                 {"key": "A", "name": "质量验收", "score": 10, "comment": "【应补充要求】质保期 12 个月短于常见 24 个月，建议留意验收条款"},
                 {"key": "B", "name": "付款方式", "score": 12, "comment": "付款节奏正常，与补充要求无关"}],
@@ -2609,6 +2611,8 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
             "precheck": {"performed": False, "skip_reason": "disabled"},
             "items": [], "stage": "", "stance": "",
             "user_requirements": "无", "user_requirements_carryover": False,
+            "user_requirements_conclusions": [
+                {"name": "违约责任", "comment": "不应出现的标记"}],  # 误发也不许收（「无」态）
             "scorecard": {"available": True, "total": 90, "segments": [
                 {"key": "A", "name": "违约责任", "score": 12, "comment": "【应补充要求】不应出现的标记"}],
                 "summary": "未见实质风险。"},
@@ -2672,6 +2676,12 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
     assert "付款方式" not in block_text, "未标记段不得收进区块"
     assert "【应补充要求】" not in block_text, "标记本身不进展示文本"
     assert "未能就补充要求给出结论" not in block_text
+    # 战略令第八节（测试线复核指令）：区块必须排在审查条目与 AI 发现之后
+    order = page.evaluate("""() => {
+      const cap = document.getElementById('capabilities'), blk = document.getElementById('user-requirements-block');
+      return !!(cap && blk && (cap.compareDocumentPosition(blk) & Node.DOCUMENT_POSITION_FOLLOWING));
+    }""")
+    assert order, "补充要求区块必须排在 AI 发现（#capabilities）之后"
     assert len(uploads) == 1 and 'name="user_requirements"' in uploads[0]
     # ③ 态二：「无」显式标注；有标记的评语也不许冒充补充要求结论
     page.locator("#new-review").click()  # 上传成功后详情页接管，回上传表单再传下一份
@@ -2690,6 +2700,5 @@ def test_user_requirements_input_precheck_and_block_three_states(desktop_page, b
     req_box.fill("重点核查违约金上限")
     page.locator("#submit").click()
     expect(block.locator(".owned-user-req-text")).to_have_text("重点核查违约金上限")
-    expect(block).to_contain_text("本次模型未能就补充要求给出结论")
     expect(block).to_contain_text("本次模型未能就补充要求给出结论")
     assert len(uploads) == 3

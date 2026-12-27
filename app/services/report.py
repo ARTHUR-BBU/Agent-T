@@ -69,7 +69,6 @@ def build_report_docx(row: dict[str, Any], warnings: list | None = None) -> byte
 
     doc = Document()
     _cover(doc, row)
-    _user_requirements_section(doc, row)
     _conclusion(doc, row)
     _attention_table(doc, row)
     _missing_clauses_section(doc, row)
@@ -81,6 +80,9 @@ def build_report_docx(row: dict[str, Any], warnings: list | None = None) -> byte
     _revision_section(doc, row)
     _decisions(doc, row, has_revision)
     _ai_opinions(doc, row)
+    # 战略令第八节（2026-12-27 测试线复核指令）：用户补充要求属「用户自己
+    # 的部分」，独立放报告后部——AI 额外审查之后，不与审查主体混排
+    _user_requirements_section(doc, row)
     _ask_thread(doc, row)
     _remediations(doc, row)
     _blind_candidates(doc, row, has_revision)
@@ -120,10 +122,22 @@ def _user_requirements_section(doc: Any, row: dict[str, Any]) -> None:
     """卡 A（战略令开发件 A）：用户补充要求区块——原文单独展示；「无」态
     显式标注（存在性可见，符合老板补充令第八节呈现结构）。
     重审卷（user_requirements_carryover）追加沿用标注：用户必须能看出本次
-    重审按什么基准审的（卡 A 第二批复核补充条1，2026-12-27）。"""
+    重审按什么基准审的（卡 A 第二批复核补充条1，2026-12-27）。
+    测试线复核增补（2026-12-27）：收带【应补充要求】标记的段结论（段名+
+    结论文字）——收集逻辑与详情接口共用同一纯函数（不许两套）；评分卡
+    不可用或评语无标记时明示降级一句话，不静默留白。"""
+    from app.services.user_requirements import (
+        collect_marked_conclusions,
+        normalize_user_requirements,
+    )
+
     raw = str(row.get("user_requirements") or "").strip()
     carryover = bool(row.get("user_requirements_carryover"))
-    if not raw or raw in ("无", "没有", "暂无", "不适用", "N/A", "n/a"):
+    try:
+        none_mode = normalize_user_requirements(raw)["mode"] == "none"
+    except ValueError:
+        none_mode = False  # 超长原文如实照录展示（展示层不做硬拒）
+    if none_mode:
         doc.add_heading("用户补充要求", level=1)
         doc.add_paragraph("无（本次重审沿用原补充要求）" if carryover else "无")
         return
@@ -134,6 +148,12 @@ def _user_requirements_section(doc: Any, row: dict[str, Any]) -> None:
     doc.add_paragraph("（标注【应补充要求】的结论主要来自上述补充要求）").runs[
         0
     ].italic = True
+    # 收结论：与详情接口同一纯函数（同一份收集逻辑，页面与报告不漂移）
+    conclusions = collect_marked_conclusions(row.get("scorecard"))
+    for item in conclusions:
+        doc.add_paragraph(f"{item['name']}：{item['comment']}")
+    if not conclusions:
+        doc.add_paragraph("本次模型未能就补充要求给出结论").runs[0].italic = True
 
 
 def _cover(doc: Any, row: dict[str, Any]) -> None:

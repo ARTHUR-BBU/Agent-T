@@ -139,6 +139,10 @@ def test_upload_form_has_user_requirements_field():
     assert 'maxlength="2000"' in html, "输入框必须带 2000 字上限"
     assert "placeholder" in html.split('id="user-requirements"')[1][:400], "输入框必须带示例 placeholder"
     assert 'id="user-requirements-block"' in html, "详情页缺用户补充要求区块容器"
+    # 战略令第八节（测试线复核指令 2026-12-27）：区块必须在审查条目与 AI
+    # 发现（#items、#capabilities）之后——「用户自己的部分」独立放后面
+    assert html.find('id="items"') < html.find('id="capabilities"') < html.find('id="user-requirements-block"'), \
+        "补充要求区块必须排在审查条目与 AI 发现之后"
 
 
 # ---------- L2：关键渲染函数注册表（新渲染函数在此加用例） ----------
@@ -361,20 +365,21 @@ process.exit(0);
 
 
 def test_l2_render_user_requirements_three_states():
-    """区块三态：①「无」显式标注且不收结论；②有要求+沿用标注+收【应补充
-    要求】段结论（标记不进展示文本，未标记段不上屏）；③评分卡不可用/评语
-    缺失降级明示一句话，不静默留白。"""
+    """区块三态（2026-12-27 测试线复核整改：收结论改消费详情接口下发的
+    user_requirements_conclusions——与 Word 报告共用后端同一纯函数，页面
+    不另写扫描）：①「无」显式标注且不收结论；②有要求+沿用标注+收结论
+    （段名+结论文字，后端已剥离标记）；③结论缺失降级明示一句话，不静默
+    留白。"""
     script = _L2_PRELUDE + """
 globalThis.str = (v) => (typeof v === "string" ? v : "");
 const shown = [];
 globalThis.show = (id, yes) => shown.push([id, yes]);
 const fn = extract("renderUserRequirements");
-const MARK = "【应补充要求】";
-// 态①：「无」
+// 态①：「无」——即使误发了结论数组也不收
 const box1 = el("section");
 globalThis.$ = () => box1;
-fn({ user_requirements: "无", status: "done", scorecard: { available: true, segments: [
-  { name: "违约责任", comment: MARK + "违约金过高" }] } });
+fn({ user_requirements: "无", status: "done",
+  user_requirements_conclusions: [{ name: "违约责任", comment: "违约金过高" }] });
 let flat = JSON.stringify(box1);
 if (!flat.includes("用户补充要求")) fail("block title");
 const textNode1 = box1.children.find((n) => n.className === "owned-user-req-text");
@@ -386,33 +391,35 @@ if (flat.includes("沿用")) fail("none-state no carryover note");
 const box2 = el("section");
 globalThis.$ = () => box2;
 fn({ user_requirements: "重点核查质保期", user_requirements_carryover: true, status: "done",
-  scorecard: { available: true, segments: [
-    { name: "质量验收", comment: MARK + "质保期 12 个月短于常见 24 个月，建议留意验收条款" },
-    { name: "付款方式", comment: "付款节奏正常，无补充要求相关结论" }] } });
+  user_requirements_conclusions: [
+    { name: "质量验收", comment: "质保期 12 个月短于常见 24 个月，建议留意验收条款" }] });
 flat = JSON.stringify(box2);
 if (!flat.includes("重点核查质保期")) fail("requirement raw text");
 if (!flat.includes("（本次重审沿用原补充要求，未作修改）")) fail("carryover note");
 if (!flat.includes("质量验收") || !flat.includes("质保期 12 个月")) fail("collected conclusion (name+text)");
-if (flat.includes("付款方式")) fail("unmarked segment must not appear");
-if (flat.includes(MARK)) fail("marker must be stripped from display text");
 if (!flat.includes("owned-user-req-conclusion")) fail("conclusion element class");
-// 态③a：评分卡不可用
+// 态③a：结论缺失（评分卡不可用/评语无标记时后端都下发空数组）
 const box3 = el("section");
 globalThis.$ = () => box3;
-fn({ user_requirements: "重点核查质保期", status: "done", scorecard: { available: false, reason: "llm_error" } });
-if (!JSON.stringify(box3).includes("本次模型未能就补充要求给出结论")) fail("degraded line (scorecard unavailable)");
-// 态③b：评语无标记（评语缺失）
+fn({ user_requirements: "重点核查质保期", status: "done", user_requirements_conclusions: [] });
+if (!JSON.stringify(box3).includes("本次模型未能就补充要求给出结论")) fail("degraded line (empty conclusions)");
+// 态③b：字段缺失（旧详情形态防御）
 const box4 = el("section");
 globalThis.$ = () => box4;
-fn({ user_requirements: "重点核查质保期", status: "done", scorecard: { available: true, segments: [
-  { name: "x", comment: "ok" }] } });
-if (!JSON.stringify(box4).includes("本次模型未能就补充要求给出结论")) fail("degraded line (no marked comments)");
-// 防御面：空数据/未终态不下降级断言
+fn({ user_requirements: "重点核查质保期", status: "done" });
+if (!JSON.stringify(box4).includes("本次模型未能就补充要求给出结论")) fail("degraded line (missing field)");
+// 防御面：坏形态条目过滤/空数据/未终态不下降级断言
 const box5 = el("section");
 globalThis.$ = () => box5;
 fn({});
-fn({ user_requirements: "重点核查质保期", status: "processing", scorecard: { segments: [] } });
+fn({ user_requirements: "重点核查质保期", status: "processing",
+  user_requirements_conclusions: [{ name: "x", comment: "" }, null, "junk"] });
 if (JSON.stringify(box5).includes("本次模型未能就补充要求给出结论")) fail("processing must not claim degraded");
+const box6 = el("section");
+globalThis.$ = () => box6;
+fn({ user_requirements: "重点核查质保期", status: "done",
+  user_requirements_conclusions: [{ name: "x", comment: "" }, null, "junk"] });
+if (!JSON.stringify(box6).includes("本次模型未能就补充要求给出结论")) fail("junk entries must degrade, not crash");
 if (!shown.some(([id, yes]) => id === "user-requirements-block" && yes)) fail("block must be shown");
 console.log("L2 USER REQ RENDER OK");
 process.exit(0);

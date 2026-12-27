@@ -756,15 +756,15 @@
       {label: "按合同段落", anchor: "#items", children: clauseView},
     ];
   }
-  // 用户补充要求区块（战略令第八节呈现结构，2026-12-27 卡 A 前端切片）：
-  // 原文单独展示（「无」态显式标注，与 Word 报告同口径）；重审卷追加沿用
-  // 标注；审查完成后扫描评分卡段评语，凡带【应补充要求】标记的段结论收进
-  // 本区块（段名+结论文字），用户不用自己去评语里翻。评分卡不可用或评语
-  // 缺失时明示降级一句话，不静默留白。测试桩同款约定：函数内引用的
-  // $/str/show 由冒烟测试按 globalThis 同名桩提供；标记词与「无」类清单
-  // 在函数内自持（L2 按名提取执行不依赖 IIFE 作用域）。
+  // 用户补充要求区块（战略令第八节呈现结构，2026-12-27 卡 A 前端切片；
+  // 测试线复核整改：区块移到审查条目与 AI 发现之后——「用户自己的部分」
+  // 独立放后面）。原文单独展示（「无」态显式标注，与 Word 报告同口径）；
+  // 重审卷追加沿用标注；带【应补充要求】标记的段结论由详情接口下发
+  // （user_requirements_conclusions，与 Word 报告共用后端同一纯函数收集，
+  // 页面不另写第二套扫描）；结果缺失时明示降级一句话，不静默留白。
+  // 测试桩同款约定：函数内引用的 $/str/show 由冒烟测试按 globalThis 同名
+  // 桩提供；「无」类清单在函数内自持（L2 按名提取执行不依赖 IIFE 作用域）。
   function renderUserRequirements(data) {
-    const USER_REQ_MARK = "【应补充要求】";
     const USER_REQ_NONE_MARKERS = ["无", "没有", "暂无", "不适用", "N/A", "n/a"];
     const box = $("user-requirements-block");
     if (!box) return;
@@ -788,17 +788,8 @@
     // 「无」态没有可收的结论；未到 done 终态不下「模型没给结论」的判断
     //（processing 中评分卡还没跑，降级断言只在终态成立）
     if (none || d.status !== "done") return;
-    const scorecard = d.scorecard && typeof d.scorecard === "object" ? d.scorecard : {};
-    const segments = Array.isArray(scorecard.segments) ? scorecard.segments : [];
-    const found = [];
-    for (const seg of segments) {
-      const comment = seg && typeof seg.comment === "string" ? seg.comment : "";
-      if (comment.indexOf(USER_REQ_MARK) < 0) continue;
-      found.push({
-        name: str(seg.name) || str(seg.key) || "评分段",
-        comment: comment.split(USER_REQ_MARK).join("").trim(),
-      });
-    }
+    const found = (Array.isArray(d.user_requirements_conclusions) ? d.user_requirements_conclusions : [])
+      .filter((c) => c && typeof c.comment === "string" && c.comment);
     if (!found.length) {
       const missed = document.createElement("p");
       missed.className = "owned-muted owned-user-req-miss";
@@ -810,7 +801,7 @@
       const line = document.createElement("p");
       line.className = "owned-user-req-conclusion";
       const name = document.createElement("strong");
-      name.textContent = item.name + "：";
+      name.textContent = (str(item.name) || "评分段") + "：";
       line.append(name, item.comment);
       box.append(line);
     }
