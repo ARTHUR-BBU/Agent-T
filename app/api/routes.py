@@ -368,6 +368,7 @@ def _start_review(
                         document_version=result.get("document_version") or "",
                         completion=result.get("completion") or "fully_complete",
                         facts=result.get("facts") or [],
+                        user_requirements=user_requirements,
                         verify=result.get("verify") or {},
                         evidence_index=result.get("evidence_index"),
                         rule_pack=result.get("rule_pack"),

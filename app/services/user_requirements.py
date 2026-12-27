@@ -47,4 +47,7 @@ def build_user_requirements_block(normalized: Dict[str, str]) -> str:
     body = str(normalized.get("text") or "").strip()
     if not body:
         return ""
-    return "\n".join([_BLOCK_HEAD, _DECLARATION, body, _BLOCK_TAIL, ""])
+    marking_instruction = (
+        "若某条结论主要来自上述补充要求，请在该条 comment 开头标注【应补充要求】。"
+    )
+    return "\n".join([_BLOCK_HEAD, _DECLARATION, body, marking_instruction, _BLOCK_TAIL, ""])
