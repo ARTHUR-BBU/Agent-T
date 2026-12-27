@@ -80,6 +80,8 @@
 
 **层 1 事实须带 rule_class（进正文）**：层 1 事实结构加 `rule_class` 字段（程序回填，取自配置条目 class），hit/condition_hit/superseded_hit 均携带——Schema 按 rule_class=hardline 判 hardline_hit；**已并入 S1 施工单**（测试断言 rule_class 在场且与配置一致）。
 
+**多命中记录（v0.13 前置，测试线 2026-12-27 复核发现的设计缺口）**：引擎在需关注规则里按顺序取首个命中——同一条目普通写法排在硬红线写法前面、两种都写了时，只记首中会漏掉全部硬红线事实（29 条中 6 条受影响，真实样本 3 份复现）。处置：**层 1 对同一常规条目记录需关注规则里每一条无保护命中**，各带 rule_class 与坐标，引擎首中标主事实；不改引擎判定只补事实面（已并入 S1）。hardline_hit 判定据此按「facts 数组中存在 rule_class=hardline 的命中事实」——首中非硬红线不再等于硬护栏缺席。转老钱知悉：其「按写法判没有反例」的结论建立在首中即硬红线的前提上，此前提不成立，本条补齐。
+
 **七形态定义（整理给老钱，源=fact_inventory.py docstring）**：hit=引擎命中主事实（坐标同源）；exempted_hit=unless/否定上下文/豁免链保护的命中；superseded_hit=完备型兜底（pass_fulltext_fallback）下风险形态在场但补全信息全文命中；blank=条款在场内容留白；condition_hit=mc 条件式红线触发；keyword_hit=mc 词表命中（词形在场未触发条件）；absent=未命中。本类不适用不出条目。
 
 ## Schema 层硬约束（失败→定向重问一次→仍败降级）
