@@ -2513,7 +2513,7 @@
    },
    {
     "id": "agreement_term",
-    "status": "通过",
+    "status": "需关注",
     "blank_flag": false,
     "category_na": false
    },
@@ -4120,7 +4120,7 @@
    },
    {
     "id": "agreement_term",
-    "status": "通过",
+    "status": "需关注",
     "blank_flag": false,
     "category_na": false
    },

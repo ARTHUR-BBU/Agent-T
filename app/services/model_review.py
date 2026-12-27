@@ -58,7 +58,12 @@ def _scoring_items(items: list[dict[str, Any]],
     既有段位扣分下限；红线 mc 条目的扣分权重待老钱归属表终签后在配置层
     定义，机制不写死）。"""
     if _mc_scoring_enabled(rule_config):
-        return list(items)
+        # T2 归属表：注记条目（score_weight=none）不进扣分面（38 条放行 31，
+        # 7 条注记只提示不伤总分——老钱终签）；无 score_weight 的存量 mc
+        # 条目照旧进（现行 0.6 费率兜底在 segment_floor 分流侧）
+        return [i for i in items
+                if i.get("tag_source") != "missing_clause"
+                or i.get("score_weight") != "none"]
     return [i for i in items if i.get("tag_source") != "missing_clause"]
 
 

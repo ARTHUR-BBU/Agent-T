@@ -4,11 +4,11 @@
       "file": "gov-procurement-goods-mof-2024.docx",
       "category": "procurement",
       "diffs": {
-        "signature": {
+        "term": {
           "was": "未找到",
           "now": "需关注"
         },
-        "term": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -43,13 +43,13 @@
       "file": "school-uniform-procurement-guangzhou.docx",
       "category": "procurement",
       "diffs": {
-        "governing_law": {
-          "was": "需关注",
-          "now": "通过"
-        },
         "term": {
           "was": "通过",
           "now": "需关注"
+        },
+        "governing_law": {
+          "was": "需关注",
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -85,17 +85,17 @@
       "file": "food-procurement-xinjiang-2025.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
+        "term": {
+          "was": "通过",
+          "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
           "now": "通过"
         },
-        "term": {
-          "was": "通过",
-          "now": "需关注"
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -214,7 +214,7 @@
       "diffs": {
         "agreement_term": {
           "was": "未找到",
-          "now": "通过"
+          "now": "需关注"
         }
       },
       "extra_flips": {},
@@ -230,7 +230,7 @@
         "subject": "通过",
         "confidentiality_scope": "通过",
         "payment": "本类不适用",
-        "agreement_term": "通过",
+        "agreement_term": "需关注",
         "confidentiality_duration": "通过",
         "breach": "通过",
         "unfair_terms": "通过",
@@ -248,7 +248,7 @@
       "diffs": {
         "agreement_term": {
           "was": "未找到",
-          "now": "通过"
+          "now": "需关注"
         }
       },
       "extra_flips": {},
@@ -263,7 +263,7 @@
         "subject": "通过",
         "confidentiality_scope": "通过",
         "payment": "本类不适用",
-        "agreement_term": "通过",
+        "agreement_term": "需关注",
         "confidentiality_duration": "通过",
         "breach": "通过",
         "unfair_terms": "通过",
@@ -316,11 +316,11 @@
       "file": "cement-sale-gf-2008.docx",
       "category": "procurement",
       "diffs": {
-        "signature": {
+        "breach": {
           "was": "未找到",
           "now": "需关注"
         },
-        "breach": {
+        "signature": {
           "was": "未找到",
           "now": "需关注"
         }
@@ -359,17 +359,17 @@
       "file": "data-processing-service-2025.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
+        "term": {
           "was": "未找到",
-          "now": "通过"
+          "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
           "now": "通过"
         },
-        "term": {
+        "subject_matter": {
           "was": "未找到",
-          "now": "需关注"
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -437,17 +437,17 @@
       "file": "energy-hosting-service-2026.docx",
       "category": "procurement",
       "diffs": {
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
+        "term": {
+          "was": "通过",
+          "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
           "now": "通过"
         },
-        "term": {
-          "was": "通过",
-          "now": "需关注"
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -483,17 +483,17 @@
           "was": "未找到",
           "now": "需关注"
         },
-        "subject_matter": {
-          "was": "未找到",
-          "now": "通过"
+        "term": {
+          "was": "通过",
+          "now": "需关注"
         },
         "governing_law": {
           "was": "需关注",
           "now": "通过"
         },
-        "term": {
-          "was": "通过",
-          "now": "需关注"
+        "subject_matter": {
+          "was": "未找到",
+          "now": "通过"
         }
       },
       "extra_flips": {},
@@ -650,21 +650,21 @@
           "was": "未找到",
           "now": "需关注"
         },
-        "signature": {
-          "was": "未找到",
+        "term": {
+          "was": "通过",
           "now": "需关注"
         },
         "breach": {
           "was": "未找到",
           "now": "需关注"
         },
+        "signature": {
+          "was": "未找到",
+          "now": "需关注"
+        },
         "subject_matter": {
           "was": "未找到",
           "now": "通过"
-        },
-        "term": {
-          "was": "通过",
-          "now": "需关注"
         }
       },
       "extra_flips": {},
@@ -709,7 +709,7 @@
       "business-cooperation-nda-guangdong.docx",
       "agreement_term",
       "未找到",
-      "通过"
+      "需关注"
     ],
     [
       "cement-sale-gf-2008.docx",
@@ -859,7 +859,7 @@
       "trade-secret-nda-guangdong.docx",
       "agreement_term",
       "未找到",
-      "通过"
+      "需关注"
     ],
     [
       "work-contract-gf-2000.docx",

@@ -49,15 +49,26 @@ CORE_SEGMENTS = {"B", "D"}
 # 扣分下限：段内每个「需关注」扣 ≥ 段权重40%；「未找到」扣 ≥ 60%
 DEDUCTION_ATTENTION = 0.4
 DEDUCTION_NOT_FOUND = 0.6
+# T2 mc 逐条档位段内封顶（归属表终签 2026-12-23 工程观察③+法务意见）：
+# 段内 mc 扣分合计不超过段权重的 60%——防 lease D 段 4 条中 3 条未找到即
+# 段分清零（「段内叠加清零无护栏」确诊面）。regular 条目扣分不受此封顶。
+MC_SEGMENT_DEDUCTION_CAP = 0.6
 
 
-def segment_floor(weight: int, statuses: Any) -> int:
+def segment_floor(weight: int, statuses: Any,
+                  mc_statuses: Any = None) -> int:
     """分段扣分上限地板（唯一权威实现）。
 
     postprocess（常规评分）与 objection_recheck（T1b 复核降档后分段整体
     重算）共用本函数——杜绝双实现漂移（三轮审计 G 单实现防漂移同款纪律）。
     费率：需关注 0.4×权重 / 未找到 0.6×权重（口径备案见 postprocess 内
     注释）；浮点累加后统一 round，floor = max(0, weight - 扣分)。
+
+    mc_statuses（T2 归属表逐条档位，缺省 None=既有行为零变化）：mc 条目
+    的 (status, coef) 列表——coef=归属表逐条档位（0.6 重档/0.4 轻档，
+    配置 score_weight 照录）；三态裁决：切闸只作用「未找到」态（mc 需
+    关注态维持现行 DEDUCTION_ATTENTION，不按重档费率）；红线态不入本表
+    （不双罚，工程观察②）。mc 扣分合计受 MC_SEGMENT_DEDUCTION_CAP 封顶。
     """
     deduction = 0.0
     for st in statuses:
@@ -65,6 +76,17 @@ def segment_floor(weight: int, statuses: Any) -> int:
             deduction += DEDUCTION_ATTENTION * weight
         elif st == STATUS_NOT_FOUND:
             deduction += DEDUCTION_NOT_FOUND * weight
+    if mc_statuses:
+        mc_ded = 0.0
+        for st, coef in mc_statuses:
+            if st == STATUS_NOT_FOUND:
+                # 三态裁决：切闸只作用「未找到」态——逐条档位费率在此生效
+                mc_ded += float(coef) * weight
+            elif st == STATUS_ATTENTION:
+                # mc 需关注态维持现行轻费率（不按重档 coef）
+                mc_ded += DEDUCTION_ATTENTION * weight
+            # 红线态不入表（红线不双罚，工程观察②）
+        deduction += min(mc_ded, MC_SEGMENT_DEDUCTION_CAP * weight)
     return max(0, int(round(weight - deduction)))
 
 # 评分提示词的单次文本上限。2026-09-07 线上事故：12000 字 + 评分指令让 glm-5.2
@@ -384,6 +406,7 @@ def postprocess(
     # items by segment (from checklist YAML `segment` field)
     seg_of_item = {str(it.get("id")): str(it.get("segment") or "") for it in items}
     status_of_item = {str(it.get("id")): it.get("status") for it in items}
+    item_by_id = {str(it.get("id")): it for it in items}  # T2 mc 分流用
     name_of_item = {str(it.get("id")): it.get("name") for it in items}
 
     any_attention = False
@@ -433,8 +456,20 @@ def postprocess(
         seg_attention_names: list[str] = []
         seg_hard_names: list[str] = []
         seg_statuses: list[Any] = []
+        seg_mc_statuses: list[tuple[Any, float]] = []  # T2 归属表逐条档位
         for iid in seg_items:
             st = status_of_item.get(iid)
+            it_full = item_by_id.get(iid) or {}
+            if it_full.get("tag_source") == "missing_clause":
+                # mc 条目：score_weight 照录档位（0.6/0.4；none/缺省=现行
+                # 0.6 兜底——切闸只作用未找到态，需关注走 DEDUCTION_ATTENTION
+                sw = it_full.get("score_weight")
+                try:
+                    coef = float(sw) if sw not in (None, "none") else DEDUCTION_NOT_FOUND
+                except (TypeError, ValueError):
+                    coef = DEDUCTION_NOT_FOUND
+                seg_mc_statuses.append((st, coef))
+                continue  # 不入 regular 列表（避免双计）
             seg_statuses.append(st)
             if st == STATUS_ATTENTION:
                 # 口径备案（肉饼租赁审计 P2，2026-09-06）：missing_as=需关注 的
@@ -446,7 +481,8 @@ def postprocess(
                 seg_hard_names.append(str(name_of_item.get(iid) or iid))
         # 地板算术走 segment_floor（唯一权威实现，T1b 复核重算同源调用，
         # 防双实现漂移）；本循环只收点名名单
-        floor = segment_floor(weight, seg_statuses)
+        # 地板算术带 mc 逐条档位+段内 60% 封顶（归属表工程观察③）
+        floor = segment_floor(weight, seg_statuses, seg_mc_statuses or None)
         score = min(score, floor)
 
         comment = _as_text(model_segments.get(key, {}).get("comment"))

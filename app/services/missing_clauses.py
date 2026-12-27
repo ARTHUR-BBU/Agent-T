@@ -371,6 +371,25 @@ _MC_FORBIDDEN_BARE = ("保证金",)
 _MC_BARE_ALLOWED_PREFIX = ("质量保证金", "工程质量保证金", "履约保证金",
                            "投标保证金", "缺陷责任期保证金")
 
+# mc 复核否定守卫（老钱 F2/F4 口径 2026-12-25 三纪律）：命中词紧邻否定
+# 前缀=明确排除（「约定不设质保金」是明示弃权，词表命中在此是反证据，
+# 纠回即误纠）。纪律①否定前缀闭集枚举（禁开放式否定识别）；纪律②否定
+# 前缀必须紧邻词条 ≤4 字（禁同段否定——「不设其他担保，但设置质保金」
+# 真在场被同段误杀是漏报面，比漏检否定更危险）；纪律③双重否定接受漏检
+# （误降半档终点需关注被兜底，可接受留痕）。
+_MC_NEGATION_PREFIX = ("不设", "不收取", "无需", "不得设", "未设", "无", "不另行")
+
+
+def _negation_excluded(text: str, start: int) -> bool:
+    """命中词紧邻否定前缀检测：闭集前缀出现在命中起点前，且前缀尾距命中
+    起点 ≤4 字（紧邻纪律②）。True=明确排除，不构成在场证据。"""
+    window = text[max(0, start - 12):start]
+    for pfx in _MC_NEGATION_PREFIX:
+        idx = window.rfind(pfx)
+        if idx >= 0 and (len(window) - (idx + len(pfx))) <= 4:
+            return True
+    return False
+
 
 def _mc_hit_forbidden(keyword: str) -> bool:
     """mc 命中词禁令校验：True=禁收词。
@@ -542,6 +561,11 @@ def run_missing_clauses(text: str, config: dict[str, Any]) -> tuple[list[dict[st
             "tag_source": "missing_clause",
             "law_ref": str(spec.get("law_ref") or ""),
         }
+        # T2 归属表逐条档位（老钱终签 2026-12-23）：score_weight 照录出条
+        # （0.6/0.4/none）——评分切闸面消费；红线态不扣分（三态裁决+工程
+        # 观察②），故仅未找到态携带，红线出条不带
+        if status == STATUS_NOT_FOUND and spec.get("score_weight") is not None:
+            item["score_weight"] = str(spec.get("score_weight"))
         if cond_res is not None:
             item["evidence_start"] = cond_res["start"]
             item["evidence_end"] = cond_res["end"]
