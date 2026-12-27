@@ -203,11 +203,17 @@ class OwnedReviewWorker:
                                       token=token, job_id=job_id, secret=secret)
 
             with owned_llm_transport.job_context(self.ledger, token, job_id, secret):
+                # 卡 A 第二批（用户补充要求，战略令原则4「用户自己的规则」）：
+                # 补充要求在 jobs.create 时已随卷宗落库（含重审沿用场景——
+                # 重审路径把原卷要求随新任务再落库）。worker 一律从任务行读，
+                # 不另开调用参数：保证审查所用要求与卷宗记录逐字节同源。
+                user_requirements = str(original.get("user_requirements") or "")
                 result = run_review(filename, raw, category=category, stance=declared_stance,
                                     review_id=rid, rule_snapshot=selected.snapshot,
                                     budget=review_budget if prechecked else llm_budget.new_review_budget(),
                                     on_stage=on_stage, on_partial=on_partial,
-                                    precheck_hint=precheck_hint_from(data.get("precheck")))
+                                    precheck_hint=precheck_hint_from(data.get("precheck")),
+                                    user_requirements=user_requirements)
             if not isinstance(result, dict) or set(result) - (_RESULT_KEYS | {"category", "category_label"}):
                 raise ValueError("审查结果结构无效")
             if result.get("category") != category:
