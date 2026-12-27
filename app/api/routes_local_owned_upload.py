@@ -26,6 +26,7 @@ from app.services.owned_review_precheck import confirm_account_intake, prepare_a
 from app.services.owned_review_store import OwnedReviewStore
 from app.services.owned_review_worker import OwnedReviewWorker
 from app.services.rule_execution_trial import read_trial_versions
+from app.services.user_requirements import normalize_user_requirements
 from app.services.store import ReviewStore
 
 router = APIRouter(prefix="/local-accounts/contracts")
@@ -97,17 +98,20 @@ def _services(accounts: AccountStore, path: Path) -> tuple[OwnedReviewJobs, Owne
     return jobs, ledger, OwnedReviewWorker(jobs, ledger)
 
 
-async def _input(request: Request) -> tuple[bytes, str, str, str, str, str]:
+async def _input(request: Request) -> tuple[bytes, str, str, str, str, str, str]:
     try:
         async with request.form(max_files=1, max_fields=8, max_part_size=1024 * 1024) as form:
             entries = list(form.multi_items())
             keys = [key for key, _ in entries]
-            if len(keys) != len(set(keys)) or set(keys) - {"file", "pasted_text", "category", "stance", "confirmation_token"}:
+            if len(keys) != len(set(keys)) or set(keys) - {"file", "pasted_text", "category", "stance",
+                                                           "confirmation_token", "user_requirements"}:
                 raise HTTPException(422, "上传字段无效")
             file, text = form.get("file"), form.get("pasted_text", "")
             category, selected_stance, ticket = form.get("category", ""), form.get("stance", ""), form.get("confirmation_token", "")
+            user_requirements = form.get("user_requirements", "")
             if (not isinstance(text, str) or not isinstance(category, str)
-                    or not isinstance(selected_stance, str) or not isinstance(ticket, str)):
+                    or not isinstance(selected_stance, str) or not isinstance(ticket, str)
+                    or not isinstance(user_requirements, str)):
                 raise HTTPException(422, "上传字段无效")
             if not re.fullmatch(r"[a-z0-9_]{1,64}", category) or len(selected_stance) > 64 or len(ticket) > 128:
                 raise HTTPException(422, "合同类型或确认信息无效")
@@ -145,7 +149,15 @@ async def _input(request: Request) -> tuple[bytes, str, str, str, str, str]:
                 raw, filename, kind = text.encode("utf-8"), "粘贴合同.txt", "pasted_text"
             if not raw:
                 raise HTTPException(400, "合同内容为空")
-            return raw, filename, kind, category, selected_stance, ticket
+            # 卡 A 第二批（用户补充要求入口，账户模式接线）：长度硬校验前置
+            # （超限 422 带明确原因，不静默截断）；「无」类归一为零注入形态。
+            # 持久化口径与共享模式一致：落卷宗原文（trim 后），归一化由提示词
+            # 层（run_model_review）再做一次——同一字符串两处归一幂等。
+            try:
+                normalize_user_requirements(user_requirements)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+            return raw, filename, kind, category, selected_stance, ticket, user_requirements.strip()
     except HTTPException:
         raise
     except (ValueError, TypeError) as exc:
@@ -179,9 +191,9 @@ class _RequestAbandoned(Exception):
     pass
 
 
-def _workflow(accounts: AccountStore, token: str, path: Path, payload: tuple[bytes, str, str, str, str, str],
-              cancelled: threading.Event) -> dict:
-    raw, filename, kind, category, selected_stance, ticket = payload
+def _workflow(accounts: AccountStore, token: str, path: Path, payload: tuple[bytes, str, str, str, str, str, str],
+              cancelled: threading.Event, *, user_requirements_carryover: bool = False) -> dict:
+    raw, filename, kind, category, selected_stance, ticket, user_requirements = payload
     transferred = False
     job = secret = None
     jobs = None
@@ -194,6 +206,9 @@ def _workflow(accounts: AccountStore, token: str, path: Path, payload: tuple[byt
         if ticket:
             if selected_stance:
                 raise HTTPException(422, "确认时立场由服务器根据原选择确定")
+            # 卡 A 第二批：确认分支不重收 user_requirements——补充要求在首次
+            # 请求建任务时已绑定卷宗（jobs.create 落库），确认=同一卷宗继续，
+            # 重收第二次值会给「改基准」留口子；此处重发的字段直接忽略。
             job, secret, rid, selected_stance = _confirm(jobs, token, ticket, raw=raw, filename=filename,
                                                          kind=kind, category=category)
         else:
@@ -206,7 +221,9 @@ def _workflow(accounts: AccountStore, token: str, path: Path, payload: tuple[byt
             if cancelled.is_set():
                 raise _RequestAbandoned()
             rid, job, secret = jobs.create(token, filename=filename, category=category, raw=raw,
-                                           declared_stance=selected_stance, input_kind=kind, require_precheck=True)
+                                           declared_stance=selected_stance, input_kind=kind, require_precheck=True,
+                                           user_requirements=user_requirements,
+                                           user_requirements_carryover=user_requirements_carryover)
             if cancelled.is_set():
                 raise _RequestAbandoned()
             intake = prepare_account_intake(jobs, ledger, token, job, secret, raw=raw, declared_stance=selected_stance)
@@ -325,14 +342,21 @@ async def rereview_owned_contract(review_id: str, request: Request):
         #    「提取」纯文本（产出乱码/失败）。
         stem = Path(str(original.get("filename") or "重新审查")).stem.strip() or "重新审查"
         rereview_name = stem[:100] + ".txt"
+        # 卡 A 第二批（口径已裁决）：重审**沿用原补充要求**——补充要求绑定
+        # 这份合同卷宗，重审=同一卷宗再判，意图不变；静默清空会改变审查基准。
+        # 原文从原卷宗读出、随新任务落库（user_requirements_carryover=True），
+        # 详情与导出报告可见「本次重审沿用的补充要求原文」。
+        carried_requirements = str(original.get("user_requirements") or "")
         payload = (original["text"].encode("utf-8"),
                    rereview_name,
                    "pasted_text",
                    category,
                    "" if ticket else str(original.get("input_stance") or "neutral"),
-                   ticket)
+                   ticket,
+                   carried_requirements)
         workflow_started = True
-        result = await run_in_threadpool(_workflow, accounts, token, path, payload, threading.Event())
+        result = await run_in_threadpool(_workflow, accounts, token, path, payload, threading.Event(),
+                                         user_requirements_carryover=True)
         return JSONResponse(result, headers={"Cache-Control": "no-store"})
     except HTTPException:
         raise

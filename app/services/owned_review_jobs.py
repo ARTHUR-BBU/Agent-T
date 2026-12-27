@@ -98,7 +98,8 @@ class OwnedReviewJobs:
 
     def create(self, token: str, *, filename: str, category: str, lease_seconds: int = 300,
                raw: bytes | None = None, declared_stance: str = "neutral", input_kind: str = "file",
-               require_precheck: bool | None = None) -> tuple[str, str, str]:
+               require_precheck: bool | None = None, user_requirements: str = "",
+               user_requirements_carryover: bool = False) -> tuple[str, str, str]:
         if require_precheck is None:
             require_precheck = raw is not None
         if (not isinstance(filename, str) or not 1 <= len(filename) <= 255 or
@@ -110,10 +111,18 @@ class OwnedReviewJobs:
                 or input_kind not in ("file", "pasted_text") or type(require_precheck) is not bool
                 or (require_precheck and raw is None)):
             raise ValueError("合同内容或立场无效")
+        # 卡 A 第二批：补充要求与卷宗同录——入参在 HTTP 层已归一化校验
+        # （422），这里再做类型/长度守卫（防御性，超限同样硬拒不截断）。
+        if not isinstance(user_requirements, str) or len(user_requirements) > 2000:
+            raise ValueError("审查任务参数无效")
+        if type(user_requirements_carryover) is not bool:
+            raise ValueError("审查任务参数无效")
         rid, job_id, worker_secret = uuid.uuid4().hex[:12], uuid.uuid4().hex, secrets.token_urlsafe(32)
         data = json.dumps({"id": rid, "filename": filename, "category": category, "status": "processing",
                            **({"input_sha256": hashlib.sha256(raw).hexdigest(), "input_stance": declared_stance,
-                               "input_kind": input_kind, "require_precheck": require_precheck}
+                               "input_kind": input_kind, "require_precheck": require_precheck,
+                               "user_requirements": user_requirements,
+                               **({"user_requirements_carryover": True} if user_requirements_carryover else {})}
                               if raw is not None else {})}, ensure_ascii=False)
         with closing(self.accounts._connect()) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
