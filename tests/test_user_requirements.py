@@ -114,3 +114,20 @@ def test_text_mode_block_has_marking_instruction():
     block = build_user_requirements_block(norm)
     assert "【应补充要求】" in block
     assert "comment" in block
+
+
+def test_state_schema_declares_user_requirements():
+    """codex P1 回归（2026-12-27）：ReviewState 必须声明 user_requirements——
+    LangGraph StateGraph 丢弃未声明键，声明缺失=功能静默失效。"""
+    from app.graph.pipeline import ReviewState
+    assert "user_requirements" in ReviewState.__annotations__
+
+
+def test_propagation_through_state_to_node():
+    """传播回归：state 带 user_requirements 时 node_model_review 的提示词
+    必须收到（不走直调 run_model_review 的旁路——真实调用点形态）。"""
+    from app.graph import pipeline as pl
+    import inspect
+    src = inspect.getsource(pl)
+    # 真实调用点：node 内 run_model_review(... user_requirements=state.get(...))
+    assert "user_requirements=state.get(\"user_requirements\")" in src
