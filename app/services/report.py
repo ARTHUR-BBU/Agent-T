@@ -69,6 +69,7 @@ def build_report_docx(row: dict[str, Any], warnings: list | None = None) -> byte
 
     doc = Document()
     _cover(doc, row)
+    _user_requirements_section(doc, row)
     _conclusion(doc, row)
     _attention_table(doc, row)
     _missing_clauses_section(doc, row)
@@ -114,6 +115,21 @@ def _normalize_docx_zip(data: bytes) -> bytes:
 
 
 # ---------- 各节 ----------
+
+def _user_requirements_section(doc: Any, row: dict[str, Any]) -> None:
+    """卡 A（战略令开发件 A）：用户补充要求区块——原文单独展示；「无」态
+    显式标注（存在性可见，符合老板补充令第八节呈现结构）。"""
+    raw = str(row.get("user_requirements") or "").strip()
+    if not raw or raw in ("无", "没有", "暂无", "不适用", "N/A", "n/a"):
+        doc.add_heading("用户补充要求", level=1)
+        doc.add_paragraph("无")
+        return
+    doc.add_heading("用户补充要求", level=1)
+    doc.add_paragraph(raw)
+    doc.add_paragraph("（标注【应补充要求】的结论主要来自上述补充要求）").runs[
+        0
+    ].italic = True
+
 
 def _cover(doc: Any, row: dict[str, Any]) -> None:
     doc.add_heading("合同审查报告", level=0)
