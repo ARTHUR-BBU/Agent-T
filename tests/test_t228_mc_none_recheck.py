@@ -97,3 +97,39 @@ def test_deposit_simple_flag_equal():
     """押金简化用例：同构场景双态等值。"""
     off, on = _assert_flags_equal(_ITEMS)
     assert off == on
+
+
+def test_bbu_full_card_global_cap():
+    """bbu 第二轮反例（全局封顶面）：七段满分 100 评分卡+原句出条
+    lease-mc-12(none,未找到,D)+一条 D 段 regular 需关注复核纠回通过——
+    双态都必须 total==100 / caps_applied==[] / D 段 20（缺陷形态：flag-on
+    把注记档计入全局硬封顶 hard_names，满分卷被误压 74）。"""
+    import copy
+    weights = {"A": 12, "B": 24, "C": 14, "D": 20, "E": 10, "F": 10, "G": 10}
+    sc = {
+        "available": True, "reason": None, "total": 100, "tier": {"label": "t"},
+        "summary": "", "caps_applied": [], "disclaimer": "", "advisory_only": True,
+        "segments": [{"key": k, "name": k, "weight": w, "score": w,
+                      "comment": "", "na": False} for k, w in weights.items()],
+    }
+    mc12 = dict(_mc12_real[0])  # D 段 none 档未找到（真实出条形态）
+    et = {"id": "early_termination", "segment": "D", "status": "通过",
+          "tag_source": "rule", "name": "提前解约与违约金",
+          "recheck_original_status": "需关注"}
+    items = [mc12, et]
+    downgraded = [(et, "需关注")]
+    for flag in (False, True):
+        c = load_checklist("lease")
+        c["missing_clauses_scoring"] = flag
+        out = _rescore_after_recheck(copy.deepcopy(sc), copy.deepcopy(items),
+                                     copy.deepcopy(downgraded), configuration=c)
+        d = [s for s in out.get("segments") or [] if s.get("key") == "D"][0]
+        assert int(d.get("score") or 0) == 20, (
+            f"flag={'ON' if flag else 'OFF'} D 段应为 20，实得 {d.get('score')}"
+        )
+        assert out.get("total") == 100, (
+            f"flag={'ON' if flag else 'OFF'} 总分应为 100（注记档不得压顶），实得 {out.get('total')}"
+        )
+        assert out.get("caps_applied") == [], (
+            f"flag={'ON' if flag else 'OFF'} caps_applied 应为空，实得 {out.get('caps_applied')}"
+        )

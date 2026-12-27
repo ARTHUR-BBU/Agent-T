@@ -373,12 +373,18 @@ def _rescore_after_recheck(
     segments = sc.get("segments")
     if not isinstance(segments, list) or not segments:
         return sc
-    # mc 切闸（与 model_review 评分输入同口径）
+    # mc 切闸（与 model_review._scoring_items 同口径）：pool 是**唯一评分输入**
+    # （floor 分流/全局硬封顶 hard_names/默认扣分评语 names 三处共用）——
+    # #228 follow-up（bbu 反例 2026-12-27 第二轮）：原实现在 flag-on 时 pool
+    # 不排 none 档，导致 473-489 全局硬封顶把注记档未找到计入 hard_names
+    # （满分卷被误压 74 封顶）+458-467 默认评语混入注记条目。修复：开闸态
+    # 同样排除 none 档（与 _scoring_items 只排 'none' 精确对齐）；configuration
+    # 为 None（仅测试直调路径，生产 pipeline 恒传 snapshot）按关闸保守口径。
+    flag_on = bool(configuration) and configuration.get("missing_clauses_scoring") is True
     scoring_pool = [
         it for it in items or []
-        if configuration is None
-        or configuration.get("missing_clauses_scoring") is True
-        or it.get("tag_source") != "missing_clause"
+        if it.get("tag_source") != "missing_clause"
+        or (flag_on and it.get("score_weight") != "none")
     ]
     affected = {str(it.get("segment") or "") for it, _old in downgraded}
     for s in segments:
