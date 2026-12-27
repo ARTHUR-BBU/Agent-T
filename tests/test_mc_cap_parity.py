@@ -17,7 +17,7 @@ total / caps_applied / 各段 comment / tier **逐字相等**。
 组合覆盖表（评分池成员档位 × 段位 × 状态，详见 PR 报告）：
 - 0.4 档 × D 段（核心）× 未找到 → test_parity_mc04_d_notfound
 - 0.6 档 × D 段（核心）× 未找到 → test_parity_mc06_d_notfound
-- 0.4 档 × A 段（普通段）× 未找到 + 同段降档共存 → test_parity_mc04_a_notfound
+- 0.4 档 × A 段（普通段）× 未找到 + 同段降档共存 → test_parity_mc02_a_notfound
 - 0.4 档 × D 段 × 未找到 + 同段 regular 需关注共存（caps+评语逐字格）→
   test_parity_caps_and_comment_verbatim
 - 0.4 档 × D 段 × 未找到 + 同段降档与硬伤共存（评语重写分支真实触发）→
@@ -29,7 +29,9 @@ total / caps_applied / 各段 comment / tier **逐字相等**。
   需关注态 mc（引擎对 mc 只出未找到/红线，需关注态生产不可达——防御态
   见 objection_recheck.py 需关注封顶钳注释，「探针形态生产不可达」判例）；
   缺省不写 score_weight（四品类 yaml 38 条全部显式写档位无一缺省——老钱
-  意见书第一节查证在案）。
+  意见书第一节查证在案）；「模型原分落在旧下限与新下限之间」的同段纠回格
+  ——已知不等值带（F5 方案 b 固有局限，#225 既有挂账，详见裁决书
+  AUDIT_228_a9a1fcd.md 第七节，本 PR 不修不扩范围）。
 """
 import copy
 import sys
@@ -162,11 +164,21 @@ def test_parity_mc06_d_notfound():
     assert brief["caps_applied"] == []
 
 
-def test_parity_mc04_a_notfound():
-    """0.4 档 mc 在普通段（A）未找到 + A 段降档同段共存：两路径逐字相等。"""
-    items = [_mc("lease-mc-09", status="未找到"), _regular("lessor_title", "需关注")]
-    assert items[1].get("segment") == "A"  # lessor_title 本就在 A 段——同段降档+mc 共存
-    brief = _assert_parity(items, [("lessor_title", "需关注")])
+def test_parity_mc02_a_notfound():
+    """真实 A 段 mc（lease-mc-02，A/0.4）未找到 + A 段降档（lessor_title）
+    同段共存：两路径逐字相等。bbu 07:33Z 指认原版夹具 lease-mc-09 实际在
+    D 段、「普通段 mc 同段共存」名不副实——改用真实 A 段条目，并断言两者
+    段位（防夹具再漂移）。"""
+    mc = _mc("lease-mc-02", status="未找到")
+    sj = _regular("lessor_title", "需关注")
+    assert mc.get("segment") == "A" and mc.get("score_weight") == "0.4", (
+        f"夹具前置校验：lease-mc-02 应在 A 段 0.4 档，实得 "
+        f"段={mc.get('segment')} 档={mc.get('score_weight')}"
+    )
+    assert sj.get("segment") == "A", (
+        f"夹具前置校验：降档对象应与 mc 同段（A），实得 {sj.get('segment')}"
+    )
+    brief = _assert_parity([mc, sj], [("lessor_title", "需关注")])
     assert brief["caps_applied"] == []
     assert brief["comments"]["A"] == "", "mc 不得借默认评语点名"
 
