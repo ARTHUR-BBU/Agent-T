@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 # 单次调用文本上限（防整包拉取+防误传超大文档；骨架期保守值，
 # 后续按试点读数调整）。超限=入参校验失败，不进入引擎。
@@ -46,6 +46,24 @@ class SemanticGateInput(BaseModel):
     text: str = Field(description="合同原文全文（纯文本）", max_length=MAX_TEXT_CHARS)
     start: int = Field(description="命中起始坐标（字符偏移）", ge=0)
     end: int = Field(description="命中结束坐标（不含，须大于 start）", gt=0)
+
+    @model_validator(mode="after")
+    def _span_within_text(self) -> "SemanticGateInput":
+        """跨字段校验（codex P2 #5117780962 整改）：坐标必须构成原文内的
+        真实区间 0<=start<end<=len(text)。单字段独立校验拦不住倒序
+        （start>=end）与超长（start>len），底层引擎对不存在片段会返回
+        pass——MCP 对外边界 fail-closed：非法输入在契约层报错，不进引擎。
+        （engine_tools 里第二道 end<=len 检查保留作纵深防御。）"""
+        n = len(self.text)
+        if self.start >= self.end:
+            raise ValueError(
+                f"坐标倒序/空区间：start={self.start} 必须小于 end={self.end}"
+            )
+        if self.end > n:
+            raise ValueError(
+                f"坐标越界：end={self.end} 超过文本长度 {n}"
+            )
+        return self
 
 
 class SemanticGateOutput(BaseModel):

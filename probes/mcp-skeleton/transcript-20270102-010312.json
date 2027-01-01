@@ -1,0 +1,87 @@
+{
+  "probe": "mcp-skeleton",
+  "started_at": "2027-01-01T17:03:09.421810+00:00",
+  "server_command": [
+    "C:\\Python314\\python.exe",
+    "-X",
+    "utf8",
+    "-m",
+    "app.mcp_server.server",
+    "--transport",
+    "stdio"
+  ],
+  "steps": [
+    {
+      "step": "initialize",
+      "server_info": {
+        "name": "agent-t-engine",
+        "version": "0.1.0"
+      },
+      "protocol_version": "2025-11-25"
+    },
+    {
+      "step": "tools/list",
+      "tools": [
+        "anchor_quote",
+        "semantic_gate_l1",
+        "scan_consistency"
+      ]
+    },
+    {
+      "step": "tools/call anchor_quote",
+      "is_error": false,
+      "structured_content": {
+        "start": 18,
+        "end": 28,
+        "verification": "verified",
+        "document_version": "73ad009549409062",
+        "evidence_id": "ev-f967f37a3229"
+      }
+    },
+    {
+      "step": "tools/call semantic_gate_l1",
+      "is_error": false,
+      "structured_content": {
+        "verdict": "reject",
+        "reason": "命中紧邻空白占位（证据即空栏标签）",
+        "features": [
+          "blank_placeholder"
+        ]
+      }
+    },
+    {
+      "step": "tools/call scan_consistency",
+      "is_error": false,
+      "structured_content": {
+        "findings": [
+          {
+            "topic_id": "topic-ec15c9",
+            "distinct_values": [
+              7,
+              30
+            ],
+            "entries": [
+              {
+                "value": 30,
+                "unit": "天",
+                "quote": "一、付款：样例付款期限为30天",
+                "start": 25,
+                "end": 28
+              },
+              {
+                "value": 7,
+                "unit": "天",
+                "quote": "二、变更：样例付款期限为7天（以补充协议为准）",
+                "start": 42,
+                "end": 44
+              }
+            ],
+            "note": "同一事项在不同条款中出现互不相同的期限数值，条款间疑似互斥，请对照原文坐标裁决。"
+          }
+        ]
+      }
+    }
+  ],
+  "finished_at": "2027-01-01T17:03:12.521418+00:00",
+  "verdict": "PASS"
+}

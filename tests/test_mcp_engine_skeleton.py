@@ -77,6 +77,29 @@ def test_semantic_gate_rejects_out_of_range_end():
         semantic_gate_l1(SemanticGateInput(text="短文本", start=0, end=99))
 
 
+def test_semantic_gate_contract_rejects_inverted_span():
+    """对抗面（codex P2 #5117780962）：start>=end 契约层拒绝，不进引擎。"""
+    with pytest.raises(Exception, match="倒序"):
+        SemanticGateInput(text="正文。", start=3, end=2)
+
+
+def test_semantic_gate_contract_rejects_span_beyond_text():
+    """对抗面（codex P2 #5117780962 复现例）：start 超长+倒序组合，
+    契约层拒绝——修复前底层引擎对不存在片段返回 pass。"""
+    with pytest.raises(Exception, match="倒序"):
+        SemanticGateInput(text="正文。", start=100, end=1)
+    # 纯超长形态（start 在界内、end 越界）
+    with pytest.raises(Exception, match="越界"):
+        SemanticGateInput(text="正文。", start=1, end=99)
+
+
+def test_semantic_gate_contract_accepts_valid_span_at_boundaries():
+    """合法对照：全文名段与末尾段（end==len）必须正常受理。"""
+    text = "正文。"
+    SemanticGateInput(text=text, start=0, end=3)  # 全文
+    SemanticGateInput(text=text, start=1, end=3)  # end==len(text) 边界合法
+
+
 # ---------- scan_consistency ----------
 
 def test_scan_consistency_finds_conflict():
