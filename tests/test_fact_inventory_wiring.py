@@ -90,9 +90,9 @@ def test_propagation_at_real_call_sites():
 
 def test_whitelists_same_source_same_value():
     """三白名单同源同值钉（照 #237 模式）：worker 取法（_RESULT_KEYS 过滤 +
-    commit _RESULT_FIELDS 放行）、详情取法（_DETAIL_FIELDS 透出）对同一结果
-    行取同一个键的同一个值；白名单派生面（_PARTIAL_ALLOWED_KEYS）一并覆盖。"""
-    from app.api.routes_local_owned_reviews import _DETAIL_FIELDS
+    commit _RESULT_FIELDS 放行）、详情取法（_detail_fields_view 透出）对同一
+    结果行取同一个键的同一个值；白名单派生面（_PARTIAL_ALLOWED_KEYS）一并覆盖。"""
+    from app.api.routes_local_owned_reviews import _DETAIL_FIELDS, _detail_fields_view
     from app.services import owned_review_jobs
     from app.services.owned_review_worker import _PARTIAL_ALLOWED_KEYS, _RESULT_KEYS
 
@@ -111,9 +111,20 @@ def test_whitelists_same_source_same_value():
     # ③ 详情接口透出取法（routes_local_owned_reviews._read 同式）
     assert "fact_inventory" in _DETAIL_FIELDS, "详情白名单必须含 fact_inventory"
     row = {"status": "done", "fact_inventory": inventory}
-    detail_value = {key: row.get(key) for key in _DETAIL_FIELDS}.get("fact_inventory")
+    detail_value = _detail_fields_view(row).get("fact_inventory")
 
     assert worker_value == detail_value == inventory
+
+
+def test_detail_view_omits_fact_inventory_when_absent():
+    """开关关=详情 payload 无 fact_inventory 键（#243 复核增量：有值才下发，
+    与 pipeline 层「仅在有清单时透出」同口径；「关=零变化」在详情面成立）。"""
+    from app.api.routes_local_owned_reviews import _detail_fields_view
+    off = _detail_fields_view({"status": "done"})
+    assert "fact_inventory" not in off, "行内无清单时详情必须不出现该键"
+    inventory = {"category": "procurement", "entries": [], "counts": {}}
+    on = _detail_fields_view({"status": "done", "fact_inventory": inventory})
+    assert on["fact_inventory"] == inventory, "有清单时详情照常透出"
 
 
 # ---------- 4. 开关关=零行为变化 ----------
@@ -253,6 +264,9 @@ def _buried_hardline_case(fixture: str, category: str, item_id: str):
     entry = next(e for e in inv["entries"] if e["id"] == item_id)
     primaries = [f for f in entry["facts"] if f["fact_type"] == "hit" and f.get("primary") is True]
     assert len(primaries) == 1 and primaries[0]["rule_class"] == src["rule_class"]
+    # 主事实必须带引擎 rule_id（29 条写法按写法定位——#243 复核增量）
+    assert primaries[0].get("rule_id") == src.get("rule_id"), \
+        f"{item_id} 主事实缺引擎 rule_id: {primaries[0].get('rule_id')!r}"
     hard = [f for f in entry["facts"]
             if f["fact_type"] == "hit" and f.get("primary") is False
             and f.get("rule_class") == "hardline"]

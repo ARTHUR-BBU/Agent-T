@@ -48,7 +48,8 @@ build_fact_inventory(text, items, configuration) -> dict：
                                     # 判 hardline_hit；mc 侧与引擎同口径恒
                                     # existence）
       "primary": bool,              # hit 事实专用：引擎按顺序首中出档的主事实
-                                    # =True（档位由它承载）；同条目其他需关注
+                                    # =True（档位由它承载，rule_id 透传引擎出项
+                                    # 如 rent_payment#r3）；同条目其他需关注
                                     # 写法的无保护命中=False（#243 复核缺口：
                                     # 普通写法排前时不补记则硬红线事实缺席）
       ...                           # source 相关附加字段（rule_id/exempted 等）
@@ -156,11 +157,13 @@ def _regular_facts(
     end = item.get("evidence_end")
     if start is not None and end is not None:
         # 命中事实：坐标与判断同源（引擎已算好，直接引用不重扫——P1-N01 口径）；
-        # 引擎首中=主事实（primary=True，档位由它承载）
+        # 引擎首中=主事实（primary=True，档位由它承载）；rule_id 透传引擎出项
+        # （29 条写法按写法定位，主事实必须带——bbu/#243 复核增量）
         facts.append({
             **_fact("hit", True, start, end, str(item.get("quote") or ""),
                     _locator(text, start, end), _hit_source(item, status),
                     _engine_rule_class(item, "heuristic")),
+            "rule_id": item.get("rule_id"),
             "primary": True,
         })
     # #243 复核缺口：引擎按顺序只取需关注首中出档，普通写法排在硬红线写法

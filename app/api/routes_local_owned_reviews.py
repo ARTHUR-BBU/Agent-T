@@ -47,6 +47,16 @@ _DETAIL_FIELDS = ("filename", "category", "category_label", "status", "stage", "
                   # 透出 None 零变化；与 worker _RESULT_KEYS、jobs _RESULT_FIELDS
                   # 同源同值——#234 判例：缺一处用户面即不可见）
                   "fact_inventory")
+
+
+def _detail_fields_view(data) -> dict:
+    """详情基础字段视图。fact_inventory 有值才下发（#243 复核增量：开关关闭
+    时行内无清单，键也不出现——「关=零变化」在详情面同口径成立，前端 payload
+    与改动前逐键一致；其余字段维持原透出行为）。"""
+    view = {key: data.get(key) for key in _DETAIL_FIELDS}
+    if view.get("fact_inventory") is None:
+        view.pop("fact_inventory", None)
+    return view
 _PRECHECK_REASONS = frozenset({"disabled", "no_llm_key", "llm_error", "parse_failed", "budget_exceeded", "busy", "category_confirmation"})
 # 能力模块运行态判别（任务书「如实区分已有内容、无命中、未运行、模型失败、锚点缺失」）：
 # reason ∈ {disabled, not_attempted, no_llm_key} = 没跑（功能关/未配置模型）；
@@ -379,7 +389,7 @@ def _read(request: Request, *, review_id: str | None = None, limit: int = 50, vi
             # 补充参考视图（刷新恢复）：与共享版读侧同规则——受保护条目的
             # 历史草稿按行动指引呈现，不展示旧草稿
             from app.services.owned_remediation import read_view as _remediation_view
-            return {"id": row["id"], **{key: data.get(key) for key in _DETAIL_FIELDS},
+            return {"id": row["id"], **_detail_fields_view(data),
                     "remediations": _remediation_view(data),
                     "remediation_states": _load_owned_remediation_states(conn, review_id),
                     "precheck": _precheck_view(data),
