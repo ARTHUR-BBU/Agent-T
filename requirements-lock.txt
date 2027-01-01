@@ -49,3 +49,8 @@ watchfiles==1.2.0
 websockets==16.1.1
 xxhash==4.0.1
 zstandard==0.25.0
+# MCP 引擎层骨架新增（2027-01-01，mcp 2.4.1 及其未入锁依赖；锁刷新待统一重生成）
+mcp==2.4.1
+mcp-types==2.4.1
+opentelemetry-api==1.46.2
+pyjwt==2.15.1
