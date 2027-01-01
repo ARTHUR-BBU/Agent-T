@@ -51,6 +51,7 @@
       "hardline_dispute": null,         // 四要件（quote/span/category/reason）
       "upgrade_evidence": null,         // 硬约束 3a：非硬红线的规则需关注被改判「通过」时应带 {quote, span}
       "dispute_incomplete": null,       // v0.16（程序回填）：持异议但四要件不全时 true
+      "upgrade_evidence_missing": null, // v0.16（程序回填）：改判通过但未引原文时 true（硬约束 3a）
       "quote_mismatch": null,           // v0.16（程序回填）：引文不符重问一次后仍未修正时 true
       "evidence_span": null,           // 硬约束 4 独立字段（不复用 upgrade_evidence——反证与自found 证据语义不同）：absent 判需关注时必带
       "user_req_tagged": false }
