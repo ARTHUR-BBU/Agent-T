@@ -21,6 +21,7 @@ from app.services.llm_call_log import record_node
 from app.services import scorecard_prompts
 from app.services.reason_codes import Reason
 from app.services import quality as quality_service
+from app.services import fact_inventory as fact_inventory_service
 from app.services import stance as stance_service
 from app.services import objection as objection_service
 from app.services import objection_recheck
@@ -69,6 +70,12 @@ class ReviewState(TypedDict, total=False):
     # State schema 声明，否则 LangGraph 静默丢弃未声明键，node_model_review
     # 恒读空 fallback（worker 落库与 Word 展示正常=失效被掩盖）
     user_requirements: str
+    # 卡 B 层 2-S1（战略令第九节）：层 1 规则事实清单（fact_inventory.
+    # build_fact_inventory 产物）——#234 P1 判例同款：必须在 State schema
+    # 显式声明，否则 LangGraph 静默丢弃未声明键。开关 FACT_INVENTORY_
+    # ENABLED 默认关=本键恒缺省（零行为变化）；唯一消费方是 S2 判定调用
+    # （禁进现有评分提示词——盲评基线零改动）
+    fact_inventory: dict[str, Any]
     # 阶段 1.1：条款索引（clause_index.build_clause_index 产物），由 node_parse
     # 基于入库同款全文构建，坐标锚定该 text；纯展示增强，error 路径不产出
     clause_index: Any
@@ -170,6 +177,15 @@ def node_checklist(state: ReviewState) -> ReviewState:
         "document_version": doc_ver,
         "completion": "rules_complete",
     }
+    # 卡 B 层 2-S1：层 1 事实清单接线（开关默认关=不生成不落状态零行为变化）。
+    # 只写流程状态，不进现有评分提示词（现行公式路径是盲评基线零改动）；
+    # 唯一消费方是 S2 判定调用。清单故障软降级：不影响规则主链产物。
+    if fact_inventory_service.is_fact_inventory_enabled() and snapshot is not None:
+        try:
+            out["fact_inventory"] = fact_inventory_service.build_fact_inventory(
+                text, items, snapshot.configuration())
+        except Exception:  # noqa: BLE001 — 清单失败不吞规则结果（先建后删）
+            logging.getLogger(__name__).exception("Fact inventory failed; keeping rule items")
     # A5：规则完成即落盘，前端可显示「规则已出、AI 未完成」
     _emit_partial(
         state,
@@ -182,7 +198,8 @@ def node_checklist(state: ReviewState) -> ReviewState:
         clause_index=clause_index,
         document_version=doc_ver,
         rule_pack=state.get("rule_pack"),
-        text_preview=text[:500]
+        text_preview=text[:500],
+        **({"fact_inventory": out["fact_inventory"]} if "fact_inventory" in out else {}),
     )
     return cast(ReviewState, out)
 
@@ -528,7 +545,7 @@ def run_review(
     _normalized["rule_pack"] = rule_pack
     annotate_review_claims(_normalized)
     _index = rebuild_evidence_index(_normalized)
-    return {
+    result = {
         "text": final.get("text") or "",
         "items": _normalized.get("items") or [],
         "policies": final.get("policies") or [],
@@ -556,6 +573,12 @@ def run_review(
             "by_span": _index.get("by_span") or {},
         },
     }
+    # 卡 B 层 2-S1：清单键只在开关开启且生成成功时出现——开关关=返回结构
+    # 与改前逐键相同（零行为变化，worker 白名单校验不感知新键）
+    _fact_inventory = final.get("fact_inventory")
+    if _fact_inventory is not None:
+        result["fact_inventory"] = _fact_inventory
+    return result
 
 
 def _semantic_gate_llm_pass(items: list, text: str, result: dict) -> None:
