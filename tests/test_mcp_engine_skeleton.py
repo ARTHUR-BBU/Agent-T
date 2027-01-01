@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import re
 
 import pytest
@@ -18,7 +19,8 @@ from app.mcp_server.contract import (
     SemanticGateInput,
 )
 from app.mcp_server.engine_tools import anchor_quote, scan_consistency, semantic_gate_l1
-from app.mcp_server.server import TOKEN_ENV, build_http_app
+from app.mcp_server.server import TOKEN_ENV, build_http_app, build_server
+from mcp.server.mcpserver.exceptions import ToolError
 
 # 约定：测试夹具手写样例一律用明显造出来的名字（禁真实规则名）
 _SAMPLE = (
@@ -121,12 +123,45 @@ def test_http_requires_token_env_to_start(monkeypatch):
 def test_http_bearer_auth(monkeypatch):
     monkeypatch.setenv(TOKEN_ENV, "probe-token-123")
     app = build_http_app()
-    client = TestClient(app)
-    # /health 豁免
-    assert client.get("/health").status_code == 200
-    # 无 token / 错 token → 401
-    assert client.post("/mcp", json={}).status_code == 401
-    bad = client.post(
-        "/mcp", json={}, headers={"Authorization": "Bearer wrong-token"}
-    )
-    assert bad.status_code == 401
+    # with 形式触发 lifespan（streamable_http 会话管理器需要 run 初始化）
+    with TestClient(app) as client:
+        # /health 豁免
+        assert client.get("/health").status_code == 200
+        # 无 token / 错 token → 401
+        assert client.post("/mcp", json={}).status_code == 401
+        bad = client.post(
+            "/mcp", json={}, headers={"Authorization": "Bearer wrong-token"}
+        )
+        assert bad.status_code == 401
+
+
+def test_http_bad_token_rejected_pinned(monkeypatch):
+    """对抗面（项目经理复核重点①）：坏 token 逐形态钉死 401，防鉴权被改松。"""
+    monkeypatch.setenv(TOKEN_ENV, "probe-token-123")
+    with TestClient(build_http_app()) as client:
+        cases = [
+            {},  # 完全无 Authorization 头
+            {"Authorization": "Bearer"},  # 缺 token 体
+            {"Authorization": "Bearer wrong-token"},  # 错 token
+            {"Authorization": "bearer probe-token-123"},  # scheme 大小写错（HTTP 规范不区分，但中间件字面匹配）
+            {"Authorization": "Bearer probe-token-123extra"},  # 前缀撞对整体错
+        ]
+        for headers in cases:
+            resp = client.post("/mcp", json={}, headers=headers)
+            assert resp.status_code == 401, f"应 401：{headers}"
+        # 对 token 仍放行到 /mcp（401 只拦鉴权，不拦业务）——用非 JSON 体探：
+        # 鉴权过了会进协议层报解析错而非 401
+        ok = client.post(
+            "/mcp",
+            content=b"not-json",
+            headers={"Authorization": "Bearer probe-token-123",
+                     "Content-Type": "application/json"},
+        )
+        assert ok.status_code != 401
+
+
+def test_unknown_tool_call_rejected(monkeypatch):
+    """对抗面（项目经理复核重点①）：未注册工具名调用必须被拒，不得静默空结果。"""
+    server = build_server()
+    with pytest.raises(ToolError):
+        asyncio.run(server.call_tool("no_such_tool", {}))
