@@ -56,7 +56,11 @@ _ORPHAN_CHILD_QUOTED = {name: '"' + name + '"' for name in _ORPHAN_CHILD_TABLES}
 _RESULT_FIELDS = frozenset({"items", "scorecard", "text", "text_preview", "policies", "completion", "error",
                             "document_version", "clause_index", "facts", "verify", "quality", "objections",
                             "blind_candidates", "blind_skipped_messages", "blind_skipped_reason", "blind_enabled",
-                            "rule_pack", "evidence_index", "consistency_findings"})
+                            "rule_pack", "evidence_index", "consistency_findings",
+                            # 卡 B 层 2-S1：层 1 事实清单 commit 透传（与 worker
+                            # _RESULT_KEYS、详情 _DETAIL_FIELDS 同源同值；缺此键
+                            # commit 会因「审查结果无效」把正常审查打成失败）
+                            "fact_inventory"})
 _JOB_SCHEMA = """CREATE TABLE owned_review_jobs (
                 id TEXT PRIMARY KEY, review_id TEXT NOT NULL UNIQUE REFERENCES reviews(id) ON DELETE CASCADE,
                 owner_user_id TEXT NOT NULL REFERENCES account_users(id),
