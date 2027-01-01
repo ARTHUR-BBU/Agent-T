@@ -1,0 +1,5 @@
+[32mINFO[0m:     Started server process [[36m15412[0m]
+[32mINFO[0m:     Waiting for application startup.
+[32mINFO[0m:     Application startup complete.
+[32mINFO[0m:     Uvicorn running on [1mhttp://127.0.0.1:8792[0m (Press CTRL+C to quit)
+账户数据库尚未初始化：尚无审查任务，等待首次上传

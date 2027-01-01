@@ -373,7 +373,8 @@ def test_quote_mismatch_retry_then_mark_no_drop():
     good_payload = _good_payload([good], reference_score=88, tier="有几处要留心")
     out = _run([entry], [bad_payload, bad_payload])
     item = out["items"][0]
-    assert out["counters"]["quote_mismatch_rejected"] == 1, "首次不符事件计数"
+    assert out["counters"]["quote_mismatch_rejected"] == 2, \
+        "首次不符事件计数（编造引文+编造坐标各计一件——S2.5 起坐标无效也入校验）"
     assert out["counters"]["quote_mismatch_unresolved"] == 1, "重问后仍不符条目数"
     assert item["quote_mismatch"] is True
     assert item["item_id"] == "payment", "条目照常输出（不丢条目）"
@@ -383,7 +384,8 @@ def test_quote_mismatch_retry_then_mark_no_drop():
 
     out2 = _run([entry], [bad_payload, good_payload])
     item2 = out2["items"][0]
-    assert out2["counters"]["quote_mismatch_rejected"] == 1
+    assert out2["counters"]["quote_mismatch_rejected"] == 2, \
+        "坏载荷首轮引文+坐标两件事件（坐标入校验后计数口径）"
     assert out2["counters"]["quote_mismatch_unresolved"] == 0
     assert item2["quote_mismatch"] is None
     assert out2["counters"]["hardline_disputed"] == 1, "修好的引文走正常异议计数"
@@ -433,8 +435,11 @@ def test_fact_status_incompatibility_degrades():
     _fallback_asserts(out, "parse_failed")
 
 
-def test_absent_attention_requires_evidence_span():
-    """absent 判需关注必须带 evidence_span（硬约束 4）——缺失时重问后仍缺降级。"""
+def test_absent_attention_missing_span_marked_not_degraded():
+    """复跑前最后一修（项目经理 2027-01-02）：absent 判需关注两次输出都带不
+    出合法 evidence_span → 条目级标记 evidence_span_missing 交用户，**不降级**
+    （原结构拒绝=一条目陪葬全卷 22 条，违 v0.16 范式；盲评 33 run 实证
+    absent 给不出 span 是常态）。"""
     entry = {"id": "lease-mc-01", "name": "登记备案", "segment": "A", "kind": "missing_clause",
              "engine_status": "未找到",
              "facts": [{"fact_type": "absent", "present": False, "span_start": None,
@@ -443,11 +448,21 @@ def test_absent_attention_requires_evidence_span():
                         "rule_id": None, "primary": False}]}
     bad = _good_payload([_payload_item("lease-mc-01", "需关注")])
     out = _run([entry], [bad, bad])
-    _fallback_asserts(out, "parse_failed")
+    assert out.pop("_probe")["calls"] == 2, "定向重问一次仍保留（给模型补坐标机会）"
+    assert out["degraded"] is False, "缺 span=条目级标记，整卷不降级"
+    item = out["items"][0]
+    assert item["evidence_span_missing"] is True
+    assert item["pending_user_confirm"] is True
+    assert item["model_status"] == "需关注", "条目照常输出（判定意见不丢）"
+    assert out["counters"]["evidence_span_missing"] == 1, "计数器单列"
+
+    # 修好路径：重问补出合法 span → 无标记不计数
     good = dict(_payload_item("lease-mc-01", "需关注"), evidence_span=[0, 5])
     out2 = _run([entry], [bad, _good_payload([good])])
     assert out2["degraded"] is False
     assert out2["items"][0]["evidence_span"] == [0, 5]
+    assert out2["items"][0]["evidence_span_missing"] is None
+    assert out2["counters"]["evidence_span_missing"] == 0
 
 
 def test_no_llm_key_degrades_with_reason():
@@ -726,6 +741,46 @@ def test_extra_redline_finding_forces_conservative_tier():
     assert out["counters"]["retier_blocked_rescored"] >= 1, "程序保守压必须留痕"
 
 
+def test_upgrade_evidence_fabricated_tail_not_counted():
+    """codex P2 #5118474350：真原文+捏造尾巴的引文不得计升级成功——quote
+    逐字校验与 span 校验两道门独立并行，切片⊂引文容错不替代逐字校验。"""
+    entry = _hit_entry("payment", status="需关注", rule_class="heuristic")
+    fabricated = dict(_payload_item("payment", "通过"),
+                      upgrade_evidence={"quote": "货款验收合格后支付。本句之后全为捏造尾巴。",
+                                        "span": [7, 17]})
+    bad = _good_payload([fabricated], reference_score=88, tier="有几处要留心")
+    out = _run([entry], [bad, bad])
+    assert out["counters"]["rule_attention_upgraded"] == 0, \
+        "真原文+捏造尾巴不得计升级成功（两道门并行）"
+    assert out["items"][0]["upgrade_evidence_missing"] is True, \
+        "捏造证据记缺失标记交用户"
+    assert out["items"][0]["quote_mismatch"] is True, "引文逐字不符照常标记"
+    assert out["degraded"] is False
+
+
+def test_absent_span_trace_logs_first_output(caplog):
+    """codex P2 #5118474352：首发打点必须在相容性拒绝/重问**之前**——首次
+    遗漏即使被重问修正也要留下记录（首发缺失率恒 0=验收线摆设）。"""
+    import logging
+
+    entry = {"id": "lease-mc-01", "name": "登记备案", "segment": "A",
+             "kind": "missing_clause", "engine_status": "未找到",
+             "facts": [{"fact_type": "absent", "present": False, "span_start": None,
+                        "span_end": None, "quote": "", "locator": "配置词表未检出",
+                        "source": "fulltext_search", "rule_class": "existence",
+                        "rule_id": None, "primary": False}]}
+    bad = _good_payload([_payload_item("lease-mc-01", "需关注")])  # 缺 evidence_span
+    good = _good_payload([dict(_payload_item("lease-mc-01", "需关注"),
+                               evidence_span=[0, 5])])
+    with caplog.at_level(logging.WARNING, logger="app.services.model_judgment"):
+        out = _run([entry], [bad, good])
+    assert out["degraded"] is False, "重问修好=正常出档"
+    assert any("Absent-span first-output missing" in r.getMessage()
+               and "lease-mc-01" in r.getMessage()
+               for r in caplog.records), \
+        "首次遗漏必须在校验拒绝/重问之前打点留痕"
+
+
 def test_findings_and_conclusion_quote_mismatch_flagged():
     """codex P2 #345：编造引文只在 extra_findings/补充要求结论里——也必须
     触发逐字校验+重问；重问不改则逐条 quote_mismatch 标记（不静默不删除）。"""
@@ -741,7 +796,8 @@ def test_findings_and_conclusion_quote_mismatch_flagged():
                             "answer_given": True, "conclusions": bad_conclusions})
     out = _run([entry], [bad, bad], user_requirements="付款节奏是否合理？")
     assert out["_probe"]["calls"] == 2, "发现/结论引文不符必须触发定向重问一次"
-    assert out["counters"]["quote_mismatch_rejected"] == 2, "两处不符事件各自计数"
+    assert out["counters"]["quote_mismatch_rejected"] == 3, \
+        "两处不符各自计数（发现引文+发现坐标+结论引文=3 件，坐标无效同入校验）"
     assert out["counters"]["quote_mismatch_unresolved"] == 2, "重问后仍不符逐条计数"
     assert out["extra_findings"][0]["quote_mismatch"] is True, "发现级逐条标记"
     assert out["user_requirements_conclusion"]["conclusions"][0]["quote_mismatch"] is True, \

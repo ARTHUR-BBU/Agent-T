@@ -150,6 +150,7 @@ def run_model_judgment(
     violations: list[str] = []
     best_payload: Optional[dict[str, Any]] = None
     best_violations: list[str] = []
+    traced_first_output = False
     for attempt in (0, 1):
         use_system = system
         if attempt == 1:
@@ -169,31 +170,53 @@ def run_model_judgment(
         parsed = scorecard._loads_lenient(raw)  # C4 语法容错零件复用（尾逗号）
         if not isinstance(parsed, dict):
             continue
+        # 首发缺失率 trace（老钱观察项 4；codex P2 #5118474352：打点必须在
+        # 相容性拒绝/重问**之前**的首个可解析响应上——放在循环后会被修正过
+        # 的重试掩盖首次遗漏、未修正走 fallback 又到不了打点，首发率恒 0）。
+        # 首个可解析响应只打一次；响应完全不可解析则无 items 可打，顺延到
+        # 下一个首个可解析响应（首发语义=首个有内容的输出）。
+        if not traced_first_output:
+            _trace_absent_span_first_output(parsed, entries,
+                                            str(run_meta.get("run_id") or ""))
+            traced_first_output = True
         violations = _structural_violations(parsed, roster_set, segment_keys,
                                             user_requirements)
         violations += _fact_compatibility_violations(parsed, entries)
         violations += _redline_finding_violations(parsed)
-        if not violations:
+        # absent 判需关注缺有效 span（复跑前最后一修）：**不进结构非法清单**
+        # ——只作定向重问理由（给模型补坐标机会），重问不改走条目级标记
+        # 通道 evidence_span_missing（条目照常输出、计数单列、整卷不降级）
+        absent_span_ids = _absent_span_missing_ids(parsed, entries)
+        retry_only = [f"{iid} absent 判「需关注」未带有效 evidence_span，请补 [起,止] 坐标"
+                      for iid in absent_span_ids]
+        if not violations and not retry_only:
             payload = parsed
             break
-        # 红线级跨字段违规单独留底：重问不改=程序侧保守压留痕（codex P2
-        # #339 口径——分歧并列不整卷降级），不进结构非法降级通道
-        redline_only = _redline_finding_violations(parsed)
-        if redline_only and not [v for v in violations if v not in redline_only]:
-            best_payload, best_violations = parsed, redline_only
-        logger.warning("Model judgment payload rejected (%d violations): %s",
-                       len(violations), "; ".join(violations[:5]))
+        if violations:
+            # 红线级跨字段违规单独留底：重问不改=程序侧保守压留痕（codex P2
+            # #339 口径——分歧并列不整卷降级），不进结构非法降级通道
+            redline_only = _redline_finding_violations(parsed)
+            if redline_only and not [v for v in violations if v not in redline_only] \
+                    and best_payload is None:
+                best_payload, best_violations = parsed, redline_only
+            logger.warning("Model judgment payload rejected (%d violations): %s",
+                           len(violations), "; ".join(violations[:5]))
+        elif retry_only and best_payload is None:
+            # 仅缺 span（无任何结构/事实/红线违规）：首发载荷留底——重问补出
+            # 坐标用新版，补不出用首发+条目级标记（不降级）
+            best_payload, best_violations = parsed, retry_only
+            logger.warning("Model judgment payload missing absent evidence_span "
+                           "(%d items): %s", len(absent_span_ids),
+                           "、".join(absent_span_ids))
 
     if payload is None and best_payload is not None:
-        # 仅红线级跨字段违规：接受载荷，_self_consistency_fix 保守压+retier 留痕
+        # 仅红线级跨字段违规 / 仅缺 absent span：接受载荷——红线走程序侧
+        # 保守压+retier 留痕、缺 span 走条目级 evidence_span_missing 标记
+        # （均分歧并列不整卷降级）
         payload = best_payload
-        logger.warning("Model judgment kept payload with redline-only self-consistency "
-                       "violations (program-side conservative fix): %s",
+        logger.warning("Model judgment kept payload with marking-only "
+                       "violations (program-side conservative fix/marking): %s",
                        "; ".join(best_violations))
-    if payload is None:
-        return _rule_fallback(entries, roster_ids, reason=Reason.PARSE_FAILED.value,
-                              run_meta=run_meta, counters=counters)
-
     if payload is None:
         return _rule_fallback(entries, roster_ids, reason=Reason.PARSE_FAILED.value,
                               run_meta=run_meta, counters=counters)
@@ -328,15 +351,106 @@ def _fact_compatibility_violations(payload: dict[str, Any], entries: list[dict[s
         kinds = {str(f.get("fact_type") or "") for f in facts}
         if (kinds & _PRESENT_HIT_KINDS) and status == "未找到":
             bad.append(f"{iid} 在场形态禁判未找到")
-        if "absent" in kinds and not (kinds & _PRESENT_HIT_KINDS) and status == "需关注" \
-                and not _span_ok(row.get("evidence_span")):
-            bad.append(f"{iid} absent 判需关注必须带 evidence_span")
+        # absent 判需关注缺 evidence_span 不再走结构非法（复跑前最后一修，
+        # 项目经理 2027-01-02：盲评 33 run 实证 absent 给不出 span 是常态，
+        # 结构拒绝=一条目陪葬全卷降级，违 v0.16 范式）——移条目级标记通道
+        # evidence_span_missing（标记+计数+pending，条目照常输出，见
+        # _assemble_item）
     return bad
 
 
 def _span_ok(span: Any) -> bool:
+    """有效 span=[起,止) 左闭右开且非空（老钱盲评挂账：upgrade_evidence
+    span=[0,0] 形态——33 run 实扫 15 处/6 records 全在 upgrade_evidence，
+    [0,0) 是空区间=无有效定位，违反「每条结论可追溯到合同原文」铁律）。
+    空 span 记 upgrade_evidence_missing（标记交用户）而非升级成功。"""
     return (isinstance(span, (list, tuple)) and len(span) == 2
-            and all(isinstance(v, int) and not isinstance(v, bool) for v in span))
+            and all(isinstance(v, int) and not isinstance(v, bool) for v in span)
+            and 0 <= span[0] < span[1])
+
+
+def _span_locates(text: str, span: Any, quote: Any) -> bool:
+    """span 定位有效性（项目经理 2027-01-02 补充令——span=[0,0] 形态
+    33 run 21 处：upgrade_evidence 7 + extra_findings 14）：
+    ①span 本身有效（_span_ok：非零长）②落全文范围内 ③有 quote 时切片与
+    引文一致（互为子串容许模型掐头去尾）。无效 → 与引文不符同款处置：
+    定向重问一次 → 仍无效打 quote_mismatch 同款标记交用户。"""
+    if not _span_ok(span):
+        return False
+    s, e = int(span[0]), int(span[1])
+    if e > len(text):
+        return False
+    if not isinstance(quote, str) or not quote:
+        return True
+    slice_text = text[s:e]
+    return bool(slice_text) and (quote in slice_text or slice_text in quote)
+
+
+def _span_bad_tokens(payload: dict[str, Any], text: str) -> list[str]:
+    """模型产出 span 的定位无效清单（记号与引文不符同款，进同一重问/标记
+    通道）：条目级 `条目id.块名`、发现级 `extra:N`、结论级 `conc:N`。"""
+    bad: list[str] = []
+    for row in payload.get("items") or []:
+        if not isinstance(row, dict):
+            continue
+        iid = str(row.get("item_id") or "")
+        for key in ("hardline_dispute", "upgrade_evidence"):
+            block = row.get(key)
+            if isinstance(block, dict) and isinstance(block.get("span"), list) \
+                    and not _span_locates(text, block.get("span"), block.get("quote")):
+                bad.append(f"{iid}.{key}.span")
+    for i, f in enumerate(payload.get("extra_findings") or []):
+        if isinstance(f, dict) and isinstance(f.get("span"), list) \
+                and not _span_locates(text, f.get("span"), f.get("quote")):
+            bad.append(f"extra:{i}")
+    urc = payload.get("user_requirements_conclusion")
+    if isinstance(urc, dict):
+        for i, c in enumerate(urc.get("conclusions") or []):
+            if isinstance(c, dict) and isinstance(c.get("span"), list) \
+                    and not _span_locates(text, c.get("span"), c.get("quote")):
+                bad.append(f"conc:{i}")
+    return bad
+
+
+def _absent_span_missing_ids(payload: dict[str, Any],
+                             entries: list[dict[str, Any]]) -> list[str]:
+    """absent 判「需关注」却未带有效 evidence_span 的条目 id 列表（定向重问
+    理由；标记本体在 _assemble_item 的 evidence_span_missing）。条件与原
+    硬约束 4 相容性检查一致：facts 数组纯 absent。"""
+    facts_by_id = {str(e.get("id") or ""): e.get("facts") or [] for e in entries}
+    missing: list[str] = []
+    for row in payload.get("items") or []:
+        if not isinstance(row, dict):
+            continue
+        iid = str(row.get("item_id") or "")
+        kinds = {str(f.get("fact_type") or "") for f in facts_by_id.get(iid) or []}
+        if (kinds and kinds <= {"absent"} and "absent" in kinds
+                and row.get("model_status") == "需关注"
+                and not _span_ok(row.get("evidence_span"))):
+            missing.append(iid)
+    return missing
+
+
+def _trace_absent_span_first_output(payload: dict[str, Any],
+                                    entries: list[dict[str, Any]],
+                                    run_id: str) -> None:
+    """首发缺失率 trace（老钱观察项 4）：首个合法输出里 absent 判「需关注」
+    却未带有效 evidence_span 的条目逐个打点（服务日志按 run_id 可追）。
+    覆盖面与硬约束 4 相容性检查一致（facts 数组纯 absent）。"""
+    facts_by_id = {str(e.get("id") or ""): e.get("facts") or [] for e in entries}
+    missing: list[str] = []
+    for row in payload.get("items") or []:
+        if not isinstance(row, dict):
+            continue
+        iid = str(row.get("item_id") or "")
+        kinds = {str(f.get("fact_type") or "") for f in facts_by_id.get(iid) or []}
+        if (kinds and kinds <= {"absent"} and "absent" in kinds
+                and row.get("model_status") == "需关注"
+                and not _span_ok(row.get("evidence_span"))):
+            missing.append(iid)
+    if missing:
+        logger.warning("Absent-span first-output missing (run_id=%s): %s",
+                       run_id, "、".join(missing))
 
 
 # ---------- 引文逐字校验（硬约束 6） ----------
@@ -392,6 +506,9 @@ def _quote_mismatch_items(payload: dict[str, Any], text: str) -> list[str]:
             if isinstance(c, dict) and isinstance(c.get("quote"), str) \
                     and c.get("quote") and c["quote"] not in text:
                 mismatched.append(f"conc:{i}")
+    # span 定位无效（零长/越界/与切片不一致）并入同一重问+标记通道
+    # （项目经理 2027-01-02 补充令：33 run 21 处 [0,0] 形态，Schema 不拦）
+    mismatched.extend(_span_bad_tokens(payload, text))
     return mismatched
 
 
@@ -545,6 +662,15 @@ def _assemble_item(
     dispute_incomplete = False
     upgrade_evidence_missing = False
     quote_mismatch = item_id in quote_mismatch_ids
+    # absent 判「需关注」却未带有效 evidence_span = 缺依据（非引文造假）：
+    # 走独立标记通道（与 upgrade_evidence_missing/dispute_incomplete 同族，
+    # 不并入 quote_mismatch——后者口径是「产出的引文/坐标与原文不符」的
+    # 事实校验失败，两回事；复跑前最后一修，见 _fact_compatibility_violations
+    # 处注释）。条目照常输出、计数单列、整卷不降级
+    facts_kinds = {f["kind"] for f in facts_out}
+    evidence_span_missing = (
+        facts_kinds and facts_kinds <= {"absent"} and "absent" in facts_kinds
+        and model_status == "需关注" and not _span_ok(evidence_span))
 
     if hardline_hit and model_status == "通过":
         # 硬护栏异议路径：四要件是可追溯质量要求，缺项不再拒——标记交用户
@@ -564,9 +690,15 @@ def _assemble_item(
         # 专属固定句 FIXED_HARDLINE_NA，计数 hardline_na_by_model）
         counters["hardline_na_by_model"] += 1
     if rule_status == "需关注" and not hardline_hit and model_status == "通过":
-        # 非硬红线规则需关注改判通过应带证据（硬约束 3a——盲评头号指标）
+        # 非硬红线规则需关注改判通过应带证据（硬约束 3a——盲评头号指标）。
+        # 两道独立校验**并行都过**才算升级成功（codex P2 #5118474350：
+        # _span_locates 的「切片⊂引文」容错会被「真原文+捏造尾巴」绕过——
+        # 引文逐字校验（quote in text）必须独立保留，span 校验（_span_locates：
+        # 有效+落全文+切片一致）不替代它。span=[0,0] 形态 33 run 21 处教训同源）
         if isinstance(upgrade_evidence, dict) and upgrade_evidence.get("quote") \
-                and _span_ok(upgrade_evidence.get("span")) and upgrade_evidence["quote"] in text:
+                and upgrade_evidence["quote"] in text \
+                and _span_locates(text, upgrade_evidence.get("span"),
+                                  upgrade_evidence.get("quote")):
             counters["rule_attention_upgraded"] += 1
         else:
             upgrade_evidence_missing = True
@@ -580,8 +712,11 @@ def _assemble_item(
     # hardline_dispute 或 rule_status=红线——条目进「待用户确认」列；
     # v0.16 标记链（dispute_incomplete/upgrade_evidence_missing/quote_mismatch/
     # 硬红线判本类不适用）同入待确认
+    if evidence_span_missing:
+        counters["evidence_span_missing"] += 1
     pending = (not consistent) or bool(hardline_dispute) or rule_status == "红线" \
         or dispute_incomplete or upgrade_evidence_missing or quote_mismatch \
+        or evidence_span_missing \
         or (hardline_hit and model_status == "本类不适用")
 
     return {
@@ -601,6 +736,7 @@ def _assemble_item(
         "dispute_incomplete": dispute_incomplete or None,
         "upgrade_evidence_missing": upgrade_evidence_missing or None,
         "quote_mismatch": quote_mismatch or None,
+        "evidence_span_missing": evidence_span_missing or None,
         "evidence_span": evidence_span,
         "user_req_tagged": user_req_tagged,
     }
@@ -836,6 +972,7 @@ def _rule_fallback(
             "dispute_incomplete": None,
             "upgrade_evidence_missing": None,
             "quote_mismatch": None,
+            "evidence_span_missing": None,
             "evidence_span": None,
             "user_req_tagged": False,
         })
@@ -884,6 +1021,10 @@ def _zero_counters() -> dict[str, int]:
         "quote_mismatch_unresolved": 0,
         "cap_semantics_violation_clean": 0,
         "cap_semantics_violation_core": 0,
+        # S2.5 修复轮增补（超出 v0.16 计数器集，比对工具需知悉）：absent 判
+        # 需关注缺有效 evidence_span 的条目数——从结构非法降级通道移入条目级
+        # 标记通道（复跑前最后一修），条目照常输出整卷不降级
+        "evidence_span_missing": 0,
         "quote_mismatch_rejected": 0,
         "blank_segment_full_score_violation": 0,
     }
