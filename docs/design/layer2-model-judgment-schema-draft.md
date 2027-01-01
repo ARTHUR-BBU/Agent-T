@@ -1,6 +1,6 @@
-# 层 2 模型判定输出 Schema 草案（v0.15，2027-01-01）
+# 层 2 模型判定输出 Schema 草案（v0.16，2027-01-01）
 
-> 变更记录：v0.7→v0.8（退回补齐）→v0.9（三轮四条+六条外审）→**v0.10**（老钱追加裁定：期限 hit+blank 分列映射/硬护栏按 rule_class=hardline 写法判/层 1 事实须带 rule_class/consistent+consistent_mapped 双轨；v0.9 退回四条部分落）。→v0.11（漏落四件补齐）。→**v0.12**（老钱补裁三窄口径：降级红线显示改「需关注·红线」加重标不折四档/新增硬约束 12——rule_status=红线禁判通过与本类不适用+判未找到须带 evidence_span+lease-mc-02 盲评单列+是否列第 30 条待老板定/「验收拟制」误例更正）。JSON schema_version 0.12。→**v0.14**（bbu 转述「老田本人最新产品指示」待老板确认期间，硬约束 12 改为「待老板定：暂以提示词显式要求+盲评单列观察，不作 Schema 硬拒」；其余等老板确认后再动）。JSON schema_version 0.14。→**v0.15**（老板 2027-01-01 确认「最终通过不通过让用户自己辨、自己确认」——范式改版：程序不再替用户否决模型意见；硬约束 2/3a 的「否则拒」改质量要求+待用户确认标记；新增用户决策字段与并列呈现要求；硬约束 12 同口径定稿）。JSON schema_version 0.15。
+> 变更记录：v0.7→v0.8（退回补齐）→v0.9（三轮四条+六条外审）→**v0.10**（老钱追加裁定：期限 hit+blank 分列映射/硬护栏按 rule_class=hardline 写法判/层 1 事实须带 rule_class/consistent+consistent_mapped 双轨；v0.9 退回四条部分落）。→v0.11（漏落四件补齐）。→**v0.12**（老钱补裁三窄口径：降级红线显示改「需关注·红线」加重标不折四档/新增硬约束 12——rule_status=红线禁判通过与本类不适用+判未找到须带 evidence_span+lease-mc-02 盲评单列+是否列第 30 条待老板定/「验收拟制」误例更正）。JSON schema_version 0.12。→**v0.14**（bbu 转述「老田本人最新产品指示」待老板确认期间，硬约束 12 改为「待老板定：暂以提示词显式要求+盲评单列观察，不作 Schema 硬拒」；其余等老板确认后再动）。JSON schema_version 0.14。→**v0.15**（老板 2027-01-01 确认「最终通过不通过让用户自己辨、自己确认」——范式改版：程序不再替用户否决模型意见；硬约束 2/3a 的「否则拒」改质量要求+待用户确认标记；新增用户决策字段与并列呈现要求；硬约束 12 同口径定稿）。JSON schema_version 0.15。→**v0.16**（项目经理定法+老钱 15:00 重看后处置：①硬约束 2 缺四要件=程序回填 dispute_incomplete+固定句+hardline_dispute_incomplete 计数；「模型判本类不适用」不再拒=hardline_na_by_model+固定句 ②3a 计数器改名 upgrade_evidence_missing+回填标记+固定句+盲评头号指标 ③引文不符=重问一次修不了不拒条目回填 quote_mismatch 交用户 ④范式节补两条呈现保证 ⑤硬约束 12 补红线判定与 harm 文案原样呈现 ⑥写明老板令=程序不替用户裁≠模型可以不说依据）。JSON schema_version 0.16。
 
 
 > v0.5→v0.6：①期限聚合匹配器订正——匹配器名 procurement_term，采购与技术服务两品类期限条共用（proc:208/ts:119），非采购独有；按品类留白来源数=租赁 1/保密协议 1/采购 2（保密要求栏+期限）/技术服务 2（保密四栏+期限）②「测试线 19:1x 回源」改日期口径（该次回源无逐秒实测，发现时间在测试线 2026-12-27 19:16:43 的 date 之后）。
@@ -18,7 +18,9 @@
 - 规则意见与模型意见**各自带依据、同一审查字段并列**（items 的 rule_status+model_status+各自 quote/span 并存即数据基础）。
 - 不一致条目：`pending_user_confirm=true`，呈现进「待用户确认」分组（置顶于普通条目）。
 - 用户裁决写 `user_decision`，**连同双方原判与证据留痕**——任何一方原始字段不因裁决被改写；裁决后呈现按用户选择归类，历史可回放。
-- 程序否决权只剩两类**事实校验**：①引文逐字不符（引用了不存在的原文）②Schema 枚举/结构非法。意见分歧一律交用户，程序不站队。
+- **呈现保证两条**：①两边的判定都显示并标明谁判的（规则意见/模型意见）；②两边的依据都能点进原文——规则的 note 与引句、模型的理由与引文。
+- **程序对事实错误的处置**：重问一次让模型修正事实错误（引文逐字不符、结构非法）；修不了则标记交用户（quote_mismatch=true 等），**不丢条目、不整卷降级**。意见分歧一律交用户，程序不站队。
+- **口径区分（老钱语）**：老板令是「程序不替用户裁」，**不是「模型可以不说依据」**——依据要求保留，缺依据的后果是标记待确认与质量计数，不是程序否决。
 
 ## 字段产出方（模型可声称的字段只有一小撮）
 
@@ -31,7 +33,7 @@
 ```json
 {
   "run_meta": { "run_id": "…", "batch_id": "…", "model": "…", "prompt_version": "…",
-                "rule_version_hash": "…", "stance": "…", "schema_version": "0.15" },
+                "rule_version_hash": "…", "stance": "…", "schema_version": "0.16" },
   "items": [
     { "item_id": "lease-mc-04",
       "facts": [ /* 同一条目可有多事实（codex P2：采购期限条 hit+blank 并存是主干实态，fact_inventory.py:137-144 依次追加）；
@@ -47,7 +49,9 @@
       "user_decision": null,            // v0.15 新增：用户裁决（null=未裁；取值=条目档位枚举或「维持规则」「采信模型」）——用户选择连同双方原判与证据留痕，不改写任何一方原始字段
       "hardline_hit": false,            // 程序回填，取值定义见「hardline_hit 取值」节
       "hardline_dispute": null,         // 四要件（quote/span/category/reason）
-      "upgrade_evidence": null,         // 硬约束 3a：非硬红线的规则需关注被改判「通过」时必带 {quote, span}
+      "upgrade_evidence": null,         // 硬约束 3a：非硬红线的规则需关注被改判「通过」时应带 {quote, span}
+      "dispute_incomplete": null,       // v0.16（程序回填）：持异议但四要件不全时 true
+      "quote_mismatch": null,           // v0.16（程序回填）：引文不符重问一次后仍未修正时 true
       "evidence_span": null,           // 硬约束 4 独立字段（不复用 upgrade_evidence——反证与自found 证据语义不同）：absent 判需关注时必带
       "user_req_tagged": false }
   ],
@@ -67,7 +71,10 @@
                 "retier_blocked_rescored": 0,       // v0.4：重问时改的是档位还是数字，留痕
                 "hardline_disputed": 0, "hardline_dispute_uncategorized": 0,
                 "rule_attention_upgraded": 0,       // 非硬红线规则需关注带证据改判成功次数（v0.7 拆分）
-                "upgrade_evidence_missing_rejected": 0,  // 缺证据被拒次数（v0.7 拆分）
+                "upgrade_evidence_missing": 0,  // 缺证据次数（v0.16 由「缺失即拒」改为「标记交用户」）
+                "hardline_dispute_incomplete": 0,  // 持异议但四要件不全次数
+                "hardline_na_by_model": 0,  // 模型对硬红线命中判「本类不适用」次数
+                "quote_mismatch_unresolved": 0,  // 引文不符重问一次后仍未修正的条目数
                 "cap_semantics_violation_clean": 0, "cap_semantics_violation_core": 0,
                 "quote_mismatch_rejected": 0,
                 "blank_segment_full_score_violation": 0 }   // 要求包显式要求「留白条目所在段不得给满分」的违反计数
@@ -97,9 +104,13 @@
 
 0. **items 全集且唯一**：item_id 集合与层 1 清单严格相等（不缺不多）**且无重复 id**，任一违反拒。
 1. **枚举**：两套档位枚举分开；severity_hint 仅「需关注|红线」；分数整数。
-2. **硬护栏（硬红线；v0.15 按老板 2027-01-01 指令改）**：`hardline_hit=true` ⇒ `model_status` 默认「需关注」；模型可持异议判「通过」，应带四要件 `hardline_dispute`{quote,span,category∈{否定句,例外约定,等价合规写法,未归类},reason}——**四要件是可追溯质量要求，缺项不再由 Schema 拒**（程序不替用户否决模型意见）；缺项或 category=「未归类」⇒`pending_user_confirm=true`（条目进待确认列交用户裁决）+未归类时 `hardline_dispute_uncategorized++`；命中永远置顶不删（老板 12-27 已认阀门不变）。**总评理由必须提到**：任一 `hardline_hit=true` ⇒ 顶层字段 `overall_reason` 非空且须写明该存疑（老钱第 5 件条件②落点）。**总评理由必须提到**：任一 `hardline_hit=true` ⇒ 顶层字段 `overall_reason` 非空且须写明该存疑（老钱第 5 件条件②落点）。
+2. **硬护栏（硬红线；v0.16 按项目经理定法补细）**：`hardline_hit=true` ⇒ `model_status` 默认「需关注」；模型可持异议判「通过」，应带四要件 `hardline_dispute`{quote,span,category∈{否定句,例外约定,等价合规写法,未归类},reason}——**四要件是可追溯质量要求，缺项不再由 Schema 拒**（程序不替用户否决模型意见）。
+   - 缺任一项：程序回填 `dispute_incomplete=true`+计 `hardline_dispute_incomplete`+`pending_user_confirm=true`，呈现固定句「模型持异议但未给出完整依据（引文/分类缺一），请用户自行核对原文」
+   - category=「未归类」：`hardline_dispute_uncategorized++` 并标人工看
+   - **模型判「本类不适用」也不再拒**：走同一标记路径（`pending_user_confirm=true`），呈现固定句「规则命中硬红线，模型判本类不适用，两边意见相反，请用户核对」，计 `hardline_na_by_model`
+   - 命中永远置顶不删（老板 12-27 已认阀门不变）。**总评理由必须提到**：任一 `hardline_hit=true` ⇒ 顶层字段 `overall_reason` 非空且须写明该存疑（老钱第 5 件条件②落点）。
 3. **偏保守铁律（仅两条硬拦，签认版）**：①任一硬红线置顶显示 ②模型判定未执行 ⇒ `tier≠"未见实质风险"`。依据只引老钱第 3 件「不作硬门禁，但必须看得见」（v0.3 括注非其话，删除）。
-3a. **非硬红线规则需关注改判通过应带证据（v0.15 改：质量要求不再硬拒）**：`rule_status="需关注"` 且 `hardline_hit=false` 且 `model_status="通过"` ⇒ 应带 `upgrade_evidence`{quote, span} 且逐字校验；带证据改判成功计 `rule_attention_upgraded`，缺证据⇒`pending_user_confirm=true` 交用户裁决+计 `upgrade_evidence_missing_rejected`（不再 Schema 拒）。**quote 逐字不符仍拒**——那是事实错误（引用了不存在的原文），不是意见分歧。
+3a. **非硬红线规则需关注改判通过应带证据（v0.16 按定法改）**：`rule_status="需关注"` 且 `hardline_hit=false` 且 `model_status="通过"` ⇒ 应带 `upgrade_evidence`{quote, span} 且逐字校验；带证据改判成功计 `rule_attention_upgraded`；缺证据⇒程序回填 `upgrade_evidence_missing=true`+`pending_user_confirm=true` 交用户裁决+计 `upgrade_evidence_missing`，呈现固定句「模型改判通过但未引用合同原文，请用户自行核对规则所指条款」。**盲评单列「改判通过缺引文数」——老钱要求作为模型质量头号指标。**
 4. **事实-档位相容（对 facts 数组每项生效）**：`kind∈{hit,condition_hit,exempted_hit,superseded_hit}` ⇒ 禁「未找到」；`kind="absent"` 判「需关注」⇒ 必带独立 `evidence_span`；`keyword_hit` 允许「未找到」（词在义务不在）。
 5. **留白（条件 10 含例外；v0.5 口径照引擎现状改+方案送裁）**：`kind="blank"` ⇒ 默认「需关注」，**非关键留白例外**（老钱原话「编号、联系人算通过」）——关键/非关键定死在**规则层**，模型无杠杆。
    - **rule_status 现状口径（测试线 2026-12-27 回源）**：现行引擎对留白给「通过或未找到+非阻断旗标」，checklist.py:948-950「旗标≠风险警报（不判需关注、不进封顶口径）」、procurement yaml:312「未找到+blank_flag 旗标（不是风险警报）」——v0.4 写「blank 条目 rule_status 须为需关注」与引擎现状不符，撤回。rule_status 是程序回填，照现状就是通过或未找到。
@@ -115,7 +126,7 @@
      - 方案 A（改规则层）不进 S2，独立规则变更卡挂账走规则准入，老钱看过样卷再定
    - **范围差写明（澄清 3）**：老钱第 10 件点名的空白范本栏目是价款、标的、签署与印章；现行引擎 blank 来源=四品类保密栏（lease:438/nda:126/proc:344/ts:446）+期限聚合匹配器空白占位（procurement_term，采购 proc:208 与技术服务 ts:119 两品类期限条共用）——价款/标的/签署栏留白**不出 blank**，只会出「未找到」。两套范围的对应关系在层 2 要求包里写明，避免模型按第 10 件想象留白面。
    - 固定句「骨架在场、内容空白、签署前须填写」进要求包。
-6. **引文可核（v0.9 收窄）**：逐字校验**只对模型产出的 quote**（extra_findings、hardline_dispute、upgrade_evidence、user_requirements_conclusion.span 引文）——程序回填的 fact.quote 不是逐字（checklist.py:1143 前后 40 字+换行转空格+省略号），对它校验会错拒且重问修不了；程序回填侧另行保存精确切片与坐标备核。
+6. **引文可核（v0.9 收窄）**：逐字校验**只对模型产出的 quote**（extra_findings、hardline_dispute、upgrade_evidence、user_requirements_conclusion.span 引文）——程序回填的 fact.quote 不是逐字（checklist.py:1143 前后 40 字+换行转空格+省略号），对它校验会错拒且重问修不了；程序回填侧另行保存精确切片与坐标备核。**处置（v0.16 项目经理定法）**：第一次不符重问一次让模型修正引文；重问后仍不符——**不拒条目、不整卷降级**：条目照常输出，程序回填 `quote_mismatch=true`，呈现固定句「模型所引原文与合同不符，请用户核对」，计 `quote_mismatch_unresolved` 单列报。
 7. **自洽**：total=程序求和；tier 落 reference_score 区间（90/70/50 整数，老钱签认线不改不加档；贴线值按贴线处理不当整档漏判）；不符重问时**先确认档位再改数字**（`retier_blocked_rescored` 留痕改的是哪个，防止重问把档位往下压）。
 8. **降级（老钱第 8 件全款）**：折算映射冻结带版本（非退役公式分；两道上限在折算里必须硬——模型不在只剩它挡）；整卷回退（无部分降级），先重试失败批再整卷降级，降级率按原因单列报；`tier_source="rule_fallback"`、条目档位回退规则档位、total/reference_score 置 null；临时总评≠「未见实质风险」（折算若折出未见实质风险，临时总评取「有几处要留心」）；`user_requirements_conclusion.answer_given=false`+`unanswered_note="模型未执行，补充要求未作答"`（不得静默不得显示成「无」）；**`extra_findings` 置空**（v0.4 新增写死）；随标文案区分「规则折算未发现需关注项」vs「发现 N 处」——用户动作是重跑不是去找条款；**overall_reason（顶层字段）程序回填固定句，不得为空**。
    - **降级回退显示口径（v0.12 按老钱补裁改）**：rule_status=「红线」的条目 → 降级显示**「需关注」+「红线」加重标**（不显示「未找到」——未 found 是往轻折，红线是已经出事的信号；rule_status 字段仍存「红线」，只在呈现层映射；用户面保留「红线」一词作为需关注之上的加重标，不折进四档）；rule_status=null（引擎未出项）的条目 → 按层 1 事实形态回退：absent/keyword_hit→「未找到」，命中形态→「需关注」。
@@ -123,7 +134,7 @@
 9. **「无」补充要求态**：conclusions=[] 且无 user_req_tagged=true。
 10. **额外发现红线档（老钱条件）**：severity_hint=「红线」⇒ quote/span/reason 强制缺一即拒；呈现置顶标「AI 额外发现」（呈现层义务）；任一红线 ⇒ `tier≠"未见实质风险"`（Schema 硬拦——自洽约束，只往保守压，防自相矛盾，不防漏报）；不算进 29 条、不进「被异议=0」分母；「只列风险不列提示性备注」进要求包（否则备注挤进需关注）；**观察项**：红线标滥观察——盲评单列「无红线级风险样卷上红线条数」，金标外红线按第 7 件②送老钱裁；第三档等盲评分布再定。
 11. **过渡期并存**：S2 关时用户面走现行段评语扫描（#241 形态），并存到 S3；**层 2 视图切换前不对用户展示，只用于盲评与内部对照**。
-12. **缺失类红线（v0.14 改：待老板定，暂不作 Schema 硬拒）**：老钱 v0.12 衣裁的约束原文存档——`rule_status=「红线」` 条目（不论 hardline_hit）`model_status` 不得为「通过」和「本类不适用」，只能「需关注」或「未找到」（判未找到须带 evidence_span）；不要求四要件、不进「=0」分母、不强制总评提及；现状仅 lease-mc-02。**bbu 2026-12-27 20:01 转述「老田本人最新产品指示」（最终通过与否让用户自己辨），老板确认前本条不作 Schema 硬拒**：暂以提示词显式要求（红线条目不得轻判通过+理由须引原文）+盲评单列观察（「lease-mc-02 改判未找到次数」+「红线条目被改判通过次数」）落实现。老板已确认指令原文（2027-01-01「是我指令」），本条按 v0.15 范式定稿：红线条目**不作 Schema 硬拒**——提示词显式要求保留；规则意见（红线）与模型意见同字段并列、各带依据；不一致⇒`pending_user_confirm=true` 交用户裁决；`model_status` 改判时 quote 逐字校验仍拒（事实错误非意见分歧）。是否列硬护栏第 30 条仍待老板定。
+12. **缺失类红线（v0.14 改：待老板定，暂不作 Schema 硬拒）**：老钱 v0.12 衣裁的约束原文存档——`rule_status=「红线」` 条目（不论 hardline_hit）`model_status` 不得为「通过」和「本类不适用」，只能「需关注」或「未找到」（判未找到须带 evidence_span）；不要求四要件、不进「=0」分母、不强制总评提及；现状仅 lease-mc-02。**bbu 2026-12-27 20:01 转述「老田本人最新产品指示」（最终通过与否让用户自己辨），该指示待核期间本条暂不作 Schema 硬拒**：以提示词显式要求（红线条目不得轻判通过+理由须引原文）+盲评单列观察（「lease-mc-02 改判未找到次数」+「红线条目被改判通过次数」）落实现。老板已确认指令原文（2027-01-01「是我指令」），本条按 v0.15 范式定稿：红线条目**不作 Schema 硬拒**——提示词显式要求保留；规则意见（红线）与模型意见同字段并列、各带依据；不一致⇒`pending_user_confirm=true` 交用户裁决；`model_status` 改判时引文不符按硬约束 6 处置（重问一次→标记交用户）。**引擎的红线判定和 harm 文案原样呈现，不因模型改判而隐藏**（老钱撤 12-27 裁定，原文留档）。是否列硬护栏第 30 条仍待老板定。
 
 ## 提示词要求包
 
