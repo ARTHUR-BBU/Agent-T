@@ -373,7 +373,8 @@ def test_quote_mismatch_retry_then_mark_no_drop():
     good_payload = _good_payload([good], reference_score=88, tier="有几处要留心")
     out = _run([entry], [bad_payload, bad_payload])
     item = out["items"][0]
-    assert out["counters"]["quote_mismatch_rejected"] == 1, "首次不符事件计数"
+    assert out["counters"]["quote_mismatch_rejected"] == 2, \
+        "首次不符事件计数（编造引文+编造坐标各计一件——S2.5 起坐标无效也入校验）"
     assert out["counters"]["quote_mismatch_unresolved"] == 1, "重问后仍不符条目数"
     assert item["quote_mismatch"] is True
     assert item["item_id"] == "payment", "条目照常输出（不丢条目）"
@@ -383,7 +384,8 @@ def test_quote_mismatch_retry_then_mark_no_drop():
 
     out2 = _run([entry], [bad_payload, good_payload])
     item2 = out2["items"][0]
-    assert out2["counters"]["quote_mismatch_rejected"] == 1
+    assert out2["counters"]["quote_mismatch_rejected"] == 2, \
+        "坏载荷首轮引文+坐标两件事件（坐标入校验后计数口径）"
     assert out2["counters"]["quote_mismatch_unresolved"] == 0
     assert item2["quote_mismatch"] is None
     assert out2["counters"]["hardline_disputed"] == 1, "修好的引文走正常异议计数"
@@ -741,7 +743,8 @@ def test_findings_and_conclusion_quote_mismatch_flagged():
                             "answer_given": True, "conclusions": bad_conclusions})
     out = _run([entry], [bad, bad], user_requirements="付款节奏是否合理？")
     assert out["_probe"]["calls"] == 2, "发现/结论引文不符必须触发定向重问一次"
-    assert out["counters"]["quote_mismatch_rejected"] == 2, "两处不符事件各自计数"
+    assert out["counters"]["quote_mismatch_rejected"] == 3, \
+        "两处不符各自计数（发现引文+发现坐标+结论引文=3 件，坐标无效同入校验）"
     assert out["counters"]["quote_mismatch_unresolved"] == 2, "重问后仍不符逐条计数"
     assert out["extra_findings"][0]["quote_mismatch"] is True, "发现级逐条标记"
     assert out["user_requirements_conclusion"]["conclusions"][0]["quote_mismatch"] is True, \
