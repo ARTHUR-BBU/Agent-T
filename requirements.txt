@@ -12,3 +12,7 @@ python-docx>=1.1.0
 # Optional document parsers (demo works with .txt without these)
 # docling>=2.0.0
 # pypdf>=4.0.0
+
+# MCP 引擎层骨架（T5 第一刀）：官方 SDK，stdio + streamable-http 两形态。
+# v2.x（MCPServer API）；v1 的 fastmcp 已改名，勿降级混用。
+mcp>=2.4.1

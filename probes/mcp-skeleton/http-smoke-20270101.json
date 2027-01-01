@@ -1,0 +1,13 @@
+{
+  "probe": "mcp-skeleton-http-smoke",
+  "date": "2027-01-01",
+  "command": "AGENT_T_MCP_TOKEN=probe-token-123 python -X utf8 -m app.mcp_server.server --transport http --port 8410",
+  "note": "真实 uvicorn 进程，独立端口 8410（不碰生产 8000）；token 为探针一次性值，非真实凭据",
+  "results": [
+    {"request": "GET /health 无 token", "status": 200, "expect": "探活豁免"},
+    {"request": "POST /mcp 无 Authorization", "status": 401, "expect": "拒"},
+    {"request": "POST /mcp Bearer wrong", "status": 401, "expect": "拒"},
+    {"request": "POST /mcp Bearer probe-token-123 + ping", "status": 200, "body": "event: message\ndata: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}", "expect": "JSON-RPC ping 回包"}
+  ],
+  "verdict": "PASS"
+}

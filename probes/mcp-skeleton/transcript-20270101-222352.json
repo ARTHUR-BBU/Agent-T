@@ -1,0 +1,48 @@
+{
+  "probe": "mcp-skeleton",
+  "started_at": "2027-01-01T14:23:50.198266+00:00",
+  "server_command": [
+    "C:\\Python314\\python.exe",
+    "-X",
+    "utf8",
+    "-m",
+    "app.mcp_server.server",
+    "--transport",
+    "stdio"
+  ],
+  "steps": [
+    {
+      "step": "initialize",
+      "server_info": {
+        "name": "agent-t-engine",
+        "version": "0.1.0"
+      },
+      "protocol_version": "2025-11-25"
+    },
+    {
+      "step": "tools/list",
+      "tools": [
+        "anchor_quote",
+        "semantic_gate_l1",
+        "scan_consistency"
+      ]
+    },
+    {
+      "step": "tools/call anchor_quote",
+      "is_error": false,
+      "structured_content": null
+    },
+    {
+      "step": "tools/call semantic_gate_l1",
+      "is_error": false,
+      "structured_content": null
+    },
+    {
+      "step": "tools/call scan_consistency",
+      "is_error": false,
+      "structured_content": null
+    }
+  ],
+  "finished_at": "2027-01-01T14:23:52.384393+00:00",
+  "verdict": "FAIL: anchor 未 verified 或无 evidence_id"
+}
