@@ -1,0 +1,2885 @@
+{
+ "review_id": "bb695f67f03d",
+ "fixture": "fixtures-tisvc/tisvc-most-2001.txt",
+ "category": "technical_service",
+ "status": "done",
+ "degraded": false,
+ "degrade_reason": null,
+ "tier": "风险很大",
+ "tier_source": "model",
+ "detail": {
+  "id": "bb695f67f03d",
+  "filename": "粘贴合同.txt",
+  "category": "technical_service",
+  "category_label": "技术服务",
+  "status": "done",
+  "stage": "scoring",
+  "stance": "neutral",
+  "items": [
+   {
+    "id": "subject",
+    "name": "主体",
+    "segment": "A",
+    "note": "已见主体名称或角色称谓，但未见法定代表人、住所或统一社会信用代码等完整主体信息",
+    "quote": "…记机构可推介技术 合同当事人参照使用。      二、本合同书适用于一方当事人（受托方）以技术知识 为另一方（委托方）解决特定技术问题所订立的合同。      三、签…",
+    "hits": [
+     "受托方",
+     "委托方",
+     "委托人",
+     "受托人",
+     "甲方",
+     "乙方"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "quote_context": "…            有效期限：                           中华人民共和国科学技术部印制  填 写 说 明            一、本合同为中华人民共和国科学技术部印制的技术服 务合同示范文本，各技术合同认定登记机构可推介技术 合同当事人参照使用。      二、本合同书适用于一方当事人（受托方）以技术知识 为另一方（委托方）解决特定技术问题所订立的合同。      三、签约一方为多个当事人的，可按各自在合同关系中 的作用等，在“委托方”、“受托方”项下（增页）分 别排列为共同委托人或共同受托人。      四、本合同书未尽事项，可由当事人附页另行约定，并 作为本合同的组成部分。      五、当事人使用本合…",
+    "quote_hit": "受托方",
+    "quote_hit_offset": 161,
+    "evidence_start": 452,
+    "evidence_end": 455,
+    "rule_id": "subject#r0",
+    "rule_class": "existence",
+    "tag_source": "rule",
+    "clause_ids": [
+     "c01",
+     "c02",
+     "c03",
+     "c04",
+     "c05",
+     "c06",
+     "c08",
+     "c09",
+     "c11",
+     "c18"
+    ],
+    "primary_clause_id": "c01",
+    "evidence": {
+     "evidence_id": "ev-dffd450d4e43",
+     "document_version": "f23473958ad65455",
+     "quote": "记机构可推介技术\n合同当事人参照使用。\n\n   \n二、本合同书适用于一方当事人（受托方）以技术知识\n为另一方（委托方）解决特定技术问题所订立的合同。\n\n   \n三、签",
+     "start": 412,
+     "end": 495,
+     "clause_id": "c01",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-554145cf844b",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-dffd450d4e43",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-e152130099ab"
+   },
+   {
+    "id": "service_scope",
+    "name": "服务内容与交付物",
+    "segment": "B",
+    "note": "未在合同中找到相关约定",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "未找到",
+    "rule_id": null,
+    "rule_class": "heuristic",
+    "tag_source": null,
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-3c3e43692efe"
+   },
+   {
+    "id": "schedule",
+    "name": "期限与进度",
+    "segment": "B",
+    "note": "检测到期限条款但内容留白，可能为未填写模板（引句：服务期限：                                   ）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": true,
+    "status": "未找到",
+    "rule_id": null,
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-bdafd494a3c0"
+   },
+   {
+    "id": "payment",
+    "name": "价款与支付",
+    "segment": "C",
+    "note": "未在合同中找到相关约定",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "未找到",
+    "rule_id": null,
+    "rule_class": "heuristic",
+    "tag_source": null,
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-a0b39a9f4c9f"
+   },
+   {
+    "id": "acceptance",
+    "name": "验收标准与程序",
+    "segment": "D",
+    "note": "未识别到明确的验收安排，建议结合合同原文核对验收标准、程序和期限。",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "rule_id": null,
+    "rule_class": "heuristic",
+    "tag_source": "rule",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-f0be2889ede9"
+   },
+   {
+    "id": "breach",
+    "name": "违约责任",
+    "segment": "D",
+    "note": "未在合同中找到相关约定",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "未找到",
+    "rule_id": null,
+    "rule_class": "heuristic",
+    "tag_source": null,
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-0907bbc67e7f"
+   },
+   {
+    "id": "termination",
+    "name": "解除与退出",
+    "segment": "D",
+    "note": "条款基本可接受",
+    "quote": "…第十一条：双方确定，出现下列情形，致使本合同的履 行成为不必要或不可能的，可以解除本合同：        1．发生不可抗力；        2．…",
+    "hits": [
+     "解除"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…        3．                                                  　　一方变更项目联系人的，应当及时以书面形式通知 另一方，未及时通知并影响本合同履行或造成损失的， 应承担相应的责任。  第十一条：双方确定，出现下列情形，致使本合同的履 行成为不必要或不可能的，可以解除本合同：        1．发生不可抗力；        2．                                                        3．                                                      第十二条：双方因履行本合同而发生的…",
+    "quote_hit": "解除",
+    "quote_hit_offset": 161,
+    "evidence_start": 6795,
+    "evidence_end": 6797,
+    "rule_id": "termination#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c12"
+    ],
+    "primary_clause_id": "c12",
+    "evidence": {
+     "evidence_id": "ev-85a1b8d35f38",
+     "document_version": "f23473958ad65455",
+     "quote": "第十一条：双方确定，出现下列情形，致使本合同的履\n行成为不必要或不可能的，可以解除本合同：\n\n      1．发生不可抗力；\n\n      2．",
+     "start": 6756,
+     "end": 6828,
+     "clause_id": "c12",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-c564fb00d71d",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-85a1b8d35f38",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-30bfb762f54d"
+   },
+   {
+    "id": "ip",
+    "name": "知识产权归属",
+    "segment": "E",
+    "note": "全文未明确约定成果归属、既有成果边界、使用权/转让权——技术合同成果权属缺约定，各子场景法定默认不同（民法典859-861条），请特别注意",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "rule_id": null,
+    "rule_class": "existence",
+    "tag_source": "rule",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-2feebdd4cbcf"
+   },
+   {
+    "id": "unfair_terms",
+    "name": "格式条款/单方不公平",
+    "segment": "E",
+    "note": "条款基本可接受",
+    "quote": "…。         第六条：本合同的变更必须由双方协商一致，并以书面 形式确定。但有下列情形之一的，一方可以向另一方提 出变更合同权利…",
+    "hits": [
+     "双方协商"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…                        。        4．泄密责任：                                                                                                 。         第六条：本合同的变更必须由双方协商一致，并以书面 形式确定。但有下列情形之一的，一方可以向另一方提 出变更合同权利与义务的请求，另一方应当在      日内予以答复；逾期未予答复的，视为同意：       1．                                                      2．                …",
+    "quote_hit": "双方协商",
+    "quote_hit_offset": 161,
+    "evidence_start": 5097,
+    "evidence_end": 5101,
+    "rule_id": "unfair_terms#p0",
+    "rule_class": "heuristic",
+    "tag_source": null,
+    "clause_ids": [
+     "c07"
+    ],
+    "primary_clause_id": "c07",
+    "evidence": {
+     "evidence_id": "ev-036d0ff490f8",
+     "document_version": "f23473958ad65455",
+     "quote": "第六条：本合同的变更必须由双方协商一致，并以书面\n形式确定。但有下列情形之一的，一方可以向另一方提\n出变更合同权利",
+     "start": 5084,
+     "end": 5141,
+     "clause_id": "c07",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-0cdd994f6ef0",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-036d0ff490f8",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-6233d723f325"
+   },
+   {
+    "id": "confidentiality",
+    "name": "保密（技术信息与资料）",
+    "segment": "E",
+    "note": "检测到保密栏目但内容空白。",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": true,
+    "status": "需关注",
+    "rule_id": null,
+    "rule_class": "existence",
+    "tag_source": "rule",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-ccf659da524b"
+   },
+   {
+    "id": "jurisdiction",
+    "name": "管辖与争议解决",
+    "segment": "F",
+    "note": "条款基本可接受",
+    "quote": "…1．提交　　　                          仲裁委员会仲裁；       2．依法向人民法院起诉。      第十三条：双方确定…",
+    "hits": [
+     "人民法院",
+     "仲裁"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…       3．                                                      第十二条：双方因履行本合同而发生的争议，应协商、 调解解决。协商、调解不成的，确定按以下第      种方式处理：       1．提交　　　                          仲裁委员会仲裁；       2．依法向人民法院起诉。      第十三条：双方确定：本合同及相关附件中所涉及的有 关名词和技术术语，其定义和解释如下：        1．                                                           2．               …",
+    "quote_hit": "仲裁",
+    "quote_hit_offset": 161,
+    "evidence_start": 7037,
+    "evidence_end": 7039,
+    "rule_id": "jurisdiction#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c13"
+    ],
+    "primary_clause_id": "c13",
+    "evidence": {
+     "evidence_id": "ev-0962089d1204",
+     "document_version": "f23473958ad65455",
+     "quote": "1．提交　　　                         \n仲裁委员会仲裁；\n\n     2．依法向人民法院起诉。\n\n   \n第十三条：双方确定",
+     "start": 7004,
+     "end": 7079,
+     "clause_id": "c13",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-ecd731a55468",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-0962089d1204",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-cb98752eef84"
+   },
+   {
+    "id": "governing_law",
+    "name": "适用法律（按哪国/哪地法律）",
+    "segment": "F",
+    "note": "全文检索未找到适用法律条款（未写明适用哪国/哪地法律）；仅有管辖约定不够",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "rule_id": null,
+    "rule_class": "existence",
+    "tag_source": "rule",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-c0c16ece3dfe"
+   },
+   {
+    "id": "signature",
+    "name": "签署与印章",
+    "segment": "G",
+    "note": "条款基本可接受",
+    "quote": "…（盖章）                      法定代表人／委托代理人：　　　　  　　　      　（签名）…",
+    "hits": [
+     "委托代理人"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…                       。  第十六条：本合同一式  　  份，具有同等法律效力。      第十七条：本合同经双方签字盖章后生效。      甲方：                                          （盖章）                      法定代表人／委托代理人：　　　　  　　　      　（签名）　                                      年     月     日       乙方：                                          （盖章）                      法定代表人／委托代…",
+    "quote_hit": "委托代理人",
+    "quote_hit_offset": 161,
+    "evidence_start": 8268,
+    "evidence_end": 8273,
+    "rule_id": "signature#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c18"
+    ],
+    "primary_clause_id": "c18",
+    "evidence": {
+     "evidence_id": "ev-55a14479a698",
+     "document_version": "f23473958ad65455",
+     "quote": "（盖章）     \n          \n\n    法定代表人／委托代理人：　　　　  　　　     \n　（签名）",
+     "start": 8236,
+     "end": 8294,
+     "clause_id": "c18",
+     "verification": "ambiguous",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-7b70ee0e4e55",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-55a14479a698",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-7c5e85ac855b"
+   },
+   {
+    "id": "ts-mc-02",
+    "name": "知识产权成果归属（区分交付成果与乙方预置工具/模型）",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：委托开发成果法定默认归开发方，不写即甲方付费买不来支配权；默认归受托方不写反的触红线（未发现对应条款，未触发红线条件）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "E",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第859、861条",
+    "score_weight": "0.6",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-69808fd57a58"
+   },
+   {
+    "id": "ts-mc-03",
+    "name": "源码/文档交付与期满持续许可",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：期满无法自主运维，\"停机要挟\"（实测能源卷3.8.1/6.4）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "B",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第861条",
+    "score_weight": "0.6",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-29f2f3d3a964"
+   },
+   {
+    "id": "ts-mc-05",
+    "name": "转委托限制与连带责任",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：层层转委托质量与数据安全失控",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "E",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第923条；个人信息保护法第21条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-491c80153aef"
+   },
+   {
+    "id": "ts-mc-06",
+    "name": "数据安全措施与事件通知时限",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：泄露拖延通报，处罚与索赔落在甲方（责任倒挂，实测数据卷）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "B",
+    "tag_source": "missing_clause",
+    "law_ref": "数据安全法第29条；个人信息保护法第51条",
+    "score_weight": "0.6",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-b8ff205219a1"
+   },
+   {
+    "id": "ts-mc-07",
+    "name": "服务水平（SLA）量化与超时违约金",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：「及时响应」无量化（实测能源卷5.2.8空白）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "B",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第577、585条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-13a866b244a3"
+   },
+   {
+    "id": "ts-mc-08",
+    "name": "付款与履约进度挂钩+质保金",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：签约即付全款履约约束为零（实测 GF-2025-2616 首笔款）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "C",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第511、585条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-20983c9e155c"
+   },
+   {
+    "id": "ts-mc-09",
+    "name": "人员资质与安全能力保证（等保/保密协议/培训）",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：能力与数据规模不匹配，事故甲方兜底",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "A",
+    "tag_source": "missing_clause",
+    "law_ref": "数据安全法第27条；网络安全法第21条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "f23473958ad65455",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-5e25c10e77a3"
+   }
+  ],
+  "scorecard": {
+   "available": true,
+   "reason": null,
+   "total": 25,
+   "tier": {
+    "label": "风险很大",
+    "hint": "多处理念都偏了，先缓一缓（找人看看再定）"
+   },
+   "summary": "该合同是未填写的技术服务模板：服务内容、期限、价款、验收、违约、成果归属与保密均留白，签署前需整体补全并复核。",
+   "segments": [
+    {
+     "key": "A",
+     "name": "主体资格",
+     "weight": 10,
+     "score": 5,
+     "comment": "首部与签署栏中双方名称、住所、法定代表人、统一社会信用代码均留白，主体资格、资质与送达信息无法核查（需关注）。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "subject"
+     ]
+    },
+    {
+     "key": "B",
+     "name": "核心内容（做什么、交付什么、何时完成）",
+     "weight": 22,
+     "score": 0,
+     "comment": "【应补充要求】技术服务的目标、内容、方式三项与期限、进度两项核心栏位全部空白，第十四条技术文件清单与附件效力亦未填写，服务范围与完成时间无文字依据（未找到两项）。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "service_scope",
+      "schedule"
+     ]
+    },
+    {
+     "key": "C",
+     "name": "价款与支付（钱怎么付、留不留后手）",
+     "weight": 14,
+     "score": 4,
+     "comment": "技术服务费总额、支付期次与具体支付方式时间、乙方开户行与账号均留白，价款与支付机制整体缺失（未找到）。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "payment"
+     ]
+    },
+    {
+     "key": "D",
+     "name": "验收、违约与退出（怎么算合格、违约怎么赔、怎么收场）",
+     "weight": 20,
+     "score": 0,
+     "comment": "【应补充要求】第七条验收形式、标准、方法、时间地点四栏留白，第十条项目联系人及职责空白（需关注）；第九条违约方、违反条款序号与违约金计算方法均未填写（未找到）；第十一条解除条款列明不可抗力（通过），第2、3项解除情形空白。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "acceptance",
+      "breach"
+     ]
+    },
+    {
+     "key": "E",
+     "name": "公平性与权利归属（有没有一边倒、成果归谁）",
+     "weight": 18,
+     "score": 4,
+     "comment": "【应补充要求】第八条新技术成果归属选项（甲/乙/双方）均未勾选，既有成果边界与使用权、转让权未约定（需关注）；第五条保密内容、涉密人员范围、保密期限、泄密责任四项空白且乙方栏残留乱码（需关注）；格式条款/单方不公平项通过。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "ip",
+      "confidentiality"
+     ]
+    },
+    {
+     "key": "F",
+     "name": "争议与法律适用",
+     "weight": 8,
+     "score": 5,
+     "comment": "全文未设适用法律条款，仅引言援引《中华人民共和国民法典》作订立依据，未写明适用哪国/哪地法律（需关注）；管辖与争议解决条款通过，但选定方式序号与仲裁机构名称留白。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "governing_law"
+     ]
+    },
+    {
+     "key": "G",
+     "name": "程序与形式",
+     "weight": 8,
+     "score": 7,
+     "comment": "签署与印章条款通过，但第十六条合同份数、第十七条签署栏的盖章签名日期及技术合同登记机构栏留白，属可补正的形式瑕疵，修订成本低。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": []
+    }
+   ],
+   "caps_applied": [],
+   "disclaimer": "以上都是机器给的参考意见，签之前建议找懂行的人再看一眼。",
+   "advisory_only": true,
+   "coverage": {
+    "chunks_total": 2,
+    "chunks_reviewed": 2,
+    "limited": false,
+    "original_chars": 9137,
+    "chars_covered": 9137,
+    "unread_ranges": [],
+    "truncation_reason": null
+   }
+  },
+  "text_preview": "合同编号：\n\n技术服务合同\n\n      项目名称：                         \n\n      委 托 方：                         \n\n      （甲 方）                          \n\n      受 托 方：                                  \n\n      （乙 方）                          \n\n      签订时间：                         \n\n      签订地点：                             \n\n      有效期限：                         \n\n中华人民共和国科学技术部印制\n\n填 写 说 明\n\n    \n\n   \n一、本合同为中华人民共和国科学技术部印制的技术服\n务合同示范文本，各技术合同认定登记机构可推介技术\n合同当事人参照使用。\n\n   \n二、本合同书适用于一方当事人（受托方）以技术知识\n为另一方（委托方）解决特定技术问题所订立的合同。\n\n   \n三、签约一方为多",
+  "rule_provenance": {
+   "source": "database_test",
+   "category": "technical_service",
+   "content_sha256": "beaff8a98f0c764670f936ecd1a8701c3283f84043f066db58933c9bd012c6ab",
+   "version_id": "d68dd3fe8c834a14b2555a4569cb15a4",
+   "generation": 1
+  },
+  "completion": "fully_complete",
+  "user_requirements": "技术服务期限、验收标准与保密范围是否约定完整？",
+  "user_requirements_carryover": null,
+  "fact_inventory": {
+   "category": "technical_service",
+   "category_label": "技术服务",
+   "entries": [
+    {
+     "id": "subject",
+     "name": "主体",
+     "segment": "A",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 452,
+       "span_end": 455,
+       "quote": "…记机构可推介技术 合同当事人参照使用。      二、本合同书适用于一方当事人（受托方）以技术知识 为另一方（委托方）解决特定技术问题所订立的合同。      三、签…",
+       "locator": "第33行",
+       "source": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "subject#r0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "service_scope",
+     "name": "服务内容与交付物",
+     "segment": "B",
+     "kind": "regular",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "heuristic"
+      }
+     ]
+    },
+    {
+     "id": "schedule",
+     "name": "期限与进度",
+     "segment": "B",
+     "kind": "regular",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "blank",
+       "present": true,
+       "span_start": 2363,
+       "span_end": 2423,
+       "quote": "服务期限：                                   ",
+       "locator": "第118行（条款骨架在场、内容留白，签署前须填写）",
+       "source": "matcher:procurement_term",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "payment",
+     "name": "价款与支付",
+     "segment": "C",
+     "kind": "regular",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "heuristic"
+      }
+     ]
+    },
+    {
+     "id": "acceptance",
+     "name": "验收标准与程序",
+     "segment": "D",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "heuristic"
+      }
+     ]
+    },
+    {
+     "id": "breach",
+     "name": "违约责任",
+     "segment": "D",
+     "kind": "regular",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "heuristic"
+      }
+     ]
+    },
+    {
+     "id": "termination",
+     "name": "解除与退出",
+     "segment": "D",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 6795,
+       "span_end": 6797,
+       "quote": "…第十一条：双方确定，出现下列情形，致使本合同的履 行成为不必要或不可能的，可以解除本合同：        1．发生不可抗力；        2．…",
+       "locator": "第358行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "termination#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "ip",
+     "name": "知识产权归属",
+     "segment": "E",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "unfair_terms",
+     "name": "格式条款/单方不公平",
+     "segment": "E",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 5097,
+       "span_end": 5101,
+       "quote": "…。         第六条：本合同的变更必须由双方协商一致，并以书面 形式确定。但有下列情形之一的，一方可以向另一方提 出变更合同权利…",
+       "locator": "第267行",
+       "source": "pass_rules",
+       "rule_class": "heuristic",
+       "rule_id": "unfair_terms#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "confidentiality",
+     "name": "保密（技术信息与资料）",
+     "segment": "E",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "blank",
+       "present": true,
+       "span_start": 4014,
+       "span_end": 4040,
+       "quote": "…确定因履行本合同应遵守的保密义务如下 ：       甲方：        1．保密内容（包括技术信息和经营信息）：…",
+       "locator": "第194行（栏目存在但内容空白）",
+       "source": "blank_flag_pattern",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "jurisdiction",
+     "name": "管辖与争议解决",
+     "segment": "F",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 7037,
+       "span_end": 7039,
+       "quote": "…1．提交　　　                          仲裁委员会仲裁；       2．依法向人民法院起诉。      第十三条：双方确定…",
+       "locator": "第372行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "jurisdiction#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "governing_law",
+     "name": "适用法律（按哪国/哪地法律）",
+     "segment": "F",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "signature",
+     "name": "签署与印章",
+     "segment": "G",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 8268,
+       "span_end": 8273,
+       "quote": "…（盖章）                      法定代表人／委托代理人：　　　　  　　　      　（签名）…",
+       "locator": "第428行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "signature#p0",
+       "primary": true
+      },
+      {
+       "fact_type": "exempted_hit",
+       "present": true,
+       "span_start": 8236,
+       "span_end": 8240,
+       "quote": "…（盖章）                      法定代表人／委托代理人：…",
+       "locator": "第425行（命中形态在场，但被 unless/否定上下文/豁免规则保护，未触发风险判定）",
+       "source": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "signature#r0",
+       "exempted": true
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-02",
+     "name": "知识产权成果归属（区分交付成果与乙方预置工具/模型）",
+     "segment": "E",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-03",
+     "name": "源码/文档交付与期满持续许可",
+     "segment": "B",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-05",
+     "name": "转委托限制与连带责任",
+     "segment": "E",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-06",
+     "name": "数据安全措施与事件通知时限",
+     "segment": "B",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-07",
+     "name": "服务水平（SLA）量化与超时违约金",
+     "segment": "B",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-08",
+     "name": "付款与履约进度挂钩+质保金",
+     "segment": "C",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-09",
+     "name": "人员资质与安全能力保证（等保/保密协议/培训）",
+     "segment": "A",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-01",
+     "name": "验收标准量化与拟制排除（书面异议期+排除\"投入使用即认可\"）",
+     "segment": "D",
+     "kind": "missing_clause",
+     "engine_status": null,
+     "facts": [
+      {
+       "fact_type": "keyword_hit",
+       "present": true,
+       "span_start": 5624,
+       "span_end": 5628,
+       "quote": "验收标准",
+       "locator": "第290行（词表命中「验收标准」，仅为字面检索结果，义务是否成立待模型判定）",
+       "source": "mc_keyword",
+       "rule_class": "existence",
+       "keyword": "验收标准",
+       "note": "present 指词形在场（字面检索），非义务成立判定"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-04",
+     "name": "保密存续（分层期限+违约金）",
+     "segment": "B",
+     "kind": "missing_clause",
+     "engine_status": null,
+     "facts": [
+      {
+       "fact_type": "keyword_hit",
+       "present": true,
+       "span_start": 4294,
+       "span_end": 4298,
+       "quote": "保密期限",
+       "locator": "第205行（词表命中「保密期限」，仅为字面检索结果，义务是否成立待模型判定）",
+       "source": "mc_keyword",
+       "rule_class": "existence",
+       "keyword": "保密期限",
+       "note": "present 指词形在场（字面检索），非义务成立判定"
+      }
+     ]
+    },
+    {
+     "id": "ts-mc-10",
+     "name": "不可抗力与政策变化调整机制",
+     "segment": "D",
+     "kind": "missing_clause",
+     "engine_status": null,
+     "facts": [
+      {
+       "fact_type": "keyword_hit",
+       "present": true,
+       "span_start": 6813,
+       "span_end": 6817,
+       "quote": "不可抗力",
+       "locator": "第360行（词表命中「不可抗力」，仅为字面检索结果，义务是否成立待模型判定）",
+       "source": "mc_keyword",
+       "rule_class": "existence",
+       "keyword": "不可抗力",
+       "note": "present 指词形在场（字面检索），非义务成立判定"
+      }
+     ]
+    }
+   ],
+   "counts": {
+    "total": 23,
+    "present": 10,
+    "absent": 13,
+    "exempted": 1
+   }
+  },
+  "model_judgment": {
+   "run_meta": {
+    "run_id": "a65438d7cc344253a95b1ec4916c3987",
+    "batch_id": "660c92a39ec54e52bfb818022b8885aa",
+    "model": "deepseek-v4-flash",
+    "prompt_version": "sha-8f6786006656",
+    "rule_version_hash": "beaff8a98f0c",
+    "stance": "neutral",
+    "schema_version": "0.16",
+    "review_id": "bb695f67f03d"
+   },
+   "items": [
+    {
+     "item_id": "subject",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        452,
+        455
+       ],
+       "quote": "…记机构可推介技术 合同当事人参照使用。      二、本合同书适用于一方当事人（受托方）以技术知识 为另一方（委托方）解决特定技术问题所订立的合同。      三、签…",
+       "locator": "第33行",
+       "note": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "subject#r0",
+       "primary": true
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "首部甲方、乙方名称、住所、法定代表人、联系方式均为空白占位，仅见角色称谓；骨架在场、内容空白、签署前须填写。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      452,
+      455
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "service_scope",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "heuristic",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第一条技术服务目标、内容、方式三栏均为空白占位，工作范围无法识别；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2363,
+      2423
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "schedule",
+     "facts": [
+      {
+       "kind": "blank",
+       "span": [
+        2363,
+        2423
+       ],
+       "quote": "服务期限：                                   ",
+       "locator": "第118行（条款骨架在场、内容留白，签署前须填写）",
+       "note": "matcher:procurement_term",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": "需关注",
+     "model_status": "需关注",
+     "model_reason": "第二条服务地点、期限、进度、质量要求各栏空白；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": true,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2363,
+      2423
+     ],
+     "user_req_tagged": true
+    },
+    {
+     "item_id": "payment",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "heuristic",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第四条服务费总额、支付方式与时间、开户信息均为空白占位，价款与付款节奏未约定；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2363,
+      2423
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "acceptance",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "heuristic",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第七条验收形式、标准、方法、时间地点四栏均空白，验收程序不可执行；骨架在场、内容空白、签署前须填写。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      5624,
+      5628
+     ],
+     "user_req_tagged": true
+    },
+    {
+     "item_id": "breach",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "heuristic",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第九条违约责任四款均为空白占位，无违约金基数、比例或计算方式；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      6795,
+      6797
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "termination",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        6795,
+        6797
+       ],
+       "quote": "…第十一条：双方确定，出现下列情形，致使本合同的履 行成为不必要或不可能的，可以解除本合同：        1．发生不可抗力；        2．…",
+       "locator": "第358行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "termination#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第十一条仅列不可抗力一项，第2、3项空白，无约定解除与退出程序；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      6795,
+      6797
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ip",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第八条成果归属选项（甲/双、乙/双）未勾选，归属未确定；骨架在场、内容空白、签署前须填写。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      5624,
+      5628
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "unfair_terms",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        5097,
+        5101
+       ],
+       "quote": "…。         第六条：本合同的变更必须由双方协商一致，并以书面 形式确定。但有下列情形之一的，一方可以向另一方提 出变更合同权利…",
+       "locator": "第267行",
+       "note": "pass_rules",
+       "rule_class": "heuristic",
+       "rule_id": "unfair_terms#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第六条变更答复期限空白、逾期视为同意，单方变更请求可架空对方异议权；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      5097,
+      5101
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "confidentiality",
+     "facts": [
+      {
+       "kind": "blank",
+       "span": [
+        4014,
+        4040
+       ],
+       "quote": "…确定因履行本合同应遵守的保密义务如下 ：       甲方：        1．保密内容（包括技术信息和经营信息）：…",
+       "locator": "第194行（栏目存在但内容空白）",
+       "note": "blank_flag_pattern",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": "需关注",
+     "model_status": "需关注",
+     "model_reason": "第五条甲乙双方保密内容、涉密人员范围、保密期限、泄密责任均空白；骨架在场、内容空白、签署前须填写。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      4014,
+      4040
+     ],
+     "user_req_tagged": true
+    },
+    {
+     "item_id": "jurisdiction",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        7037,
+        7039
+       ],
+       "quote": "…1．提交　　　                          仲裁委员会仲裁；       2．依法向人民法院起诉。      第十三条：双方确定…",
+       "locator": "第372行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "jurisdiction#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第十二条仲裁机构名称空白、处理方式序号未填，争议解决方式未选定；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      7037,
+      7039
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "governing_law",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "全文未见适用法律条款，仅前言提及依据民法典，未明确适用法律。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "signature",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        8268,
+        8273
+       ],
+       "quote": "…（盖章）                      法定代表人／委托代理人：　　　　  　　　      　（签名）…",
+       "locator": "第428行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "signature#p0",
+       "primary": true
+      },
+      {
+       "kind": "exempted_hit",
+       "span": [
+        8236,
+        8240
+       ],
+       "quote": "…（盖章）                      法定代表人／委托代理人：…",
+       "locator": "第425行（命中形态在场，但被 unless/否定上下文/豁免规则保护，未触发风险判定）",
+       "note": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "signature#r0",
+       "primary": false
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第十七条约定签字盖章生效，但双方名称、法定代表人签名、日期均空白；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      8268,
+      8273
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-02",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见区分交付成果与乙方预置工具/模型的归属条款，第八条归属选项亦空白。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-03",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见源码/文档交付及期满持续许可约定。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-05",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见转委托限制与连带责任条款。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-06",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见数据安全措施与事件通知时限约定。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-07",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见服务水平量化指标与超时违约金约定。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-08",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见付款与履约进度挂钩及质保金约定，第四条付款栏亦空白。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-09",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "未见人员资质、等保、保密协议或培训等安全能力保证条款。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ts-mc-01",
+     "facts": [
+      {
+       "kind": "keyword_hit",
+       "span": [
+        5624,
+        5628
+       ],
+       "quote": "验收标准",
+       "locator": "第290行（词表命中「验收标准」，仅为字面检索结果，义务是否成立待模型判定）",
+       "note": "mc_keyword",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": null,
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第七条验收标准栏空白，无量化标准与书面异议期；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      5624,
+      5628
+     ],
+     "user_req_tagged": true
+    },
+    {
+     "item_id": "ts-mc-04",
+     "facts": [
+      {
+       "kind": "keyword_hit",
+       "span": [
+        4294,
+        4298
+       ],
+       "quote": "保密期限",
+       "locator": "第205行（词表命中「保密期限」，仅为字面检索结果，义务是否成立待模型判定）",
+       "note": "mc_keyword",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": null,
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第五条保密期限栏空白，无存续期限与违约金；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      4294,
+      4298
+     ],
+     "user_req_tagged": true
+    },
+    {
+     "item_id": "ts-mc-10",
+     "facts": [
+      {
+       "kind": "keyword_hit",
+       "span": [
+        6813,
+        6817
+       ],
+       "quote": "不可抗力",
+       "locator": "第360行（词表命中「不可抗力」，仅为字面检索结果，义务是否成立待模型判定）",
+       "note": "mc_keyword",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": null,
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "第十一条仅列不可抗力为解除情形，无政策变化调整机制；骨架在场、内容空白、签署前须填写。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      6813,
+      6817
+     ],
+     "user_req_tagged": false
+    }
+   ],
+   "extra_findings": [
+    {
+     "quote": "第六条：本合同的变更必须由双方协商一致，并以书面\n形式确定。但有下列情形之一的，一方可以向另一方提\n出变更合同权利与义务的请求，另一方应当在     \n日内予以答复；逾期未予答复的，视为同意：",
+     "span": [
+      5097,
+      5140
+     ],
+     "reason": "变更答复期限空白且逾期视为同意，单方提出变更请求即可架空对方异议权，属单方不公平风险。",
+     "severity_hint": "需关注"
+    }
+   ],
+   "user_requirements_conclusion": {
+    "requirements_text": "技术服务期限、验收标准与保密范围是否约定完整？",
+    "answer_given": true,
+    "unanswered_note": null,
+    "conclusions": [
+     {
+      "text": "技术服务期限未约定：第二条期限、进度栏空白，签署前须填写。",
+      "tag": "应补充要求",
+      "source_item_ids": [
+       "schedule"
+      ]
+     },
+     {
+      "text": "验收标准未约定：第七条验收标准、方法、时间地点栏空白，无量化标准与异议期。",
+      "tag": "应补充要求",
+      "source_item_ids": [
+       "acceptance",
+       "ts-mc-01"
+      ]
+     },
+     {
+      "text": "保密范围未约定：第五条双方保密内容、涉密人员范围、保密期限、泄密责任均空白。",
+      "tag": "应补充要求",
+      "source_item_ids": [
+       "confidentiality",
+       "ts-mc-04"
+      ]
+     }
+    ]
+   },
+   "segments": {
+    "A": {
+     "score": 4,
+     "comment": "主体信息与人员资质栏均空白，仅见角色称谓。"
+    },
+    "B": {
+     "score": 5,
+     "comment": "服务内容、期限、进度、质量要求全部空白，交付物不可识别。"
+    },
+    "C": {
+     "score": 3,
+     "comment": "价款总额、支付方式与时间、账户信息均空白。"
+    },
+    "D": {
+     "score": 5,
+     "comment": "验收、违约、解除各栏空白，仅列不可抗力一项。"
+    },
+    "E": {
+     "score": 6,
+     "comment": "成果归属选项未勾选，保密栏空白，变更条款逾期视为同意。"
+    },
+    "F": {
+     "score": 4,
+     "comment": "仲裁机构与处理方式未填，无适用法律条款。"
+    },
+    "G": {
+     "score": 4,
+     "comment": "签字盖章栏与日期均空白，签署要件未完成。"
+    }
+   },
+   "total": 31,
+   "reference_score": 31,
+   "tier": "风险很大",
+   "overall_reason": "合同为科技部示范文本骨架，主体、服务内容、期限、价款、验收、违约、保密、成果归属、争议解决等核心栏目全部空白，签署前须逐项填写；另有第六条变更逾期视为同意条款存在单方不公平风险。",
+   "tier_source": "model",
+   "degraded": false,
+   "degrade_reason": null,
+   "counters": {
+    "schema_rejected_retry": 0,
+    "tier_score_mismatch_blocked": 0,
+    "retier_blocked_rescored": 0,
+    "hardline_disputed": 0,
+    "hardline_dispute_uncategorized": 0,
+    "rule_attention_upgraded": 0,
+    "upgrade_evidence_missing": 0,
+    "hardline_dispute_incomplete": 0,
+    "hardline_na_by_model": 0,
+    "quote_mismatch_unresolved": 0,
+    "cap_semantics_violation_clean": 0,
+    "cap_semantics_violation_core": 0,
+    "quote_mismatch_rejected": 0,
+    "blank_segment_full_score_violation": 0
+   }
+  },
+  "user_requirements_conclusions": [
+   {
+    "name": "核心内容（做什么、交付什么、何时完成）",
+    "comment": "【应补充要求】技术服务的目标、内容、方式三项与期限、进度两项核心栏位全部空白，第十四条技术文件清单与附件效力亦未填写，服务范围与完成时间无文字依据（未找到两项）。"
+   },
+   {
+    "name": "验收、违约与退出（怎么算合格、违约怎么赔、怎么收场）",
+    "comment": "【应补充要求】第七条验收形式、标准、方法、时间地点四栏留白，第十条项目联系人及职责空白（需关注）；第九条违约方、违反条款序号与违约金计算方法均未填写（未找到）；第十一条解除条款列明不可抗力（通过），第2、3项解除情形空白。"
+   },
+   {
+    "name": "公平性与权利归属（有没有一边倒、成果归谁）",
+    "comment": "【应补充要求】第八条新技术成果归属选项（甲/乙/双方）均未勾选，既有成果边界与使用权、转让权未约定（需关注）；第五条保密内容、涉密人员范围、保密期限、泄密责任四项空白且乙方栏残留乱码（需关注）；格式条款/单方不公平项通过。"
+   }
+  ],
+  "remediations": null,
+  "remediation_states": {},
+  "precheck": {
+   "performed": false,
+   "suggestion_performed": false,
+   "suspect": false,
+   "skip_reason": "disabled",
+   "summary": "",
+   "original_category": "technical_service",
+   "original_stance": "neutral",
+   "selected_category": "technical_service",
+   "selected_stance": "neutral"
+  },
+  "stance_label": null,
+  "stance_declaration": null,
+  "archived": false,
+  "clause_index": {
+   "strategy": "numbered",
+   "count": 18,
+   "clauses": [
+    {
+     "heading": "合同编号：\n\n技术服务合同\n\n     …",
+     "start": 0,
+     "end": 1606,
+     "id": "c01",
+     "chars": 1606
+    },
+    {
+     "heading": "第一条：甲方委托乙方进行技术服务的内容如下：",
+     "start": 1606,
+     "end": 2273,
+     "id": "c02",
+     "chars": 667
+    },
+    {
+     "heading": "第二条：乙方应按下列要求完成技术服务工作：",
+     "start": 2273,
+     "end": 2685,
+     "id": "c03",
+     "chars": 412
+    },
+    {
+     "heading": "第三条：为保证乙方有效进行技术服务工作，甲方应当",
+     "start": 2685,
+     "end": 3463,
+     "id": "c04",
+     "chars": 778
+    },
+    {
+     "heading": "第四条：甲方向乙方支付技术服务报酬及支付方式为：",
+     "start": 3463,
+     "end": 3968,
+     "id": "c05",
+     "chars": 505
+    },
+    {
+     "heading": "第五条：双方确定因履行本合同应遵守的保密义务如下",
+     "start": 3968,
+     "end": 5084,
+     "id": "c06",
+     "chars": 1116
+    },
+    {
+     "heading": "第六条：本合同的变更必须由双方协商一致，并以书面",
+     "start": 5084,
+     "end": 5406,
+     "id": "c07",
+     "chars": 322
+    },
+    {
+     "heading": "第七条：双方确定以下列标准和方式对乙方的技术服务",
+     "start": 5406,
+     "end": 5930,
+     "id": "c08",
+     "chars": 524
+    },
+    {
+     "heading": "第八条：双方确定：",
+     "start": 5930,
+     "end": 6081,
+     "id": "c09",
+     "chars": 151
+    },
+    {
+     "heading": "第九条：双方确定，按以下约定承担各自的违约责任：",
+     "start": 6081,
+     "end": 6469,
+     "id": "c10",
+     "chars": 388
+    },
+    {
+     "heading": "第十条：双方确定，在本合同有效期内，甲方指定",
+     "start": 6469,
+     "end": 6756,
+     "id": "c11",
+     "chars": 287
+    },
+    {
+     "heading": "第十一条：双方确定，出现下列情形，致使本合同的履",
+     "start": 6756,
+     "end": 6940,
+     "id": "c12",
+     "chars": 184
+    },
+    {
+     "heading": "第十二条：双方因履行本合同而发生的争议，应协商、",
+     "start": 6940,
+     "end": 7070,
+     "id": "c13",
+     "chars": 130
+    },
+    {
+     "heading": "第十三条：双方确定：本合同及相关附件中所涉及的有",
+     "start": 7070,
+     "end": 7418,
+     "id": "c14",
+     "chars": 348
+    },
+    {
+     "heading": "第十四条：与履行本合同有关的下列技术文件，经双方",
+     "start": 7418,
+     "end": 7799,
+     "id": "c15",
+     "chars": 381
+    },
+    {
+     "heading": "第十五条：双方约定本合同其他相关事项为：",
+     "start": 7799,
+     "end": 8134,
+     "id": "c16",
+     "chars": 335
+    },
+    {
+     "heading": "第十六条：本合同一式  　  份，具有同等法律效力。",
+     "start": 8134,
+     "end": 8162,
+     "id": "c17",
+     "chars": 28
+    },
+    {
+     "heading": "第十七条：本合同经双方签字盖章后生效。",
+     "start": 8162,
+     "end": 9137,
+     "id": "c18",
+     "chars": 975
+    }
+   ]
+  },
+  "ai": {
+   "findings": [
+    {
+     "finding_key": "ver:cl-cdc1c263b27e",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "主体",
+     "comment": "请确认规则项「主体」的摘句与说明是否对得上原文？",
+     "quote": "…记机构可推介技术 合同当事人参照使用。      二、本合同书适用于一方当事人（受托方）以技术知识 为另一方（委托方）解决特定技术问题所订立的合同。      三、签…",
+     "clause_id": "c01",
+     "verification": "verified",
+     "evidence": {
+      "evidence_id": "ev-dffd450d4e43",
+      "document_version": "f23473958ad65455",
+      "quote": "记机构可推介技术\n合同当事人参照使用。\n\n   \n二、本合同书适用于一方当事人（受托方）以技术知识\n为另一方（委托方）解决特定技术问题所订立的合同。\n\n   \n三、签",
+      "start": 412,
+      "end": 495,
+      "clause_id": "c01",
+      "verification": "verified",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq01",
+     "rule_link": "关联规则：主体",
+     "rule_item_id": "subject",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:b98ffc4c4097f9a2",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "验收标准与程序",
+     "comment": "请确认规则项「验收标准与程序」的摘句与说明是否对得上原文？",
+     "quote": "",
+     "clause_id": "",
+     "verification": "missing",
+     "evidence": {
+      "evidence_id": "",
+      "document_version": "f23473958ad65455",
+      "quote": "",
+      "start": null,
+      "end": null,
+      "clause_id": null,
+      "verification": "missing",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq02",
+     "rule_link": "关联规则：验收标准与程序",
+     "rule_item_id": "acceptance",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:82f4ebed441222dc",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "知识产权归属",
+     "comment": "请确认规则项「知识产权归属」的摘句与说明是否对得上原文？",
+     "quote": "",
+     "clause_id": "",
+     "verification": "missing",
+     "evidence": {
+      "evidence_id": "",
+      "document_version": "f23473958ad65455",
+      "quote": "",
+      "start": null,
+      "end": null,
+      "clause_id": null,
+      "verification": "missing",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq03",
+     "rule_link": "关联规则：知识产权归属",
+     "rule_item_id": "ip",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:5dc4f579e1f73789",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "保密（技术信息与资料）",
+     "comment": "请确认规则项「保密（技术信息与资料）」的摘句与说明是否对得上原文？",
+     "quote": "",
+     "clause_id": "",
+     "verification": "missing",
+     "evidence": {
+      "evidence_id": "",
+      "document_version": "f23473958ad65455",
+      "quote": "",
+      "start": null,
+      "end": null,
+      "clause_id": null,
+      "verification": "missing",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq04",
+     "rule_link": "关联规则：保密（技术信息与资料）",
+     "rule_item_id": "confidentiality",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:fb321d281059beeb",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "适用法律（按哪国/哪地法律）",
+     "comment": "请确认规则项「适用法律（按哪国/哪地法律）」的摘句与说明是否对得上原文？",
+     "quote": "",
+     "clause_id": "",
+     "verification": "missing",
+     "evidence": {
+      "evidence_id": "",
+      "document_version": "f23473958ad65455",
+      "quote": "",
+      "start": null,
+      "end": null,
+      "clause_id": null,
+      "verification": "missing",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq05",
+     "rule_link": "关联规则：适用法律（按哪国/哪地法律）",
+     "rule_item_id": "governing_law",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    }
+   ],
+   "findings_state": null,
+   "ce_gate_ledger": [],
+   "missing_clauses_section": {
+    "available": true,
+    "groups": [
+     {
+      "segment": "A",
+      "segment_name": "主体资格",
+      "items": [
+       {
+        "id": "ts-mc-09",
+        "name": "人员资质与安全能力保证（等保/保密协议/培训）",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：能力与数据规模不匹配，事故甲方兜底",
+        "quote": "",
+        "law_ref": "数据安全法第27条；网络安全法第21条"
+       }
+      ],
+      "count": 1
+     },
+     {
+      "segment": "B",
+      "segment_name": "核心内容（做什么、交付什么、何时完成）",
+      "items": [
+       {
+        "id": "ts-mc-03",
+        "name": "源码/文档交付与期满持续许可",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：期满无法自主运维，\"停机要挟\"（实测能源卷3.8.1/6.4）",
+        "quote": "",
+        "law_ref": "民法典第861条"
+       },
+       {
+        "id": "ts-mc-06",
+        "name": "数据安全措施与事件通知时限",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：泄露拖延通报，处罚与索赔落在甲方（责任倒挂，实测数据卷）",
+        "quote": "",
+        "law_ref": "数据安全法第29条；个人信息保护法第51条"
+       },
+       {
+        "id": "ts-mc-07",
+        "name": "服务水平（SLA）量化与超时违约金",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：「及时响应」无量化（实测能源卷5.2.8空白）",
+        "quote": "",
+        "law_ref": "民法典第577、585条"
+       }
+      ],
+      "count": 3
+     },
+     {
+      "segment": "C",
+      "segment_name": "价款与支付（钱怎么付、留不留后手）",
+      "items": [
+       {
+        "id": "ts-mc-08",
+        "name": "付款与履约进度挂钩+质保金",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：签约即付全款履约约束为零（实测 GF-2025-2616 首笔款）",
+        "quote": "",
+        "law_ref": "民法典第511、585条"
+       }
+      ],
+      "count": 1
+     },
+     {
+      "segment": "E",
+      "segment_name": "公平性与权利归属（有没有一边倒、成果归谁）",
+      "items": [
+       {
+        "id": "ts-mc-02",
+        "name": "知识产权成果归属（区分交付成果与乙方预置工具/模型）",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：委托开发成果法定默认归开发方，不写即甲方付费买不来支配权；默认归受托方不写反的触红线（未发现对应条款，未触发红线条件）",
+        "quote": "",
+        "law_ref": "民法典第859、861条"
+       },
+       {
+        "id": "ts-mc-05",
+        "name": "转委托限制与连带责任",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：层层转委托质量与数据安全失控",
+        "quote": "",
+        "law_ref": "民法典第923条；个人信息保护法第21条"
+       }
+      ],
+      "count": 2
+     }
+    ],
+    "total": 7,
+    "redline_count": 0
+   },
+   "observation_degraded": false,
+   "observation_partial_degraded": false,
+   "blind": {
+    "enabled": false,
+    "skipped_reason": null,
+    "state": "not_run",
+    "reason": "disabled",
+    "skipped_messages": [],
+    "candidates": []
+   },
+   "quality": {
+    "available": false,
+    "reason": "disabled",
+    "observations": [],
+    "facts": [
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "住  所  地：",
+      "evidence": {
+       "evidence_id": "ev-ec159584be0a",
+       "document_version": "f23473958ad65455",
+       "quote": "甲方）：                                    \n\n\t住  所  地：",
+       "start": 659,
+       "end": 710,
+       "clause_id": "c01",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "1．保密内容（包括技术信息和经营信息）：",
+      "evidence": {
+       "evidence_id": "ev-b16bcea72dd6",
+       "document_version": "f23473958ad65455",
+       "quote": "甲方：\n\n      1．保密内容（包括技术信息和经营信息）：",
+       "start": 4001,
+       "end": 4032,
+       "clause_id": "c06",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "（盖章）",
+      "evidence": {
+       "evidence_id": "ev-b9fb8d554fcb",
+       "document_version": "f23473958ad65455",
+       "quote": "甲方：                                          （盖章）",
+       "start": 8191,
+       "end": 8240,
+       "clause_id": "c18",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     }
+    ],
+    "pending_questions": [],
+    "disclaimer": "以上为 AI 观察，不构成审查结论、不影响逐条核查结果；每条均需人工确认。",
+    "state": "not_run"
+   },
+   "objections": {
+    "available": false,
+    "reason": "disabled",
+    "objections": [],
+    "disclaimer": "异议只是候选线索，不改变逐条核查结论；是否成立由人工与规则修订决定。",
+    "state": "not_run"
+   },
+   "verify": {
+    "available": true,
+    "reason": null,
+    "questions": [
+     {
+      "id": "vq01",
+      "source": "rule_attention",
+      "source_ref": "subject",
+      "question": "请确认规则项「主体」的摘句与说明是否对得上原文？",
+      "title": "主体",
+      "clause_id": "c01",
+      "quote": "…记机构可推介技术 合同当事人参照使用。      二、本合同书适用于一方当事人（受托方）以技术知识 为另一方（委托方）解决特定技术问题所订立的合同。      三、签…",
+      "evidence": {
+       "evidence_id": "ev-dffd450d4e43",
+       "document_version": "f23473958ad65455",
+       "quote": "记机构可推介技术\n合同当事人参照使用。\n\n   \n二、本合同书适用于一方当事人（受托方）以技术知识\n为另一方（委托方）解决特定技术问题所订立的合同。\n\n   \n三、签",
+       "start": 412,
+       "end": 495,
+       "clause_id": "c01",
+       "verification": "verified",
+       "parse_source": "rules"
+      },
+      "verification": "verified",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "subject",
+      "claim_id": "cl-cdc1c263b27e",
+      "claim_content_hash": "cc-902deebd5dac",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-dffd450d4e43",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     },
+     {
+      "id": "vq02",
+      "source": "rule_attention",
+      "source_ref": "acceptance",
+      "question": "请确认规则项「验收标准与程序」的摘句与说明是否对得上原文？",
+      "title": "验收标准与程序",
+      "clause_id": null,
+      "quote": "",
+      "evidence": {
+       "evidence_id": "",
+       "document_version": "f23473958ad65455",
+       "quote": "",
+       "start": null,
+       "end": null,
+       "clause_id": null,
+       "verification": "missing",
+       "parse_source": "rules"
+      },
+      "verification": "missing",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "acceptance",
+      "claim_id": "",
+      "claim_content_hash": "cc-131dd4349c25",
+      "evidence_refs": [],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "验收标准是否另附涉及另约可能，必须人审",
+      "triage_rule": "acceptance_annex"
+     },
+     {
+      "id": "vq03",
+      "source": "rule_attention",
+      "source_ref": "ip",
+      "question": "请确认规则项「知识产权归属」的摘句与说明是否对得上原文？",
+      "title": "知识产权归属",
+      "clause_id": null,
+      "quote": "",
+      "evidence": {
+       "evidence_id": "",
+       "document_version": "f23473958ad65455",
+       "quote": "",
+       "start": null,
+       "end": null,
+       "clause_id": null,
+       "verification": "missing",
+       "parse_source": "rules"
+      },
+      "verification": "missing",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "ip",
+      "claim_id": "",
+      "claim_content_hash": "cc-4d7a9737167c",
+      "evidence_refs": [],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     },
+     {
+      "id": "vq04",
+      "source": "rule_attention",
+      "source_ref": "confidentiality",
+      "question": "请确认规则项「保密（技术信息与资料）」的摘句与说明是否对得上原文？",
+      "title": "保密（技术信息与资料）",
+      "clause_id": null,
+      "quote": "",
+      "evidence": {
+       "evidence_id": "",
+       "document_version": "f23473958ad65455",
+       "quote": "",
+       "start": null,
+       "end": null,
+       "clause_id": null,
+       "verification": "missing",
+       "parse_source": "rules"
+      },
+      "verification": "missing",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "confidentiality",
+      "claim_id": "",
+      "claim_content_hash": "cc-c0d3a0430a29",
+      "evidence_refs": [],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     },
+     {
+      "id": "vq05",
+      "source": "rule_attention",
+      "source_ref": "governing_law",
+      "question": "请确认规则项「适用法律（按哪国/哪地法律）」的摘句与说明是否对得上原文？",
+      "title": "适用法律（按哪国/哪地法律）",
+      "clause_id": null,
+      "quote": "",
+      "evidence": {
+       "evidence_id": "",
+       "document_version": "f23473958ad65455",
+       "quote": "",
+       "start": null,
+       "end": null,
+       "clause_id": null,
+       "verification": "missing",
+       "parse_source": "rules"
+      },
+      "verification": "missing",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "governing_law",
+      "claim_id": "",
+      "claim_content_hash": "cc-7749c31455ef",
+      "evidence_refs": [],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     }
+    ],
+    "disclaimer": "主动核查只提疑点，不改变清单规则档",
+    "state": "found"
+   }
+  },
+  "scope": "isolated_read_trial"
+ }
+}

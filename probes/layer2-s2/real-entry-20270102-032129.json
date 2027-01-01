@@ -1,0 +1,3078 @@
+{
+ "review_id": "efb52ad09a3e",
+ "fixture": "F:/合同审查Agent/Agent-T/.scratch-laneC/test-corpus/P1.txt",
+ "category": "procurement",
+ "status": "done",
+ "degraded": false,
+ "degrade_reason": null,
+ "tier": "有实质风险",
+ "tier_source": "model",
+ "detail": {
+  "id": "efb52ad09a3e",
+  "filename": "粘贴合同.txt",
+  "category": "procurement",
+  "category_label": "采购合同",
+  "status": "done",
+  "stage": "scoring",
+  "stance": "neutral",
+  "items": [
+   {
+    "id": "subject",
+    "name": "主体",
+    "segment": "A",
+    "note": "条款基本可接受",
+    "quote": "…样例区学堂路99号\r 统一社会信用代码：12990000XY000000AA\r 法定代表人：样例甲　　联系人：样例甲　　电话：099-00000000\r 卖方（乙方）：样…",
+    "hits": [
+     "统一社会信用代码",
+     "法定代表人"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "设备采购合同\r 合同编号：YLXS-CG-2027-001（甲方编号）\r 签订地点：样例市样例区\r 签订时间：2027年1月10日\r 买方（甲方）：样例实验小学\r 住所地：样例市样例区学堂路99号\r 统一社会信用代码：12990000XY000000AA\r 法定代表人：样例甲　　联系人：样例甲　　电话：099-00000000\r 卖方（乙方）：样例办公设备有限公司\r 住所地：样例市样例区工业园兴业路99号\r 统一社会信用代码：91990000MA000000XB\r 法定代表人：样例乙　　委托代理人：样例乙　　电话：099-00000001\r 根据教学需要，甲方需采购一批教室用电脑。…",
+    "quote_hit": "法定代表人",
+    "quote_hit_offset": 129,
+    "evidence_start": 129,
+    "evidence_end": 134,
+    "rule_id": "subject#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c01",
+     "c05",
+     "c12"
+    ],
+    "primary_clause_id": "c01",
+    "evidence": {
+     "evidence_id": "ev-79f85b85ca00",
+     "document_version": "0039083f5cf52da9",
+     "quote": "样例区学堂路99号\r\n统一社会信用代码：12990000XY000000AA\r\n法定代表人：样例甲　　联系人：样例甲　　电话：099-00000000\r\n卖方（乙方）：样",
+     "start": 89,
+     "end": 174,
+     "clause_id": "c01",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-24a18713e131",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-79f85b85ca00",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-1d4b787b1795"
+   },
+   {
+    "id": "subject_matter",
+    "name": "标的",
+    "segment": "B",
+    "note": "条款基本可接受",
+    "quote": "….3 质保期内同一设备经两次维修仍不能正常使用的，甲方有权要求乙方免费更换全新同型号设备，质保期自更换之日起重新计算。\r 5.4 乙方应在第一批设备安装调试完成后十…",
+    "hits": [
+     "技术参数",
+     "型号"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…不可抗力造成的损坏除外）。质保期内乙方提供免费上门维修、更换配件服务，不收取任何费用。\r 5.2 质保期内设备发生故障的，乙方应在接到甲方报修通知后48小时内上门处理；无法当场修复的，乙方应提供同档次备用机供甲方使用，修复后调换收回。\r 5.3 质保期内同一设备经两次维修仍不能正常使用的，甲方有权要求乙方免费更换全新同型号设备，质保期自更换之日起重新计算。\r 5.4 乙方应在第一批设备安装调试完成后十个工作日内对甲方指定教师进行集中操作培训一次，不少于2课时。\r 5.5 质保期届满后，乙方继续提供有偿维修服务的，配件价格不得高于同期市场价。\r 第六条　违约责任\r 6.1 乙方逾期交付的，每逾期一日按逾期交付部分设备价款的0.5%向甲方支…",
+    "quote_hit": "型号",
+    "quote_hit_offset": 161,
+    "evidence_start": 2107,
+    "evidence_end": 2109,
+    "rule_id": "subject_matter#p0",
+    "rule_class": "heuristic",
+    "tag_source": null,
+    "clause_ids": [
+     "c06",
+     "c04",
+     "c12"
+    ],
+    "primary_clause_id": "c06",
+    "evidence": {
+     "evidence_id": "ev-4a98beee0fee",
+     "document_version": "0039083f5cf52da9",
+     "quote": ".3 质保期内同一设备经两次维修仍不能正常使用的，甲方有权要求乙方免费更换全新同型号设备，质保期自更换之日起重新计算。\r\n5.4 乙方应在第一批设备安装调试完成后十",
+     "start": 2067,
+     "end": 2149,
+     "clause_id": "c06",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-c7a800a7ce1a",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-4a98beee0fee",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-55a2cb6f1e1d"
+   },
+   {
+    "id": "payment",
+    "name": "价款与支付",
+    "segment": "C",
+    "note": "付款以经费/拨款到位为前提或拨款延迟免责——付款义务以外部事件为前提（软条件架空形态），规则只报形态在场，判定交模型。",
+    "quote": "…所需时间不构成甲方逾期付款，乙方应予配合并如实提供请款资料。\r 4.6 如遇教育经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担逾期付款的违约责任。\r 第五条　质量保证与售后服务\r 5.1 质保期：自每批设备…",
+    "hits": [
+     "经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "quote_context": "…）支付至该批货款的95%（含预付款抵扣）。\r 4.4 尾款：合同总价的5%，计人民币48,000元，作为质量保证金，于全部设备三年质保期满且无未决质量问题后十五个工作日内无息支付。\r 4.5 甲方各项付款均须经甲方财务部门内部审批流程，审批所需时间不构成甲方逾期付款，乙方应予配合并如实提供请款资料。\r 4.6 如遇教育经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担逾期付款的违约责任。\r 第五条　质量保证与售后服务\r 5.1 质保期：自每批设备验收合格之日起三年，整机质保（人为损坏、擅自拆机及不可抗力造成的损坏除外）。质保期内乙方提供免费上门维修、更换配件服务，不收取任何费用。\r 5.2 质保期内设备发生故障的，乙方应在接到甲方报修通知后48小时内上门处理；无法当场修复的，乙方应…",
+    "quote_hit": "经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担",
+    "quote_hit_offset": 161,
+    "evidence_start": 1852,
+    "evidence_end": 1882,
+    "rule_id": "payment#r4",
+    "rule_class": "hardline",
+    "tag_source": "rule",
+    "clause_ids": [
+     "c05"
+    ],
+    "primary_clause_id": "c05",
+    "evidence": {
+     "evidence_id": "ev-d37bc402830c",
+     "document_version": "0039083f5cf52da9",
+     "quote": "所需时间不构成甲方逾期付款，乙方应予配合并如实提供请款资料。\r\n4.6 如遇教育经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担逾期付款的违约责任。\r\n第五条　质量保证与售后服务\r\n5.1 质保期：自每批设备",
+     "start": 1812,
+     "end": 1922,
+     "clause_id": "c05",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-259e7e7bd8d3",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-d37bc402830c",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-582ec042ee49"
+   },
+   {
+    "id": "term",
+    "name": "期限",
+    "segment": "B",
+    "note": "未在合同中找到相关约定",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "未找到",
+    "rule_id": null,
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-a43690683b5b"
+   },
+   {
+    "id": "breach",
+    "name": "违约责任",
+    "segment": "D",
+    "note": "单方免除乙方违约责任，权利义务严重不对等",
+    "quote": "…策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予…",
+    "hits": [
+     "不承担违约(unprotected)"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "quote_context": "…6.3 乙方交付的设备经有权机构检测为假冒、翻新或以次充好的，甲方有权解除本合同并要求全额退货退款，乙方并应按合同总价的30%向甲方支付违约金；由此引发的学生、家长投诉及舆情处置费用由乙方承担。\r 6.4 甲方因教学计划调整、上级主管单位政策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予合理补偿。\r 第七条　知识产权与软件许可\r 7.1 乙方保证所供设备及预装操作系统、办公软件均为正版合法授权，因软件版权问题引发的纠纷及责任由乙方承担。\r 7.2 设备随附软件的许可使用期限不少于三年（与本合同质保期一致）。甲方有权在教学用…",
+    "quote_hit": "不承担违约",
+    "quote_hit_offset": 161,
+    "evidence_start": 2543,
+    "evidence_end": 2548,
+    "rule_id": "breach#r0",
+    "rule_class": "hardline",
+    "tag_source": "rule",
+    "clause_ids": [
+     "c07"
+    ],
+    "primary_clause_id": "c07",
+    "evidence": {
+     "evidence_id": "ev-dfcfd17b744e",
+     "document_version": "0039083f5cf52da9",
+     "quote": "策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予",
+     "start": 2503,
+     "end": 2588,
+     "clause_id": "c07",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-d20bb21e3109",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-dfcfd17b744e",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-bf45df8bd83e"
+   },
+   {
+    "id": "confidentiality",
+    "name": "保密",
+    "segment": "E",
+    "note": "条款基本可接受",
+    "quote": "…乙方及其工作人员对履约过程中知悉的甲方师生个人信息、校园影像及内部管理资料负有保密义务，未经甲方书面同意不得披露、复制或用于任何商业目的。本条于合同终止后继续有效。…",
+    "hits": [
+     "保密义务",
+     "不得披露"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…备及预装操作系统、办公软件均为正版合法授权，因软件版权问题引发的纠纷及责任由乙方承担。\r 7.2 设备随附软件的许可使用期限不少于三年（与本合同质保期一致）。甲方有权在教学用途内自行决定软件的安装与使用安排。\r 第八条　保密与廉洁\r 8.1 乙方及其工作人员对履约过程中知悉的甲方师生个人信息、校园影像及内部管理资料负有保密义务，未经甲方书面同意不得披露、复制或用于任何商业目的。本条于合同终止后继续有效。\r 8.2 双方承诺在订立和履行本合同过程中不给予、不收受回扣、礼金或其他不正当利益。一方违反的，另一方有权解除合同并追究其责任。\r 8.3 未经甲方书面同意，乙方不得将设备供应义务转包给第三方；经甲方事先同意，乙方可将安装调试劳务委托第三方…",
+    "quote_hit": "保密义务",
+    "quote_hit_offset": 161,
+    "evidence_start": 2781,
+    "evidence_end": 2785,
+    "rule_id": "confidentiality#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c09"
+    ],
+    "primary_clause_id": "c09",
+    "evidence": {
+     "evidence_id": "ev-55a8d702a09e",
+     "document_version": "0039083f5cf52da9",
+     "quote": "乙方及其工作人员对履约过程中知悉的甲方师生个人信息、校园影像及内部管理资料负有保密义务，未经甲方书面同意不得披露、复制或用于任何商业目的。本条于合同终止后继续有效",
+     "start": 2742,
+     "end": 2823,
+     "clause_id": "c09",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-e1feb0578ba9",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-55a8d702a09e",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-bacb8a95dcf1"
+   },
+   {
+    "id": "ip",
+    "name": "知识产权归属",
+    "segment": "E",
+    "note": "条款基本可接受",
+    "quote": "…本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予合理补偿。\r 第七条　知识产权与软件许可\r 7.1 乙方保证所供设备及预装操作系统、办公软件均为正版合法授权，…",
+    "hits": [
+     "知识产权"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…同总价的30%向甲方支付违约金；由此引发的学生、家长投诉及舆情处置费用由乙方承担。\r 6.4 甲方因教学计划调整、上级主管单位政策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予合理补偿。\r 第七条　知识产权与软件许可\r 7.1 乙方保证所供设备及预装操作系统、办公软件均为正版合法授权，因软件版权问题引发的纠纷及责任由乙方承担。\r 7.2 设备随附软件的许可使用期限不少于三年（与本合同质保期一致）。甲方有权在教学用途内自行决定软件的安装与使用安排。\r 第八条　保密与廉洁\r 8.1 乙方及其工作人员对履约过程中知悉的甲方师生…",
+    "quote_hit": "知识产权",
+    "quote_hit_offset": 161,
+    "evidence_start": 2599,
+    "evidence_end": 2603,
+    "rule_id": "ip#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c08"
+    ],
+    "primary_clause_id": "c08",
+    "evidence": {
+     "evidence_id": "ev-30737f67c3d6",
+     "document_version": "0039083f5cf52da9",
+     "quote": "本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予合理补偿。\r\n第七条　知识产权与软件许可\r\n7.1 乙方保证所供设备及预装操作系统、办公软件均为正版合法授权",
+     "start": 2559,
+     "end": 2642,
+     "clause_id": "c08",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-c2c01c760926",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-30737f67c3d6",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-d5ebde619ce3"
+   },
+   {
+    "id": "jurisdiction",
+    "name": "管辖与争议",
+    "segment": "F",
+    "note": "条款基本可接受",
+    "quote": "…引起的争议，双方应友好协商解决；协商不成的，任何一方可向甲方所在地有管辖权的人民法院提起诉讼。\r 第十一条　其他\r 11.1 本合同一式肆份，甲方执叁份，乙方执壹份…",
+    "hits": [
+     "提起诉讼",
+     "法院",
+     "管辖"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…由乙方承担。\r 第九条　不可抗力\r 9.1 因地震、洪水、战争、政府行为等不可抗力导致合同不能履行的，受影响一方应在七日内书面通知对方并提供证明，双方按实际影响协商变更或解除合同，互不承担违约责任。\r 第十条　争议解决\r 10.1 因本合同引起的争议，双方应友好协商解决；协商不成的，任何一方可向甲方所在地有管辖权的人民法院提起诉讼。\r 第十一条　其他\r 11.1 本合同一式肆份，甲方执叁份，乙方执壹份，自双方盖章（并由法定代表人或授权代表签字）之日起生效。\r 11.2 本合同未尽事宜，双方另行签订补充协议，补充协议与本合同具有同等效力。\r 11.3 附件：附件一《设备技术参数表》（双方另行确认后签署）、附件二《分批交付及验收计划表》。附…",
+    "quote_hit": "法院",
+    "quote_hit_offset": 161,
+    "evidence_start": 3119,
+    "evidence_end": 3121,
+    "rule_id": "jurisdiction#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c11"
+    ],
+    "primary_clause_id": "c11",
+    "evidence": {
+     "evidence_id": "ev-dd669163be07",
+     "document_version": "0039083f5cf52da9",
+     "quote": "引起的争议，双方应友好协商解决；协商不成的，任何一方可向甲方所在地有管辖权的人民法院提起诉讼。\r\n第十一条　其他\r\n11.1 本合同一式肆份，甲方执叁份，乙方执壹份",
+     "start": 3079,
+     "end": 3161,
+     "clause_id": "c11",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-1b0800adb2ec",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-dd669163be07",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-1e1e4f24885f"
+   },
+   {
+    "id": "termination",
+    "name": "解除/终止",
+    "segment": "D",
+    "note": "条款基本可接受",
+    "quote": "…履行本合同过程中不给予、不收受回扣、礼金或其他不正当利益。一方违反的，另一方有权解除合同并追究其责任。\r 8.3 未经甲方书面同意，乙方不得将设备供应义务转包给第三方；…",
+    "hits": [
+     "解除合同"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…装与使用安排。\r 第八条　保密与廉洁\r 8.1 乙方及其工作人员对履约过程中知悉的甲方师生个人信息、校园影像及内部管理资料负有保密义务，未经甲方书面同意不得披露、复制或用于任何商业目的。本条于合同终止后继续有效。\r 8.2 双方承诺在订立和履行本合同过程中不给予、不收受回扣、礼金或其他不正当利益。一方违反的，另一方有权解除合同并追究其责任。\r 8.3 未经甲方书面同意，乙方不得将设备供应义务转包给第三方；经甲方事先同意，乙方可将安装调试劳务委托第三方实施，但设备质量与售后责任仍由乙方承担。\r 第九条　不可抗力\r 9.1 因地震、洪水、战争、政府行为等不可抗力导致合同不能履行的，受影响一方应在七日内书面通知对方并提供证明，双方按实际影响协商变…",
+    "quote_hit": "解除合同",
+    "quote_hit_offset": 161,
+    "evidence_start": 2878,
+    "evidence_end": 2882,
+    "rule_id": "termination#p0",
+    "rule_class": "existence",
+    "tag_source": null,
+    "clause_ids": [
+     "c09",
+     "c10"
+    ],
+    "primary_clause_id": "c09",
+    "evidence": {
+     "evidence_id": "ev-f4a9d544144c",
+     "document_version": "0039083f5cf52da9",
+     "quote": "履行本合同过程中不给予、不收受回扣、礼金或其他不正当利益。一方违反的，另一方有权解除合同并追究其责任。\r\n8.3 未经甲方书面同意，乙方不得将设备供应义务转包给第三方",
+     "start": 2838,
+     "end": 2921,
+     "clause_id": "c09",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-910d346a8997",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-f4a9d544144c",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-6e5e708c685c"
+   },
+   {
+    "id": "unfair_terms",
+    "name": "格式条款/明显单方不公平",
+    "segment": "E",
+    "note": "条款基本可接受",
+    "quote": "…2.5 乙方逾期交付的，按本合同第六条承担违约责任。\r 第三条　验收\r 3.1 验收标准：设备为全新原厂正品、未经使用；设备配置符合本合同第一条约定及设备技术参数表（附…",
+    "hits": [
+     "验收标准",
+     "质保期"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "通过",
+    "quote_context": "…9号甲方校区内甲方指定教室。乙方负责免费送货、卸货、搬运上楼、安装调试及包装物回收。\r 2.4 甲方有权根据实际教学安排及教室改造进度，对两批交付数量进行调整（单批调整幅度不超过总量的10%），合同总价按实际交付数量据实结算，单价不变。\r 2.5 乙方逾期交付的，按本合同第六条承担违约责任。\r 第三条　验收\r 3.1 验收标准：设备为全新原厂正品、未经使用；设备配置符合本合同第一条约定及设备技术参数表（附件一）；符合国家有关强制性标准和行业标准。\r 3.2 每批设备安装调试完成后，甲方在十个工作日内组织验收，验收合格的，双方签署分批验收单。验收单是甲方付款的必要凭证之一。\r 3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺…",
+    "quote_hit": "验收标准",
+    "quote_hit_offset": 161,
+    "evidence_start": 1071,
+    "evidence_end": 1075,
+    "rule_id": "unfair_terms#p0",
+    "rule_class": "heuristic",
+    "tag_source": null,
+    "clause_ids": [
+     "c04",
+     "c05",
+     "c06",
+     "c08"
+    ],
+    "primary_clause_id": "c04",
+    "evidence": {
+     "evidence_id": "ev-ef8dee323c99",
+     "document_version": "0039083f5cf52da9",
+     "quote": "2.5 乙方逾期交付的，按本合同第六条承担违约责任。\r\n第三条　验收\r\n3.1 验收标准：设备为全新原厂正品、未经使用；设备配置符合本合同第一条约定及设备技术参数表（附",
+     "start": 1031,
+     "end": 1115,
+     "clause_id": "c04",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-75bdb99e703c",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-ef8dee323c99",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-a8b885efc05c"
+   },
+   {
+    "id": "governing_law",
+    "name": "适用法律",
+    "segment": "F",
+    "note": "全文检索未找到适用法律条款（未写明适用哪国/哪地法律），管辖依据不完整",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "rule_id": null,
+    "rule_class": "existence",
+    "tag_source": "rule",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-88590454d663"
+   },
+   {
+    "id": "signature",
+    "name": "签署与印章",
+    "segment": "G",
+    "note": "仅见盖章栏，未见签字栏或授权代表签署，签署要件不完整",
+    "quote": "…99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r 4.2 预付款：本合同签订…",
+    "hits": [
+     "（盖章）",
+     "加盖公章"
+    ],
+    "category_na": false,
+    "blank_flag": false,
+    "status": "需关注",
+    "quote_context": "…对经安装调试及使用方能发现的隐蔽性能瑕疵，验收合格不免除乙方责任，按第五条质保条款处理。\r 第四条　付款方式与期限\r 4.1 付款方式：银行转账，公对公支付。乙方收款账户：户名“样例办公设备有限公司”，开户行：样例银行样例区兴业支行，账号：99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r 4.2 预付款：本合同签订并经甲方内部审批程序完成后十个工作日内，甲方向乙方支付合同总价的30%，计人民币288,000元。（注：乙方报价文件原约定签约后十日内支付50%预付款，经磋商调整为30%，双方确认无异议。）\r 4.3 分批货款：每批设备验收合格且乙方开具等…",
+    "quote_hit": "加盖公章",
+    "quote_hit_offset": 161,
+    "evidence_start": 1488,
+    "evidence_end": 1492,
+    "rule_id": "signature#r0",
+    "rule_class": "existence",
+    "tag_source": "rule",
+    "clause_ids": [
+     "c05",
+     "c12"
+    ],
+    "primary_clause_id": "c05",
+    "evidence": {
+     "evidence_id": "ev-1e819963ca12",
+     "document_version": "0039083f5cf52da9",
+     "quote": "99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r\n4.2 预付款：本合同签订",
+     "start": 1448,
+     "end": 1532,
+     "clause_id": "c05",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "claim_id": "cl-a4d891d09e78",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-1e819963ca12",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-63563b3eabf8"
+   },
+   {
+    "id": "proc-mc-01",
+    "name": "验收程序与时限（含异议期+\"视为验收合格\"排除）",
+    "status": "红线",
+    "note": "无（原文无对应条款）；缺失危害：一刀切拟制+无隐蔽瑕疵例外=买方异议权被拟制剥夺；格式文本默认拟制且无但书触红线（条件触发成立：正向形态在场且全篇无对象一致的例外/存续安排，升红线待人工确认）；【若你是甲方】【若你是乙方】该失衡对双方影响请对照条款原文裁决",
+    "quote": "3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任。",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "B",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第620-621条",
+    "evidence_start": 1202,
+    "evidence_end": 1267,
+    "quote_context": "…，按本合同第六条承担违约责任。\r 第三条　验收\r 3.1 验收标准：设备为全新原厂正品、未经使用；设备配置符合本合同第一条约定及设备技术参数表（附件一）；符合国家有关强制性标准和行业标准。\r 3.2 每批设备安装调试完成后，甲方在十个工作日内组织验收，验收合格的，双方签署分批验收单。验收单是甲方付款的必要凭证之一。\r 3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任。\r 3.4 验收不合格的，甲方有权要求乙方在七日内免费修复、更换或补足，相关费用由乙方承担，验收期限相应顺延。\r 3.5 对经安装调试及使用方能发现的隐蔽性能瑕疵，验收合格不免除乙方责任，按第五条质保条款处理。\r 第四条　付款方式与期限\r 4.1 付款方式：银行转账，公对公支付。乙方收款账户：户名“样例办公设备有限公司…",
+    "quote_hit": "3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任。",
+    "quote_hit_offset": 161,
+    "evidence": {
+     "evidence_id": "ev-9e1c2043db0c",
+     "document_version": "0039083f5cf52da9",
+     "quote": "3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任",
+     "start": 1202,
+     "end": 1266,
+     "clause_id": "c04",
+     "verification": "verified",
+     "parse_source": "rules"
+    },
+    "clause_ids": [
+     "c04"
+    ],
+    "primary_clause_id": "c04",
+    "claim_id": "cl-0393eb67b50f",
+    "evidence_refs": [
+     {
+      "evidence_id": "ev-9e1c2043db0c",
+      "relation": "primary"
+     }
+    ],
+    "claim_content_hash": "cc-ff97ae4f25ff"
+   },
+   {
+    "id": "proc-mc-02",
+    "name": "付款与验收挂钩（先验收后付款）",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：质量争议时买方无暂停付款依据",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "C",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第626-628条",
+    "score_weight": "none",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-77a4989bc0a3"
+   },
+   {
+    "id": "proc-mc-03",
+    "name": "质保金留存（比例+返还时限+逾期责任）",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：质保期问题无可扣划担保，只写\"质保金\"无比例与返还时限同属空转",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "C",
+    "tag_source": "missing_clause",
+    "law_ref": "《保障中小企业款项支付条例》第9-11条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-362dd86c9ad5"
+   },
+   {
+    "id": "proc-mc-05",
+    "name": "知识产权归属与授权范围（含软件许可期限）",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：定制成果归属不明、授权到期停用",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "E",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第847、861条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-351ec50d558f"
+   },
+   {
+    "id": "proc-mc-06",
+    "name": "履约担保对等",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：单向担保+垫资无对价保障",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "E",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第527-528条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-334615926e90"
+   },
+   {
+    "id": "proc-mc-08",
+    "name": "违约金上限与双向对等",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：违约责任单向化、单边无上限（实测：食材采购第十四条全单向）；一方零责任结构建议升红线（未发现对应条款，未触发红线条件）",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "D",
+    "tag_source": "missing_clause",
+    "law_ref": "民法典第585条",
+    "score_weight": "0.4",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-2d6c615d088e"
+   },
+   {
+    "id": "proc-mc-09",
+    "name": "转包分包限制与责任传导",
+    "status": "未找到",
+    "note": "无（原文无对应条款）；缺失危害：质量责任链条断裂",
+    "quote": "",
+    "hits": [],
+    "category_na": false,
+    "blank_flag": false,
+    "rule_id": null,
+    "rule_class": "existence",
+    "segment": "E",
+    "tag_source": "missing_clause",
+    "law_ref": "政府采购法第48条；建筑法第28-29条",
+    "score_weight": "none",
+    "clause_ids": [],
+    "primary_clause_id": "",
+    "evidence": {
+     "evidence_id": "",
+     "document_version": "0039083f5cf52da9",
+     "quote": "",
+     "start": null,
+     "end": null,
+     "clause_id": null,
+     "verification": "missing",
+     "parse_source": "rules"
+    },
+    "claim_id": "",
+    "evidence_refs": [],
+    "claim_content_hash": "cc-77f8b63e2a01"
+   }
+  ],
+  "scorecard": {
+   "available": true,
+   "reason": null,
+   "total": 65,
+   "tier": {
+    "label": "有实质风险",
+    "hint": "核心条款有硬伤，先改完再谈签的事"
+   },
+   "summary": "期限与适用法律缺约定，付款条件偏软、违约责任单向，签署要件待补齐。",
+   "segments": [
+    {
+     "key": "A",
+     "name": "主体资格（谁跟谁签、有没有权签）",
+     "weight": 12,
+     "score": 12,
+     "comment": "买卖双方名称、统一社会信用代码、住所与法定代表人均已载明，签约主体明确。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": []
+    },
+    {
+     "key": "B",
+     "name": "核心内容（买什么、啥时候完成）",
+     "weight": 24,
+     "score": 10,
+     "comment": "【应补充要求】设备名称、数量、单价与两批交付时点清晰，但合同期限与技术服务期限均未约定（term 未找到），约定不完整。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "term"
+     ]
+    },
+    {
+     "key": "C",
+     "name": "价款与支付（钱怎么付、留不留后手）",
+     "weight": 14,
+     "score": 8,
+     "comment": "付款以甲方内部审批与教育经费拨付为前提，逾期付款实质上被免除责任；预付款30%属先付后验，质量保证金仅为5%。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "payment"
+     ]
+    },
+    {
+     "key": "D",
+     "name": "违约与退出（违约怎么赔、怎么收场）",
+     "weight": 16,
+     "score": 10,
+     "comment": "乙方逾期交付、以次充好的责任明确，但甲方逾期付款仅“协商解决”，且可因政策原因提前通知解除并互不担责，违约责任单向配置。",
+     "na": false,
+     "bias_direction": "pro_a",
+     "bias_impact_a": "甲方付款违约近乎无责，还可因政策原因解除而免责，风险可控。",
+     "bias_impact_b": "乙方对甲方逾期付款缺乏救济手段，备货与回款风险主要由自己承担。",
+     "named_items": [
+      "breach"
+     ]
+    },
+    {
+     "key": "E",
+     "name": "公平性与权利归属（有没有一边倒、东西归谁）",
+     "weight": 14,
+     "score": 13,
+     "comment": "【应补充要求】知识产权与软件授权约定明确，公平性条款未见明显失衡；但保密义务仅约束乙方，保密信息范围与存续期限未具体界定。",
+     "na": false,
+     "bias_direction": "pro_a",
+     "bias_impact_a": "保密与廉洁承诺主要落在乙方，甲方一侧约束相对较少。",
+     "bias_impact_b": "乙方承担单向保密义务且转包受限，履约约束集中在自己一方。",
+     "named_items": []
+    },
+    {
+     "key": "F",
+     "name": "争议与法律适用（吵起来找谁管、按哪国法）",
+     "weight": 10,
+     "score": 6,
+     "comment": "约定向甲方所在地有管辖权的人民法院起诉，管辖明确，但全文未约定适用法律，争议解决依据不完整。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "governing_law"
+     ]
+    },
+    {
+     "key": "G",
+     "name": "程序与形式（章齐不齐、要件全不全）",
+     "weight": 10,
+     "score": 6,
+     "comment": "规则提示签署要件不完整（仅见盖章栏，未见签字栏或授权代表签署），且附件一《设备技术参数表》尚待双方另行确认签署。",
+     "na": false,
+     "bias_direction": "neutral",
+     "bias_impact_a": "",
+     "bias_impact_b": "",
+     "named_items": [
+      "signature"
+     ]
+    }
+   ],
+   "caps_applied": [],
+   "disclaimer": "以上都是机器给的参考意见，签之前建议找懂行的人再看一眼。",
+   "advisory_only": true
+  },
+  "text_preview": "设备采购合同\r\n合同编号：YLXS-CG-2027-001（甲方编号）\r\n签订地点：样例市样例区\r\n签订时间：2027年1月10日\r\n买方（甲方）：样例实验小学\r\n住所地：样例市样例区学堂路99号\r\n统一社会信用代码：12990000XY000000AA\r\n法定代表人：样例甲　　联系人：样例甲　　电话：099-00000000\r\n卖方（乙方）：样例办公设备有限公司\r\n住所地：样例市样例区工业园兴业路99号\r\n统一社会信用代码：91990000MA000000XB\r\n法定代表人：样例乙　　委托代理人：样例乙　　电话：099-00000001\r\n根据教学需要，甲方需采购一批教室用电脑。甲方按教育系统采购惯例组织了简易比选（共三家供应商参选并密封报价），乙方综合得分排名第一、报价居中，经甲方采购工作小组集体讨论确定为成交供应商。根据《中华人民共和国民法典》及有关规定，甲乙双方本着平等自愿、诚实信用的原则，就本次采购事宜协商一致，订立本合同共同遵守。\r\n第一条　标的、数量与价款\r\n1.1 设备名称：样例牌 YL-4800 型教室用电脑（台式整机）。每台含：主机一台（CPU 8核、内存16GB、",
+  "rule_provenance": {
+   "source": "database_test",
+   "category": "procurement",
+   "content_sha256": "5c2fd753e88d50732a5e60c7aeb54bed028d98d79bd894f68f577ac119867e5f",
+   "version_id": "2920918a6ae948a5a9d599b07cc13e3c",
+   "generation": 1
+  },
+  "completion": "fully_complete",
+  "user_requirements": "技术服务期限、验收标准与保密范围是否约定完整？",
+  "user_requirements_carryover": null,
+  "fact_inventory": {
+   "category": "procurement",
+   "category_label": "采购合同",
+   "entries": [
+    {
+     "id": "subject",
+     "name": "主体",
+     "segment": "A",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 129,
+       "span_end": 134,
+       "quote": "…样例区学堂路99号\r 统一社会信用代码：12990000XY000000AA\r 法定代表人：样例甲　　联系人：样例甲　　电话：099-00000000\r 卖方（乙方）：样…",
+       "locator": "第8行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "subject#p0",
+       "primary": true
+      },
+      {
+       "fact_type": "superseded_hit",
+       "present": true,
+       "span_start": 30,
+       "span_end": 32,
+       "quote": "设备采购合同\r 合同编号：YLXS-CG-2027-001（甲方编号）\r 签订地点：样例市样例区\r 签订时间：2027年1月10日\r 买方（甲方…",
+       "locator": "第2行（风险形态在场，但补全信息全文命中，完备型兜底转由 pass 定档）",
+       "source": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "subject#r0",
+       "superseded": true
+      }
+     ]
+    },
+    {
+     "id": "subject_matter",
+     "name": "标的",
+     "segment": "B",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 2107,
+       "span_end": 2109,
+       "quote": "….3 质保期内同一设备经两次维修仍不能正常使用的，甲方有权要求乙方免费更换全新同型号设备，质保期自更换之日起重新计算。\r 5.4 乙方应在第一批设备安装调试完成后十…",
+       "locator": "第42行",
+       "source": "pass_rules",
+       "rule_class": "heuristic",
+       "rule_id": "subject_matter#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "payment",
+     "name": "价款与支付",
+     "segment": "C",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 1852,
+       "span_end": 1882,
+       "quote": "…所需时间不构成甲方逾期付款，乙方应予配合并如实提供请款资料。\r 4.6 如遇教育经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担逾期付款的违约责任。\r 第五条　质量保证与售后服务\r 5.1 质保期：自每批设备…",
+       "locator": "第38行",
+       "source": "need_attention",
+       "rule_class": "hardline",
+       "rule_id": "payment#r4",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "term",
+     "name": "期限",
+     "segment": "B",
+     "kind": "regular",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "breach",
+     "name": "违约责任",
+     "segment": "D",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 2543,
+       "span_end": 2548,
+       "quote": "…策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予…",
+       "locator": "第49行",
+       "source": "need_attention",
+       "rule_class": "hardline",
+       "rule_id": "breach#r0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "confidentiality",
+     "name": "保密",
+     "segment": "E",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 2781,
+       "span_end": 2785,
+       "quote": "…乙方及其工作人员对履约过程中知悉的甲方师生个人信息、校园影像及内部管理资料负有保密义务，未经甲方书面同意不得披露、复制或用于任何商业目的。本条于合同终止后继续有效。…",
+       "locator": "第54行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "confidentiality#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "ip",
+     "name": "知识产权归属",
+     "segment": "E",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 2599,
+       "span_end": 2603,
+       "quote": "…本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予合理补偿。\r 第七条　知识产权与软件许可\r 7.1 乙方保证所供设备及预装操作系统、办公软件均为正版合法授权，…",
+       "locator": "第50行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "ip#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "jurisdiction",
+     "name": "管辖与争议",
+     "segment": "F",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 3119,
+       "span_end": 3121,
+       "quote": "…引起的争议，双方应友好协商解决；协商不成的，任何一方可向甲方所在地有管辖权的人民法院提起诉讼。\r 第十一条　其他\r 11.1 本合同一式肆份，甲方执叁份，乙方执壹份…",
+       "locator": "第60行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "jurisdiction#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "termination",
+     "name": "解除/终止",
+     "segment": "D",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 2878,
+       "span_end": 2882,
+       "quote": "…履行本合同过程中不给予、不收受回扣、礼金或其他不正当利益。一方违反的，另一方有权解除合同并追究其责任。\r 8.3 未经甲方书面同意，乙方不得将设备供应义务转包给第三方；…",
+       "locator": "第55行",
+       "source": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "termination#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "unfair_terms",
+     "name": "格式条款/明显单方不公平",
+     "segment": "E",
+     "kind": "regular",
+     "engine_status": "通过",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 1071,
+       "span_end": 1075,
+       "quote": "…2.5 乙方逾期交付的，按本合同第六条承担违约责任。\r 第三条　验收\r 3.1 验收标准：设备为全新原厂正品、未经使用；设备配置符合本合同第一条约定及设备技术参数表（附…",
+       "locator": "第27行",
+       "source": "pass_rules",
+       "rule_class": "heuristic",
+       "rule_id": "unfair_terms#p0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "governing_law",
+     "name": "适用法律",
+     "segment": "F",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "signature",
+     "name": "签署与印章",
+     "segment": "G",
+     "kind": "regular",
+     "engine_status": "需关注",
+     "facts": [
+      {
+       "fact_type": "hit",
+       "present": true,
+       "span_start": 1488,
+       "span_end": 1492,
+       "quote": "…99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r 4.2 预付款：本合同签订…",
+       "locator": "第33行",
+       "source": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "signature#r0",
+       "primary": true
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-01",
+     "name": "验收程序与时限（含异议期+\"视为验收合格\"排除）",
+     "segment": "B",
+     "kind": "missing_clause",
+     "engine_status": "红线",
+     "facts": [
+      {
+       "fact_type": "condition_hit",
+       "present": true,
+       "span_start": 1202,
+       "span_end": 1267,
+       "quote": "3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任。",
+       "locator": "第29行",
+       "source": "mc_condition",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-02",
+     "name": "付款与验收挂钩（先验收后付款）",
+     "segment": "C",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-03",
+     "name": "质保金留存（比例+返还时限+逾期责任）",
+     "segment": "C",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-05",
+     "name": "知识产权归属与授权范围（含软件许可期限）",
+     "segment": "E",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-06",
+     "name": "履约担保对等",
+     "segment": "E",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-08",
+     "name": "违约金上限与双向对等",
+     "segment": "D",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-09",
+     "name": "转包分包限制与责任传导",
+     "segment": "E",
+     "kind": "missing_clause",
+     "engine_status": "未找到",
+     "facts": [
+      {
+       "fact_type": "absent",
+       "present": false,
+       "span_start": null,
+       "span_end": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "source": "fulltext_search",
+       "rule_class": "existence"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-04",
+     "name": "发票开具义务（类型/税率/时点）",
+     "segment": "C",
+     "kind": "missing_clause",
+     "engine_status": null,
+     "facts": [
+      {
+       "fact_type": "keyword_hit",
+       "present": true,
+       "span_start": 1653,
+       "span_end": 1660,
+       "quote": "增值税专用发票",
+       "locator": "第35行（词表命中「增值税专用发票」，仅为字面检索结果，义务是否成立待模型判定）",
+       "source": "mc_keyword",
+       "rule_class": "existence",
+       "keyword": "增值税专用发票",
+       "note": "present 指词形在场（字面检索），非义务成立判定"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-07",
+     "name": "不可抗力与政策/预算调整",
+     "segment": "D",
+     "kind": "missing_clause",
+     "engine_status": null,
+     "facts": [
+      {
+       "fact_type": "keyword_hit",
+       "present": true,
+       "span_start": 1947,
+       "span_end": 1951,
+       "quote": "不可抗力",
+       "locator": "第40行（词表命中「不可抗力」，仅为字面检索结果，义务是否成立待模型判定）",
+       "source": "mc_keyword",
+       "rule_class": "existence",
+       "keyword": "不可抗力",
+       "note": "present 指词形在场（字面检索），非义务成立判定"
+      }
+     ]
+    },
+    {
+     "id": "proc-mc-10",
+     "name": "通知送达与收款账户变更防错",
+     "segment": "G",
+     "kind": "missing_clause",
+     "engine_status": null,
+     "facts": [
+      {
+       "fact_type": "keyword_hit",
+       "present": true,
+       "span_start": 2523,
+       "span_end": 2527,
+       "quote": "书面通知",
+       "locator": "第49行（词表命中「书面通知」，仅为字面检索结果，义务是否成立待模型判定）",
+       "source": "mc_keyword",
+       "rule_class": "existence",
+       "keyword": "书面通知",
+       "note": "present 指词形在场（字面检索），非义务成立判定"
+      }
+     ]
+    }
+   ],
+   "counts": {
+    "total": 22,
+    "present": 14,
+    "absent": 8,
+    "exempted": 0
+   }
+  },
+  "model_judgment": {
+   "run_meta": {
+    "run_id": "7031886eb2cc474e9250f86b0ad7c85d",
+    "batch_id": "2799b3c3e2dc485d8eeee6d741fcf819",
+    "model": "deepseek-v4-flash",
+    "prompt_version": "sha-8f6786006656",
+    "rule_version_hash": "5c2fd753e88d",
+    "stance": "neutral",
+    "schema_version": "0.16",
+    "review_id": "efb52ad09a3e"
+   },
+   "items": [
+    {
+     "item_id": "subject",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        129,
+        134
+       ],
+       "quote": "…样例区学堂路99号\r 统一社会信用代码：12990000XY000000AA\r 法定代表人：样例甲　　联系人：样例甲　　电话：099-00000000\r 卖方（乙方）：样…",
+       "locator": "第8行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "subject#p0",
+       "primary": true
+      },
+      {
+       "kind": "superseded_hit",
+       "span": [
+        30,
+        32
+       ],
+       "quote": "设备采购合同\r 合同编号：YLXS-CG-2027-001（甲方编号）\r 签订地点：样例市样例区\r 签订时间：2027年1月10日\r 买方（甲方…",
+       "locator": "第2行（风险形态在场，但补全信息全文命中，完备型兜底转由 pass 定档）",
+       "note": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "subject#r0",
+       "primary": false
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "双方名称、住所、统一社会信用代码、法定代表人均载明，乙方另有委托代理人，主体信息完整。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      129,
+      134
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "subject_matter",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        2107,
+        2109
+       ],
+       "quote": "….3 质保期内同一设备经两次维修仍不能正常使用的，甲方有权要求乙方免费更换全新同型号设备，质保期自更换之日起重新计算。\r 5.4 乙方应在第一批设备安装调试完成后十…",
+       "locator": "第42行",
+       "note": "pass_rules",
+       "rule_class": "heuristic",
+       "rule_id": "subject_matter#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "设备名称、配置、数量200台、单价及总价明确，验收标准引附件一技术参数表，标的可验收。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2107,
+      2109
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "payment",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        1852,
+        1882
+       ],
+       "quote": "…所需时间不构成甲方逾期付款，乙方应予配合并如实提供请款资料。\r 4.6 如遇教育经费拨付政策调整导致付款延迟的，双方另行协商解决，甲方不承担逾期付款的违约责任。\r 第五条　质量保证与售后服务\r 5.1 质保期：自每批设备…",
+       "locator": "第38行",
+       "note": "need_attention",
+       "rule_class": "hardline",
+       "rule_id": "payment#r4",
+       "primary": true
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "4.5内部审批时间不计逾期、4.6经费拨付延迟免责，付款义务被软条件架空；尾款以“无未决质量问题”为条件且无息。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": true,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      1852,
+      1882
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "term",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "规则未检出；但合同2.1、2.2已写明两批交付期限（2027年2月20日、4月15日），属等价写法，不判缺失。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "breach",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        2543,
+        2548
+       ],
+       "quote": "…策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予…",
+       "locator": "第49行",
+       "note": "need_attention",
+       "rule_class": "hardline",
+       "rule_id": "breach#r0",
+       "primary": true
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "6.4甲方因教学计划/政策原因解约互不承担违约责任，单方免除自身责任；6.2甲方逾期付款仅“协商解决”，无违约金，责任不对等。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": true,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2543,
+      2548
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "confidentiality",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        2781,
+        2785
+       ],
+       "quote": "…乙方及其工作人员对履约过程中知悉的甲方师生个人信息、校园影像及内部管理资料负有保密义务，未经甲方书面同意不得披露、复制或用于任何商业目的。本条于合同终止后继续有效。…",
+       "locator": "第54行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "confidentiality#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "8.1约定乙方对师生个人信息、校园影像及内部管理资料保密，终止后继续有效；范围与期限明确。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2781,
+      2785
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "ip",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        2599,
+        2603
+       ],
+       "quote": "…本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予合理补偿。\r 第七条　知识产权与软件许可\r 7.1 乙方保证所供设备及预装操作系统、办公软件均为正版合法授权，…",
+       "locator": "第50行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "ip#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "7.1正版授权保证及版权责任由乙方承担，7.2软件许可期限不少于三年，归属与许可范围已约定。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2599,
+      2603
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "jurisdiction",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        3119,
+        3121
+       ],
+       "quote": "…引起的争议，双方应友好协商解决；协商不成的，任何一方可向甲方所在地有管辖权的人民法院提起诉讼。\r 第十一条　其他\r 11.1 本合同一式肆份，甲方执叁份，乙方执壹份…",
+       "locator": "第60行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "jurisdiction#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "10.1约定协商不成向甲方所在地有管辖权的人民法院起诉，管辖明确。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      3119,
+      3121
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "termination",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        2878,
+        2882
+       ],
+       "quote": "…履行本合同过程中不给予、不收受回扣、礼金或其他不正当利益。一方违反的，另一方有权解除合同并追究其责任。\r 8.3 未经甲方书面同意，乙方不得将设备供应义务转包给第三方；…",
+       "locator": "第55行",
+       "note": "pass_rules",
+       "rule_class": "existence",
+       "rule_id": "termination#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "6.1逾期超三十日、6.3假冒翻新、6.4甲方政策调整、8.2廉洁违约均设解除权，解除条件已约定。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2878,
+      2882
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "unfair_terms",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        1071,
+        1075
+       ],
+       "quote": "…2.5 乙方逾期交付的，按本合同第六条承担违约责任。\r 第三条　验收\r 3.1 验收标准：设备为全新原厂正品、未经使用；设备配置符合本合同第一条约定及设备技术参数表（附…",
+       "locator": "第27行",
+       "note": "pass_rules",
+       "rule_class": "heuristic",
+       "rule_id": "unfair_terms#p0",
+       "primary": true
+      }
+     ],
+     "rule_status": "通过",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "3.3验收顺延期间不得主张付款、4.5审批不计逾期、4.6拨款免责、6.2甲方逾期付款无责、6.4单方免责，成组累积失衡。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      1071,
+      1075
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "governing_law",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "全文未明确约定适用法律；仅前言提及《民法典》，属法定默认兜底，不构成明确约定。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "signature",
+     "facts": [
+      {
+       "kind": "hit",
+       "span": [
+        1488,
+        1492
+       ],
+       "quote": "…99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r 4.2 预付款：本合同签订…",
+       "locator": "第33行",
+       "note": "need_attention",
+       "rule_class": "existence",
+       "rule_id": "signature#r0",
+       "primary": true
+      }
+     ],
+     "rule_status": "需关注",
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "11.1约定盖章并由法定代表人或授权代表签字生效，签署栏双方签字盖章齐备，签署要件完整。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": true,
+     "quote_mismatch": null,
+     "evidence_span": [
+      1488,
+      1492
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-01",
+     "facts": [
+      {
+       "kind": "condition_hit",
+       "span": [
+        1202,
+        1267
+       ],
+       "quote": "3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任。",
+       "locator": "第29行",
+       "note": "mc_condition",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "红线",
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "3.3约定甲方逾期组织验收顺延且顺延期间不视为验收合格、乙方不得主张付款，验收时限被无限顺延，单方失衡。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      1202,
+      1267
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-02",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "规则未检出；但3.2验收单为付款必要凭证、4.3验收合格并开票后付款，已写明先验收后付款，属等价写法。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-03",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "规则未检出；4.4约定5%质量保证金于三年质保期满且无未决质量问题后十五个工作日内无息支付，比例与返还时限已写明。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-05",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "规则未检出；7.1、7.2已约定正版授权保证、版权责任由乙方承担及软件许可期限不少于三年，属等价写法。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-06",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "全文未约定履约担保或保证金，双方均无担保安排，亦无对等担保条款。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-08",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "规则未检出；6.1乙方违约金有10%上限，但6.2甲方逾期付款无违约金，双向对等未约定。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-09",
+     "facts": [
+      {
+       "kind": "absent",
+       "span": null,
+       "quote": "",
+       "locator": "配置词表未检出",
+       "note": "fulltext_search",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": "未找到",
+     "rule_status_mapped": null,
+     "model_status": "未找到",
+     "model_reason": "规则未检出；8.3已约定未经甲方书面同意不得转包，经同意委托安装劳务的，质量与售后责任仍由乙方承担，属等价写法。",
+     "consistent": true,
+     "consistent_mapped": true,
+     "pending_user_confirm": false,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": null,
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-04",
+     "facts": [
+      {
+       "kind": "keyword_hit",
+       "span": [
+        1653,
+        1660
+       ],
+       "quote": "增值税专用发票",
+       "locator": "第35行（词表命中「增值税专用发票」，仅为字面检索结果，义务是否成立待模型判定）",
+       "note": "mc_keyword",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": null,
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "4.3约定乙方开具等额增值税专用发票后付款，1.4载明税率13%，发票类型、税率与开具时点均已明确。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      1653,
+      1660
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-07",
+     "facts": [
+      {
+       "kind": "keyword_hit",
+       "span": [
+        1947,
+        1951
+       ],
+       "quote": "不可抗力",
+       "locator": "第40行（词表命中「不可抗力」，仅为字面检索结果，义务是否成立待模型判定）",
+       "note": "mc_keyword",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": null,
+     "rule_status_mapped": null,
+     "model_status": "需关注",
+     "model_reason": "9.1不可抗力条款在场；但4.6将经费拨付政策调整作为付款延迟免责事由，政策/预算调整风险单方转由乙方承担。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      1947,
+      1951
+     ],
+     "user_req_tagged": false
+    },
+    {
+     "item_id": "proc-mc-10",
+     "facts": [
+      {
+       "kind": "keyword_hit",
+       "span": [
+        2523,
+        2527
+       ],
+       "quote": "书面通知",
+       "locator": "第49行（词表命中「书面通知」，仅为字面检索结果，义务是否成立待模型判定）",
+       "note": "mc_keyword",
+       "rule_class": "existence",
+       "rule_id": null,
+       "primary": false
+      }
+     ],
+     "rule_status": null,
+     "rule_status_mapped": null,
+     "model_status": "通过",
+     "model_reason": "4.1约定账户变更须法定代表人书面确认并加盖公章通知，否则按原账户付款视为已履行，防错机制完整。",
+     "consistent": false,
+     "consistent_mapped": false,
+     "pending_user_confirm": true,
+     "user_decision": null,
+     "hardline_hit": false,
+     "hardline_dispute": null,
+     "upgrade_evidence": null,
+     "dispute_incomplete": null,
+     "upgrade_evidence_missing": null,
+     "quote_mismatch": null,
+     "evidence_span": [
+      2523,
+      2527
+     ],
+     "user_req_tagged": false
+    }
+   ],
+   "extra_findings": [
+    {
+     "quote": "甲方逾期付款的，双方本着长期合作精神协商解决。",
+     "span": [
+      2400,
+      2424
+     ],
+     "reason": "甲方逾期付款无违约金、无催告后救济，与乙方逾期交付0.5%/日违约金明显不对等，甲方付款义务缺乏约束。",
+     "severity_hint": "需关注",
+     "quote_mismatch": true
+    },
+    {
+     "quote": "附件一《设备技术参数表》（双方另行确认后签署）",
+     "span": [
+      3220,
+      3242
+     ],
+     "reason": "验收标准所依赖的技术参数表尚未签署，附件未定稿即签约，验收依据存在空白。",
+     "severity_hint": "需关注",
+     "quote_mismatch": true
+    }
+   ],
+   "user_requirements_conclusion": {
+    "requirements_text": "技术服务期限、验收标准与保密范围是否约定完整？",
+    "answer_given": true,
+    "unanswered_note": null,
+    "conclusions": [
+     {
+      "text": "技术服务期限已约定：质保三年、48小时上门、两次维修仍故障免费更换、培训不少于2课时，但附件一技术参数表尚未签署，验收标准依据未定稿。",
+      "tag": "应补充要求",
+      "source_item_ids": [
+       "subject_matter",
+       "proc-mc-01"
+      ]
+     },
+     {
+      "text": "保密范围已约定：师生个人信息、校园影像及内部管理资料，终止后继续有效，范围与期限完整。",
+      "tag": "应补充要求",
+      "source_item_ids": [
+       "confidentiality"
+      ]
+     }
+    ]
+   },
+   "segments": {
+    "A": {
+     "score": 11,
+     "comment": "双方主体信息、法定代表人及代理人齐备，主体清晰。"
+    },
+    "B": {
+     "score": 18,
+     "comment": "标的、数量、交付期限明确，但验收顺延条款使验收时限可被无限延长。"
+    },
+    "C": {
+     "score": 8,
+     "comment": "付款节奏与质保金已写明，但内部审批不计逾期、经费拨付免责架空付款到期日。"
+    },
+    "D": {
+     "score": 9,
+     "comment": "乙方违约责任明确，甲方逾期付款无责、单方解约免责，责任严重不对等。"
+    },
+    "E": {
+     "score": 10,
+     "comment": "保密、知产、转包限制已约定，但验收顺延、付款免责等成组累积失衡。"
+    },
+    "F": {
+     "score": 8,
+     "comment": "管辖法院明确，适用法律未明确约定。"
+    },
+    "G": {
+     "score": 9,
+     "comment": "签署栏签字盖章齐备，生效要件完整；附件一尚未签署。"
+    }
+   },
+   "total": 73,
+   "reference_score": 68,
+   "tier": "有实质风险",
+   "overall_reason": "合同主体、标的、交付期限、保密与管辖约定较完整，但存在硬红线存疑：payment项4.5内部审批不计逾期、4.6经费拨付延迟免责使付款义务被软条件架空；breach项6.4甲方因教学计划/政策原因解约互不承担违约责任，单方免除自身责任，且6.2甲方逾期付款仅协商解决无违约金。叠加3.3验收顺延期间不得主张付款，权利义务成组累积失衡，建议修改付款到期日与违约责任对等条款后再签。",
+   "tier_source": "model",
+   "degraded": false,
+   "degrade_reason": null,
+   "counters": {
+    "schema_rejected_retry": 0,
+    "tier_score_mismatch_blocked": 0,
+    "retier_blocked_rescored": 0,
+    "hardline_disputed": 0,
+    "hardline_dispute_uncategorized": 0,
+    "rule_attention_upgraded": 0,
+    "upgrade_evidence_missing": 1,
+    "hardline_dispute_incomplete": 0,
+    "hardline_na_by_model": 0,
+    "quote_mismatch_unresolved": 2,
+    "cap_semantics_violation_clean": 0,
+    "cap_semantics_violation_core": 0,
+    "quote_mismatch_rejected": 2,
+    "blank_segment_full_score_violation": 0
+   }
+  },
+  "user_requirements_conclusions": [
+   {
+    "name": "核心内容（买什么、啥时候完成）",
+    "comment": "【应补充要求】设备名称、数量、单价与两批交付时点清晰，但合同期限与技术服务期限均未约定（term 未找到），约定不完整。"
+   },
+   {
+    "name": "公平性与权利归属（有没有一边倒、东西归谁）",
+    "comment": "【应补充要求】知识产权与软件授权约定明确，公平性条款未见明显失衡；但保密义务仅约束乙方，保密信息范围与存续期限未具体界定。"
+   }
+  ],
+  "remediations": null,
+  "remediation_states": {},
+  "precheck": {
+   "performed": false,
+   "suggestion_performed": false,
+   "suspect": false,
+   "skip_reason": "disabled",
+   "summary": "",
+   "original_category": "procurement",
+   "original_stance": "neutral",
+   "selected_category": "procurement",
+   "selected_stance": "neutral"
+  },
+  "stance_label": null,
+  "stance_declaration": null,
+  "archived": false,
+  "clause_index": {
+   "strategy": "numbered",
+   "count": 12,
+   "clauses": [
+    {
+     "heading": "设备采购合同\r\n合同编号：YLXS-CG…",
+     "start": 0,
+     "end": 429,
+     "id": "c01",
+     "chars": 429
+    },
+    {
+     "heading": "第一条　标的、数量与价款",
+     "start": 429,
+     "end": 733,
+     "id": "c02",
+     "chars": 304
+    },
+    {
+     "heading": "第二条　交付",
+     "start": 733,
+     "end": 1059,
+     "id": "c03",
+     "chars": 326
+    },
+    {
+     "heading": "第三条　验收",
+     "start": 1059,
+     "end": 1374,
+     "id": "c04",
+     "chars": 315
+    },
+    {
+     "heading": "第四条　付款方式与期限",
+     "start": 1374,
+     "end": 1894,
+     "id": "c05",
+     "chars": 520
+    },
+    {
+     "heading": "第五条　质量保证与售后服务",
+     "start": 1894,
+     "end": 2222,
+     "id": "c06",
+     "chars": 328
+    },
+    {
+     "heading": "第六条　违约责任",
+     "start": 2222,
+     "end": 2595,
+     "id": "c07",
+     "chars": 373
+    },
+    {
+     "heading": "第七条　知识产权与软件许可",
+     "start": 2595,
+     "end": 2727,
+     "id": "c08",
+     "chars": 132
+    },
+    {
+     "heading": "第八条　保密与廉洁",
+     "start": 2727,
+     "end": 2967,
+     "id": "c09",
+     "chars": 240
+    },
+    {
+     "heading": "第九条　不可抗力",
+     "start": 2967,
+     "end": 3060,
+     "id": "c10",
+     "chars": 93
+    },
+    {
+     "heading": "第十条　争议解决",
+     "start": 3060,
+     "end": 3128,
+     "id": "c11",
+     "chars": 68
+    },
+    {
+     "heading": "第十一条　其他",
+     "start": 3128,
+     "end": 3429,
+     "id": "c12",
+     "chars": 301
+    }
+   ]
+  },
+  "ai": {
+   "findings": [
+    {
+     "finding_key": "ver:cl-a8a8bc329daf",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "金额",
+     "comment": "请核对事实材料「金额：800元」是否与原文一致？",
+     "quote": "800元",
+     "clause_id": "c02",
+     "verification": "verified",
+     "evidence": {
+      "evidence_id": "ev-afea5699392a",
+      "document_version": "0039083f5cf52da9",
+      "quote": "800元",
+      "start": 597,
+      "end": 601,
+      "clause_id": "c02",
+      "verification": "verified",
+      "parse_source": "fact"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq01",
+     "rule_link": "",
+     "rule_item_id": null,
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:cl-dd512ccae0e0",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "金额",
+     "comment": "请核对事实材料「金额：000元」是否与原文一致？",
+     "quote": "000元",
+     "clause_id": "c02",
+     "verification": "ambiguous",
+     "evidence": {
+      "evidence_id": "ev-dda70cfd499d",
+      "document_version": "0039083f5cf52da9",
+      "quote": "000元",
+      "start": 677,
+      "end": 681,
+      "clause_id": "c02",
+      "verification": "ambiguous",
+      "parse_source": "fact"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq02",
+     "rule_link": "",
+     "rule_item_id": null,
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:cl-f704b685c0ff",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "金额",
+     "comment": "请核对事实材料「金额：玖拾陆万元」是否与原文一致？",
+     "quote": "玖拾陆万元",
+     "clause_id": "c02",
+     "verification": "verified",
+     "evidence": {
+      "evidence_id": "ev-1042cbcc9a8e",
+      "document_version": "0039083f5cf52da9",
+      "quote": "玖拾陆万元",
+      "start": 685,
+      "end": 690,
+      "clause_id": "c02",
+      "verification": "verified",
+      "parse_source": "fact"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq03",
+     "rule_link": "",
+     "rule_item_id": null,
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:cl-9e8a14ca1690",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "日期",
+     "comment": "请核对事实材料「日期：2027年1月10日」是否与原文一致？",
+     "quote": "2027年1月10日",
+     "clause_id": "c01",
+     "verification": "ambiguous",
+     "evidence": {
+      "evidence_id": "ev-9c2473f5838f",
+      "document_version": "0039083f5cf52da9",
+      "quote": "2027年1月10日",
+      "start": 55,
+      "end": 65,
+      "clause_id": "c01",
+      "verification": "ambiguous",
+      "parse_source": "fact"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq04",
+     "rule_link": "",
+     "rule_item_id": null,
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:cl-8ee28b628ef1",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "违约责任",
+     "comment": "请确认规则项「违约责任」的摘句与说明是否对得上原文？",
+     "quote": "…策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予…",
+     "clause_id": "c07",
+     "verification": "verified",
+     "evidence": {
+      "evidence_id": "ev-dfcfd17b744e",
+      "document_version": "0039083f5cf52da9",
+      "quote": "策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予",
+      "start": 2503,
+      "end": 2588,
+      "clause_id": "c07",
+      "verification": "verified",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq06",
+     "rule_link": "关联规则：违约责任",
+     "rule_item_id": "breach",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:d09fc5b6ce218539",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "适用法律",
+     "comment": "请确认规则项「适用法律」的摘句与说明是否对得上原文？",
+     "quote": "",
+     "clause_id": "",
+     "verification": "missing",
+     "evidence": {
+      "evidence_id": "",
+      "document_version": "0039083f5cf52da9",
+      "quote": "",
+      "start": null,
+      "end": null,
+      "clause_id": null,
+      "verification": "missing",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq07",
+     "rule_link": "关联规则：适用法律",
+     "rule_item_id": "governing_law",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    },
+    {
+     "finding_key": "ver:cl-2a176ed5124d",
+     "source_type": "standalone",
+     "fact_type": true,
+     "dimension": "",
+     "title": "签署与印章",
+     "comment": "请确认规则项「签署与印章」的摘句与说明是否对得上原文？",
+     "quote": "…99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r 4.2 预付款：本合同签订…",
+     "clause_id": "c05",
+     "verification": "verified",
+     "evidence": {
+      "evidence_id": "ev-1e819963ca12",
+      "document_version": "0039083f5cf52da9",
+      "quote": "99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r\n4.2 预付款：本合同签订",
+      "start": 1448,
+      "end": 1532,
+      "clause_id": "c05",
+      "verification": "verified",
+      "parse_source": "rules"
+     },
+     "status": "pending",
+     "check_state": "pending",
+     "question_id": "vq08",
+     "rule_link": "关联规则：签署与印章",
+     "rule_item_id": "signature",
+     "materialized": false,
+     "item_id": null,
+     "item_status": null
+    }
+   ],
+   "findings_state": null,
+   "ce_gate_ledger": [],
+   "missing_clauses_section": {
+    "available": true,
+    "groups": [
+     {
+      "segment": "B",
+      "segment_name": "核心内容（买什么、啥时候完成）",
+      "items": [
+       {
+        "id": "proc-mc-01",
+        "name": "验收程序与时限（含异议期+\"视为验收合格\"排除）",
+        "status": "红线",
+        "note": "无（原文无对应条款）；缺失危害：一刀切拟制+无隐蔽瑕疵例外=买方异议权被拟制剥夺；格式文本默认拟制且无但书触红线（条件触发成立：正向形态在场且全篇无对象一致的例外/存续安排，升红线待人工确认）；【若你是甲方】【若你是乙方】该失衡对双方影响请对照条款原文裁决",
+        "quote": "3.3 甲方因期末教学、考试周等安排逾期组织验收的，验收期限相应顺延，顺延期间不视为验收合格，乙方不得以此主张付款或追究甲方责任。",
+        "law_ref": "民法典第620-621条"
+       }
+      ],
+      "count": 1
+     },
+     {
+      "segment": "C",
+      "segment_name": "价款与支付（钱怎么付、留不留后手）",
+      "items": [
+       {
+        "id": "proc-mc-02",
+        "name": "付款与验收挂钩（先验收后付款）",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：质量争议时买方无暂停付款依据",
+        "quote": "",
+        "law_ref": "民法典第626-628条"
+       },
+       {
+        "id": "proc-mc-03",
+        "name": "质保金留存（比例+返还时限+逾期责任）",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：质保期问题无可扣划担保，只写\"质保金\"无比例与返还时限同属空转",
+        "quote": "",
+        "law_ref": "《保障中小企业款项支付条例》第9-11条"
+       }
+      ],
+      "count": 2
+     },
+     {
+      "segment": "D",
+      "segment_name": "违约与退出（违约怎么赔、怎么收场）",
+      "items": [
+       {
+        "id": "proc-mc-08",
+        "name": "违约金上限与双向对等",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：违约责任单向化、单边无上限（实测：食材采购第十四条全单向）；一方零责任结构建议升红线（未发现对应条款，未触发红线条件）",
+        "quote": "",
+        "law_ref": "民法典第585条"
+       }
+      ],
+      "count": 1
+     },
+     {
+      "segment": "E",
+      "segment_name": "公平性与权利归属（有没有一边倒、东西归谁）",
+      "items": [
+       {
+        "id": "proc-mc-05",
+        "name": "知识产权归属与授权范围（含软件许可期限）",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：定制成果归属不明、授权到期停用",
+        "quote": "",
+        "law_ref": "民法典第847、861条"
+       },
+       {
+        "id": "proc-mc-06",
+        "name": "履约担保对等",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：单向担保+垫资无对价保障",
+        "quote": "",
+        "law_ref": "民法典第527-528条"
+       },
+       {
+        "id": "proc-mc-09",
+        "name": "转包分包限制与责任传导",
+        "status": "未找到",
+        "note": "无（原文无对应条款）；缺失危害：质量责任链条断裂",
+        "quote": "",
+        "law_ref": "政府采购法第48条；建筑法第28-29条"
+       }
+      ],
+      "count": 3
+     }
+    ],
+    "total": 7,
+    "redline_count": 1
+   },
+   "observation_degraded": false,
+   "observation_partial_degraded": false,
+   "blind": {
+    "enabled": false,
+    "skipped_reason": null,
+    "state": "not_run",
+    "reason": "disabled",
+    "skipped_messages": [],
+    "candidates": []
+   },
+   "quality": {
+    "available": false,
+    "reason": "disabled",
+    "observations": [],
+    "facts": [
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "样例实验小学",
+      "evidence": {
+       "evidence_id": "ev-74e6c9ce55aa",
+       "document_version": "0039083f5cf52da9",
+       "quote": "买方（甲方）：样例实验小学",
+       "start": 67,
+       "end": 80,
+       "clause_id": "c01",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "样例办公设备有限公司",
+      "evidence": {
+       "evidence_id": "ev-66fc99a9bfc1",
+       "document_version": "0039083f5cf52da9",
+       "quote": "卖方（乙方）：样例办公设备有限公司",
+       "start": 166,
+       "end": 183,
+       "clause_id": "c01",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "户名“样例办公设备有限公司”",
+      "evidence": {
+       "evidence_id": "ev-a47e47a841c5",
+       "document_version": "0039083f5cf52da9",
+       "quote": "乙方收款账户：户名“样例办公设备有限公司",
+       "start": 1407,
+       "end": 1427,
+       "clause_id": "c05",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "party",
+      "label": "主体",
+      "value": "样例实验小学　　　　　　乙方（盖章）：样例办公设备有限公司",
+      "evidence": {
+       "evidence_id": "ev-e6b027a7f014",
+       "document_version": "0039083f5cf52da9",
+       "quote": "甲方（盖章）：样例实验小学　　　　　　乙方（盖章）：样例办公设备有限公司",
+       "start": 3312,
+       "end": 3348,
+       "clause_id": "c12",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "amount",
+      "label": "金额",
+      "value": "800元",
+      "evidence": {
+       "evidence_id": "ev-afea5699392a",
+       "document_version": "0039083f5cf52da9",
+       "quote": "800元",
+       "start": 597,
+       "end": 601,
+       "clause_id": "c02",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "amount",
+      "label": "金额",
+      "value": "000元",
+      "evidence": {
+       "evidence_id": "ev-dda70cfd499d",
+       "document_version": "0039083f5cf52da9",
+       "quote": "000元",
+       "start": 677,
+       "end": 681,
+       "clause_id": "c02",
+       "verification": "ambiguous",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "amount",
+      "label": "金额",
+      "value": "玖拾陆万元",
+      "evidence": {
+       "evidence_id": "ev-1042cbcc9a8e",
+       "document_version": "0039083f5cf52da9",
+       "quote": "玖拾陆万元",
+       "start": 685,
+       "end": 690,
+       "clause_id": "c02",
+       "verification": "verified",
+       "parse_source": "fact"
+      }
+     },
+     {
+      "kind": "date",
+      "label": "日期",
+      "value": "2027年1月10日",
+      "evidence": {
+       "evidence_id": "ev-9c2473f5838f",
+       "document_version": "0039083f5cf52da9",
+       "quote": "2027年1月10日",
+       "start": 55,
+       "end": 65,
+       "clause_id": "c01",
+       "verification": "ambiguous",
+       "parse_source": "fact"
+      }
+     }
+    ],
+    "pending_questions": [],
+    "disclaimer": "以上为 AI 观察，不构成审查结论、不影响逐条核查结果；每条均需人工确认。",
+    "state": "not_run"
+   },
+   "objections": {
+    "available": false,
+    "reason": "disabled",
+    "objections": [],
+    "disclaimer": "异议只是候选线索，不改变逐条核查结论；是否成立由人工与规则修订决定。",
+    "state": "not_run"
+   },
+   "verify": {
+    "available": true,
+    "reason": null,
+    "questions": [
+     {
+      "id": "vq01",
+      "source": "fact",
+      "source_ref": "fact:4:800元|kind:amount",
+      "question": "请核对事实材料「金额：800元」是否与原文一致？",
+      "title": "金额",
+      "clause_id": "c02",
+      "quote": "800元",
+      "evidence": {
+       "evidence_id": "ev-afea5699392a",
+       "document_version": "0039083f5cf52da9",
+       "quote": "800元",
+       "start": 597,
+       "end": 601,
+       "clause_id": "c02",
+       "verification": "verified",
+       "parse_source": "fact"
+      },
+      "verification": "verified",
+      "fact_ok": true,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "fact:402824b5a16f",
+      "claim_id": "cl-a8a8bc329daf",
+      "claim_content_hash": "cc-57f425251f97",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-afea5699392a",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "金额跨条款须人审（金额事实不一致）",
+      "triage_rule": "amount_cross"
+     },
+     {
+      "id": "vq02",
+      "source": "fact",
+      "source_ref": "fact:5:000元|kind:amount",
+      "question": "请核对事实材料「金额：000元」是否与原文一致？",
+      "title": "金额",
+      "clause_id": "c02",
+      "quote": "000元",
+      "evidence": {
+       "evidence_id": "ev-dda70cfd499d",
+       "document_version": "0039083f5cf52da9",
+       "quote": "000元",
+       "start": 677,
+       "end": 681,
+       "clause_id": "c02",
+       "verification": "ambiguous",
+       "parse_source": "fact"
+      },
+      "verification": "ambiguous",
+      "fact_ok": true,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "fact:27296fb9d0c4",
+      "claim_id": "cl-dd512ccae0e0",
+      "claim_content_hash": "cc-1009c1f80667",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-dda70cfd499d",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "金额跨条款须人审（金额事实不一致）",
+      "triage_rule": "amount_cross"
+     },
+     {
+      "id": "vq03",
+      "source": "fact",
+      "source_ref": "fact:6:玖拾陆万元|kind:amount",
+      "question": "请核对事实材料「金额：玖拾陆万元」是否与原文一致？",
+      "title": "金额",
+      "clause_id": "c02",
+      "quote": "玖拾陆万元",
+      "evidence": {
+       "evidence_id": "ev-1042cbcc9a8e",
+       "document_version": "0039083f5cf52da9",
+       "quote": "玖拾陆万元",
+       "start": 685,
+       "end": 690,
+       "clause_id": "c02",
+       "verification": "verified",
+       "parse_source": "fact"
+      },
+      "verification": "verified",
+      "fact_ok": true,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "fact:b1f8726eb3c8",
+      "claim_id": "cl-f704b685c0ff",
+      "claim_content_hash": "cc-ecc9d6e38359",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-1042cbcc9a8e",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "金额跨条款须人审（金额事实不一致）",
+      "triage_rule": "amount_cross"
+     },
+     {
+      "id": "vq04",
+      "source": "fact",
+      "source_ref": "fact:7:2027年1月10日",
+      "question": "请核对事实材料「日期：2027年1月10日」是否与原文一致？",
+      "title": "日期",
+      "clause_id": "c01",
+      "quote": "2027年1月10日",
+      "evidence": {
+       "evidence_id": "ev-9c2473f5838f",
+       "document_version": "0039083f5cf52da9",
+       "quote": "2027年1月10日",
+       "start": 55,
+       "end": 65,
+       "clause_id": "c01",
+       "verification": "ambiguous",
+       "parse_source": "fact"
+      },
+      "verification": "ambiguous",
+      "fact_ok": true,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "fact:cb0ea3942e12",
+      "claim_id": "cl-9e8a14ca1690",
+      "claim_content_hash": "cc-f8863a22baf4",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-9c2473f5838f",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     },
+     {
+      "id": "vq06",
+      "source": "rule_attention",
+      "source_ref": "breach",
+      "question": "请确认规则项「违约责任」的摘句与说明是否对得上原文？",
+      "title": "违约责任",
+      "clause_id": "c07",
+      "quote": "…策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予…",
+      "evidence": {
+       "evidence_id": "ev-dfcfd17b744e",
+       "document_version": "0039083f5cf52da9",
+       "quote": "策要求等原因需解除本合同的，应提前十五日书面通知乙方，已履行部分据实结算，双方互不承担违约责任；甲方对乙方为履行本合同已实际发生的、经甲方事前书面确认的定制性采购成本给予",
+       "start": 2503,
+       "end": 2588,
+       "clause_id": "c07",
+       "verification": "verified",
+       "parse_source": "rules"
+      },
+      "verification": "verified",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "breach",
+      "claim_id": "cl-8ee28b628ef1",
+      "claim_content_hash": "cc-203fdb50ba6b",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-dfcfd17b744e",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     },
+     {
+      "id": "vq07",
+      "source": "rule_attention",
+      "source_ref": "governing_law",
+      "question": "请确认规则项「适用法律」的摘句与说明是否对得上原文？",
+      "title": "适用法律",
+      "clause_id": null,
+      "quote": "",
+      "evidence": {
+       "evidence_id": "",
+       "document_version": "0039083f5cf52da9",
+       "quote": "",
+       "start": null,
+       "end": null,
+       "clause_id": null,
+       "verification": "missing",
+       "parse_source": "rules"
+      },
+      "verification": "missing",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "governing_law",
+      "claim_id": "",
+      "claim_content_hash": "cc-f9ee8e99bd51",
+      "evidence_refs": [],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     },
+     {
+      "id": "vq08",
+      "source": "rule_attention",
+      "source_ref": "signature",
+      "question": "请确认规则项「签署与印章」的摘句与说明是否对得上原文？",
+      "title": "签署与印章",
+      "clause_id": "c05",
+      "quote": "…99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r 4.2 预付款：本合同签订…",
+      "evidence": {
+       "evidence_id": "ev-1e819963ca12",
+       "document_version": "0039083f5cf52da9",
+       "quote": "99000000000000000000。乙方账户变更须由其法定代表人书面确认并加盖公章通知甲方，否则甲方按原账户付款视为已履行付款义务。\r\n4.2 预付款：本合同签订",
+       "start": 1448,
+       "end": 1532,
+       "clause_id": "c05",
+       "verification": "verified",
+       "parse_source": "rules"
+      },
+      "verification": "verified",
+      "fact_ok": null,
+      "status": "pending",
+      "human_choice": null,
+      "human_note": "",
+      "revised_quote": "",
+      "recheck_count": 0,
+      "last_recheck": null,
+      "source_subject_key": "signature",
+      "claim_id": "cl-2a176ed5124d",
+      "claim_content_hash": "cc-b85825bbe131",
+      "evidence_refs": [
+       {
+        "evidence_id": "ev-1e819963ca12",
+        "relation": "primary"
+       }
+      ],
+      "decision": null,
+      "triage": "must_human",
+      "triage_reason": "默认进人审（含价值判断或证据未闭合）",
+      "triage_rule": "default"
+     }
+    ],
+    "disclaimer": "主动核查只提疑点，不改变清单规则档",
+    "state": "found"
+   }
+  },
+  "scope": "isolated_read_trial"
+ }
+}
