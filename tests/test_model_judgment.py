@@ -728,6 +728,46 @@ def test_extra_redline_finding_forces_conservative_tier():
     assert out["counters"]["retier_blocked_rescored"] >= 1, "程序保守压必须留痕"
 
 
+def test_upgrade_evidence_fabricated_tail_not_counted():
+    """codex P2 #5118474350：真原文+捏造尾巴的引文不得计升级成功——quote
+    逐字校验与 span 校验两道门独立并行，切片⊂引文容错不替代逐字校验。"""
+    entry = _hit_entry("payment", status="需关注", rule_class="heuristic")
+    fabricated = dict(_payload_item("payment", "通过"),
+                      upgrade_evidence={"quote": "货款验收合格后支付。本句之后全为捏造尾巴。",
+                                        "span": [7, 17]})
+    bad = _good_payload([fabricated], reference_score=88, tier="有几处要留心")
+    out = _run([entry], [bad, bad])
+    assert out["counters"]["rule_attention_upgraded"] == 0, \
+        "真原文+捏造尾巴不得计升级成功（两道门并行）"
+    assert out["items"][0]["upgrade_evidence_missing"] is True, \
+        "捏造证据记缺失标记交用户"
+    assert out["items"][0]["quote_mismatch"] is True, "引文逐字不符照常标记"
+    assert out["degraded"] is False
+
+
+def test_absent_span_trace_logs_first_output(caplog):
+    """codex P2 #5118474352：首发打点必须在相容性拒绝/重问**之前**——首次
+    遗漏即使被重问修正也要留下记录（首发缺失率恒 0=验收线摆设）。"""
+    import logging
+
+    entry = {"id": "lease-mc-01", "name": "登记备案", "segment": "A",
+             "kind": "missing_clause", "engine_status": "未找到",
+             "facts": [{"fact_type": "absent", "present": False, "span_start": None,
+                        "span_end": None, "quote": "", "locator": "配置词表未检出",
+                        "source": "fulltext_search", "rule_class": "existence",
+                        "rule_id": None, "primary": False}]}
+    bad = _good_payload([_payload_item("lease-mc-01", "需关注")])  # 缺 evidence_span
+    good = _good_payload([dict(_payload_item("lease-mc-01", "需关注"),
+                               evidence_span=[0, 5])])
+    with caplog.at_level(logging.WARNING, logger="app.services.model_judgment"):
+        out = _run([entry], [bad, good])
+    assert out["degraded"] is False, "重问修好=正常出档"
+    assert any("Absent-span first-output missing" in r.getMessage()
+               and "lease-mc-01" in r.getMessage()
+               for r in caplog.records), \
+        "首次遗漏必须在校验拒绝/重问之前打点留痕"
+
+
 def test_findings_and_conclusion_quote_mismatch_flagged():
     """codex P2 #345：编造引文只在 extra_findings/补充要求结论里——也必须
     触发逐字校验+重问；重问不改则逐条 quote_mismatch 标记（不静默不删除）。"""

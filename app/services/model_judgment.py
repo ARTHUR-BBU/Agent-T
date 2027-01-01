@@ -150,6 +150,7 @@ def run_model_judgment(
     violations: list[str] = []
     best_payload: Optional[dict[str, Any]] = None
     best_violations: list[str] = []
+    traced_first_output = False
     for attempt in (0, 1):
         use_system = system
         if attempt == 1:
@@ -169,6 +170,15 @@ def run_model_judgment(
         parsed = scorecard._loads_lenient(raw)  # C4 语法容错零件复用（尾逗号）
         if not isinstance(parsed, dict):
             continue
+        # 首发缺失率 trace（老钱观察项 4；codex P2 #5118474352：打点必须在
+        # 相容性拒绝/重问**之前**的首个可解析响应上——放在循环后会被修正过
+        # 的重试掩盖首次遗漏、未修正走 fallback 又到不了打点，首发率恒 0）。
+        # 首个可解析响应只打一次；响应完全不可解析则无 items 可打，顺延到
+        # 下一个首个可解析响应（首发语义=首个有内容的输出）。
+        if not traced_first_output:
+            _trace_absent_span_first_output(parsed, entries,
+                                            str(run_meta.get("run_id") or ""))
+            traced_first_output = True
         violations = _structural_violations(parsed, roster_set, segment_keys,
                                             user_requirements)
         violations += _fact_compatibility_violations(parsed, entries)
@@ -193,11 +203,6 @@ def run_model_judgment(
     if payload is None:
         return _rule_fallback(entries, roster_ids, reason=Reason.PARSE_FAILED.value,
                               run_meta=run_meta, counters=counters)
-
-    # 首发缺失率 trace（老钱观察项 4：absent 判需关注必带 evidence_span——
-    # 33 run 在盘 record 只存终态，首发率无法回溯；从本版起对首个合法输出
-    # 打点，逐 run 可从服务日志按 run_id 追）
-    _trace_absent_span_first_output(payload, entries, str(run_meta.get("run_id") or ""))
 
     # 引文逐字校验（硬约束 6，只对模型产出的 quote；程序回填的 fact.quote
     # 不校验——v0.9 收窄；覆盖面含条目异议/升级证据/额外发现/补充要求结论
@@ -638,10 +643,13 @@ def _assemble_item(
         # 专属固定句 FIXED_HARDLINE_NA，计数 hardline_na_by_model）
         counters["hardline_na_by_model"] += 1
     if rule_status == "需关注" and not hardline_hit and model_status == "通过":
-        # 非硬红线规则需关注改判通过应带证据（硬约束 3a——盲评头号指标）；
-        # 证据必须真实定位（_span_locates：span 有效+落全文+与切片一致——
-        # span=[0,0] 形态 33 run 21 处的教训：引文在而定位无效不算升级成功）
+        # 非硬红线规则需关注改判通过应带证据（硬约束 3a——盲评头号指标）。
+        # 两道独立校验**并行都过**才算升级成功（codex P2 #5118474350：
+        # _span_locates 的「切片⊂引文」容错会被「真原文+捏造尾巴」绕过——
+        # 引文逐字校验（quote in text）必须独立保留，span 校验（_span_locates：
+        # 有效+落全文+切片一致）不替代它。span=[0,0] 形态 33 run 21 处教训同源）
         if isinstance(upgrade_evidence, dict) and upgrade_evidence.get("quote") \
+                and upgrade_evidence["quote"] in text \
                 and _span_locates(text, upgrade_evidence.get("span"),
                                   upgrade_evidence.get("quote")):
             counters["rule_attention_upgraded"] += 1
