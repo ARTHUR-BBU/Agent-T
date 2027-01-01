@@ -1,0 +1,39 @@
+[32mINFO[0m:     Started server process [[36m22968[0m]
+[32mINFO[0m:     Waiting for application startup.
+[32mINFO[0m:     Application startup complete.
+[32mINFO[0m:     Uvicorn running on [1mhttp://127.0.0.1:8750[0m (Press CTRL+C to quit)
+账户数据库尚未初始化：尚无审查任务，等待首次上传
+Model judgment LLM error; falling back to rule tiers
+Traceback (most recent call last):
+  File "F:\合同审查Agent\Agent-T\.claude\worktrees\agent-a2ab2562bfdaaacd9\app\services\owned_llm_transport.py", line 136, in execute
+    call_id = ctx.ledger.begin(ctx.token, ctx.job_id, ctx.secret, node=node, provider=provider, model=model)
+  File "F:\合同审查Agent\Agent-T\.claude\worktrees\agent-a2ab2562bfdaaacd9\app\services\owned_llm_ledger.py", line 52, in begin
+    raise ValueError("调用信息无效")
+ValueError: 调用信息无效
+
+The above exception was the direct cause of the following exception:
+
+Traceback (most recent call last):
+  File "F:\合同审查Agent\Agent-T\.claude\worktrees\agent-a2ab2562bfdaaacd9\app\services\model_judgment.py", line 157, in run_model_judgment
+    raw = _call_llm(zhipu, xai, use_system, user, chat_fn, deepseek=deepseek)
+  File "F:\合同审查Agent\Agent-T\.claude\worktrees\agent-a2ab2562bfdaaacd9\app\services\model_judgment.py", line 823, in _call_llm
+    return llm_client.chat_completion(
+           ~~~~~~~~~~~~~~~~~~~~~~~~~~^
+        api_key=deepseek, url=llm_ask._deepseek_chat_url(),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    ...<2 lines>...
+        timeout=float(os.getenv("LLM_TIMEOUT_SECONDS", "180")),
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        thinking={"type": "disabled"})
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\合同审查Agent\Agent-T\.claude\worktrees\agent-a2ab2562bfdaaacd9\app\services\llm_client.py", line 75, in chat_completion
+    _, content = owned_llm_transport.execute(url=url, model=model, api_key=api_key, payload=payload, timeout=timeout,
+                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                            node=node, review_id=llm_call_log.current_review_id(), decision=False,
+                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+                                            fallback_reasoning=fallback_reasoning)
+                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "F:\合同审查Agent\Agent-T\.claude\worktrees\agent-a2ab2562bfdaaacd9\app\services\owned_llm_transport.py", line 140, in execute
+    raise OwnedTransportError("账户模型任务授权或记账失败") from exc
+app.services.owned_llm_transport.OwnedTransportError: 账户模型任务授权或记账失败
+Map pass chunk 1/2 returned unparseable payload

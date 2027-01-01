@@ -60,7 +60,10 @@ _RESULT_FIELDS = frozenset({"items", "scorecard", "text", "text_preview", "polic
                             # 卡 B 层 2-S1：层 1 事实清单 commit 透传（与 worker
                             # _RESULT_KEYS、详情 _DETAIL_FIELDS 同源同值；缺此键
                             # commit 会因「审查结果无效」把正常审查打成失败）
-                            "fact_inventory"})
+                            "fact_inventory",
+                            # 卡 B 层 2-S2：模型判定 commit 透传（同 S1 口径；
+                            # 开关关=键不出现零变化）
+                            "model_judgment"})
 _JOB_SCHEMA = """CREATE TABLE owned_review_jobs (
                 id TEXT PRIMARY KEY, review_id TEXT NOT NULL UNIQUE REFERENCES reviews(id) ON DELETE CASCADE,
                 owner_user_id TEXT NOT NULL REFERENCES account_users(id),

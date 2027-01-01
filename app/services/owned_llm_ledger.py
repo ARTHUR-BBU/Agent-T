@@ -20,7 +20,9 @@ _SCHEMA = """CREATE TABLE owned_llm_attempts (
     input_tokens INTEGER, output_tokens INTEGER,
     business_outcome TEXT CHECK(business_outcome IN ('success','parse_failed')), business_finished_at REAL
 )"""
-_NODES = frozenset({"precheck", "category_suggest", "model_review", "quality", "objection", "ask", "revision", "impact", "remediate"})
+# 卡 B 层 2-S2 新节点登记（同款流程）：判定调用进账户调用账本（费用面
+# 与模型分级同口径；开关默认关、生产不置位）
+_NODES = frozenset({"precheck", "category_suggest", "model_review", "quality", "objection", "ask", "revision", "impact", "remediate", "model_judgment"})
 _PROVIDERS = frozenset({"deepseek", "zhipu", "xai", "cloudflare", "typesafe"})
 _MODELS = {"deepseek": frozenset({"deepseek-v4-flash"}), "zhipu": frozenset({"glm-5.2", "glm-5.3-flash"}),
            "xai": frozenset({"grok-2-latest"}), "cloudflare": frozenset({"clef-flash"}), "typesafe": frozenset()}

@@ -32,6 +32,10 @@ NODE_MAX_OUTPUT_TOKENS: dict[str, int] = {
     "impact": 8000,
     # B7-6c：分段核查可能多次调用；上限先按保守值登记，后续凭账单校准。
     "remediate": 6000,
+    # 卡 B 层 2-S2 新节点登记（同款流程）：判定单卷输出实测 ~2600 tokens
+    # （tisvc 23 条目，2027-01-01 probes/layer2-s2/），×2~2.5 余量取 12000。
+    # 开关默认关、生产不置位，实跑后按账本校准（#137 同法）。
+    "model_judgment": 12000,
 }
 DEFAULT_MAX_OUTPUT_TOKENS = 16000
 
