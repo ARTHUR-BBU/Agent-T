@@ -435,8 +435,11 @@ def test_fact_status_incompatibility_degrades():
     _fallback_asserts(out, "parse_failed")
 
 
-def test_absent_attention_requires_evidence_span():
-    """absent 判需关注必须带 evidence_span（硬约束 4）——缺失时重问后仍缺降级。"""
+def test_absent_attention_missing_span_marked_not_degraded():
+    """复跑前最后一修（项目经理 2027-01-02）：absent 判需关注两次输出都带不
+    出合法 evidence_span → 条目级标记 evidence_span_missing 交用户，**不降级**
+    （原结构拒绝=一条目陪葬全卷 22 条，违 v0.16 范式；盲评 33 run 实证
+    absent 给不出 span 是常态）。"""
     entry = {"id": "lease-mc-01", "name": "登记备案", "segment": "A", "kind": "missing_clause",
              "engine_status": "未找到",
              "facts": [{"fact_type": "absent", "present": False, "span_start": None,
@@ -445,11 +448,21 @@ def test_absent_attention_requires_evidence_span():
                         "rule_id": None, "primary": False}]}
     bad = _good_payload([_payload_item("lease-mc-01", "需关注")])
     out = _run([entry], [bad, bad])
-    _fallback_asserts(out, "parse_failed")
+    assert out.pop("_probe")["calls"] == 2, "定向重问一次仍保留（给模型补坐标机会）"
+    assert out["degraded"] is False, "缺 span=条目级标记，整卷不降级"
+    item = out["items"][0]
+    assert item["evidence_span_missing"] is True
+    assert item["pending_user_confirm"] is True
+    assert item["model_status"] == "需关注", "条目照常输出（判定意见不丢）"
+    assert out["counters"]["evidence_span_missing"] == 1, "计数器单列"
+
+    # 修好路径：重问补出合法 span → 无标记不计数
     good = dict(_payload_item("lease-mc-01", "需关注"), evidence_span=[0, 5])
     out2 = _run([entry], [bad, _good_payload([good])])
     assert out2["degraded"] is False
     assert out2["items"][0]["evidence_span"] == [0, 5]
+    assert out2["items"][0]["evidence_span_missing"] is None
+    assert out2["counters"]["evidence_span_missing"] == 0
 
 
 def test_no_llm_key_degrades_with_reason():
