@@ -55,6 +55,10 @@ def test_caps_table_matches_ruling_evidence() -> None:
         "precheck": 3000, "model_review": 13000, "quality": 25000,
         "objection": 10000, "ask": 8000,
         "revision": 16000, "impact": 8000, "remediate": 6000,
+        # 卡 B 层 2-S2 费用闸新节点登记（PR #246，Heavy 审计在途）：判定单卷
+        # 输出实测 ~2600 tokens（tisvc 23 条目，probes/layer2-s2/）×2~2.5 余量
+        # 取 12000；开关默认关、生产不置位，实跑后按账本校准（#137 同法）。
+        "model_judgment": 12000,
     }
     assert llm_client.DEFAULT_MAX_OUTPUT_TOKENS == 16000
 
