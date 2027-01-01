@@ -214,10 +214,16 @@ def build_roster_block(inventory: dict[str, Any], configuration: Optional[dict[s
     for it in (configuration or {}).get("items") or []:
         if isinstance(it, dict) and it.get("id"):
             cfg_items[str(it["id"])] = it
-            for phase in ("need_attention", "pass"):
-                for r in (it.get("rules") or {}).get(phase) or []:
-                    if isinstance(r, dict) and r.get("note"):
-                        rule_notes[f"{it['id']}#r"] = str(r["note"])  # 键为前缀，按 rule_id 匹配
+            # 键=「phase:条目#rN」逐条存（codex P2 #349：原前缀键 f'{id}#r'
+            # 与查找键 f'{id}#' 永不相交，规则原话全量静默丢失）。rule_id 形如
+            # `条目#rN`，N 按引擎出项口径=need_attention 相位下标；pass 相位
+            # 加前缀防同号互覆。查找见 _lookup_rule_note（na 优先、pass 兜底）。
+            for n, r in enumerate((it.get("rules") or {}).get("need_attention") or []):
+                if isinstance(r, dict) and r.get("note"):
+                    rule_notes[f"na:{it['id']}#r{n}"] = str(r["note"])
+            for n, r in enumerate((it.get("rules") or {}).get("pass") or []):
+                if isinstance(r, dict) and r.get("note"):
+                    rule_notes[f"pass:{it['id']}#r{n}"] = str(r["note"])
     lines: list[str] = []
     for entry in inventory.get("entries") or []:
         item_id = str(entry.get("id") or "")
@@ -239,10 +245,12 @@ def build_roster_block(inventory: dict[str, Any], configuration: Optional[dict[s
 
 
 def _lookup_rule_note(rule_notes: dict[str, str], rule_id: str) -> str:
-    """rule_id 形如 `条目#r3`——按条目前缀取该条目任一规则的 note（同一
-    条目内 note 语义一致，逐条区分无必要；截断在调用侧）。"""
-    prefix = rule_id.split("#", 1)[0]
-    return rule_notes.get(prefix + "#", "")
+    """rule_id 形如 `条目#rN`（引擎出项与层 1 事实同款）——精确键查找：
+    na 相位（引擎出项口径）优先，pass 相位兜底；两相位同号时以 na 为准
+    （引擎出项/豁免/兜底事实的 rule_id 全部按 need_attention 下标编）。"""
+    if not rule_id:
+        return ""
+    return rule_notes.get(f"na:{rule_id}", "") or rule_notes.get(f"pass:{rule_id}", "")
 
 
 def build_user_prompt(
@@ -284,7 +292,9 @@ def build_retry_system_prompt(reason: str) -> str:
     )
 
 
-# 重试指令变化同样改版本（Codex P2：失败调用的复现依赖 retry 版本）
+# 重试指令变化同样改版本（Codex P2：失败调用的复现依赖 retry 版本）；
+# 名册构造（build_roster_block）一并纳入——codex P2 #349 判例：改名册键匹配
+# （规则原话从全量丢失到必达）而版本不动，探针/存档增量无从复测
 PROMPT_VERSION = source_version(
-    build_system_prompt, build_retry_system_prompt,
+    build_system_prompt, build_retry_system_prompt, build_roster_block,
     _REQUIREMENT_PACK, _IRON_RULES, TIER_RULER)

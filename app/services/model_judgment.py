@@ -148,6 +148,8 @@ def run_model_judgment(
 
     payload = None
     violations: list[str] = []
+    best_payload: Optional[dict[str, Any]] = None
+    best_violations: list[str] = []
     for attempt in (0, 1):
         use_system = system
         if attempt == 1:
@@ -170,24 +172,41 @@ def run_model_judgment(
         violations = _structural_violations(parsed, roster_set, segment_keys,
                                             user_requirements)
         violations += _fact_compatibility_violations(parsed, entries)
+        violations += _redline_finding_violations(parsed)
         if not violations:
             payload = parsed
             break
+        # 红线级跨字段违规单独留底：重问不改=程序侧保守压留痕（codex P2
+        # #339 口径——分歧并列不整卷降级），不进结构非法降级通道
+        redline_only = _redline_finding_violations(parsed)
+        if redline_only and not [v for v in violations if v not in redline_only]:
+            best_payload, best_violations = parsed, redline_only
         logger.warning("Model judgment payload rejected (%d violations): %s",
                        len(violations), "; ".join(violations[:5]))
+
+    if payload is None and best_payload is not None:
+        # 仅红线级跨字段违规：接受载荷，_self_consistency_fix 保守压+retier 留痕
+        payload = best_payload
+        logger.warning("Model judgment kept payload with redline-only self-consistency "
+                       "violations (program-side conservative fix): %s",
+                       "; ".join(best_violations))
+    if payload is None:
+        return _rule_fallback(entries, roster_ids, reason=Reason.PARSE_FAILED.value,
+                              run_meta=run_meta, counters=counters)
 
     if payload is None:
         return _rule_fallback(entries, roster_ids, reason=Reason.PARSE_FAILED.value,
                               run_meta=run_meta, counters=counters)
 
     # 引文逐字校验（硬约束 6，只对模型产出的 quote；程序回填的 fact.quote
-    # 不校验——v0.9 收窄）：第一次不符→定向重问一次；仍不符→quote_mismatch
+    # 不校验——v0.9 收窄；覆盖面含条目异议/升级证据/额外发现/补充要求结论
+    # ——codex P2 #345）：第一次不符→定向重问一次；仍不符→逐条 quote_mismatch
     # 标记交用户（不丢条目、不整卷降级）
     mismatched = _quote_mismatch_items(payload, text or "")
     if mismatched:
         counters["quote_mismatch_rejected"] += len(mismatched)
         if budget is None or budget.try_consume():
-            retry_reason = ("以下条目的 quote 与合同原文不符，必须改为原文连续逐字摘录："
+            retry_reason = ("以下位置的 quote 与合同原文不符，必须改为原文连续逐字摘录："
                             + "、".join(mismatched))
             try:
                 raw = _call_llm(
@@ -200,20 +219,22 @@ def run_model_judgment(
             reparsed = scorecard._loads_lenient(raw) if isinstance(raw, str) else None
             if isinstance(reparsed, dict) and not (
                     _structural_violations(reparsed, roster_set, segment_keys, user_requirements)
-                    + _fact_compatibility_violations(reparsed, entries)):
+                    + _fact_compatibility_violations(reparsed, entries)
+                    + _redline_finding_violations(reparsed)):
                 payload = reparsed
 
-    # 重问后仍不符 → 条目级 quote_mismatch 标记 + 未解决计数（单列报）
-    unresolved = {m.split(".", 1)[0] for m in _quote_mismatch_items(payload, text or "")}
-    counters["quote_mismatch_unresolved"] += len(unresolved)
-    # extra_findings/补充要求结论引文仍不符：同样计数交用户（无条目可挂，
-    # 计入同一单列口径；条目照常输出、整卷不降级）
-    counters["quote_mismatch_unresolved"] += _findings_mismatches(payload, text or "")
+    # 重问后仍不符 → 逐条 quote_mismatch 标记 + 未解决计数（单列报；不丢
+    # 条目/发现/结论，不整卷降级）
+    item_ids, finding_idx, conc_idx = _split_mismatch_tokens(
+        _quote_mismatch_items(payload, text or ""))
+    counters["quote_mismatch_unresolved"] += len(item_ids) + len(finding_idx) + len(conc_idx)
 
     return _assemble(payload, entries, roster_ids, segment_keys, text or "",
-                     user_requirements, run_meta, counters, unresolved,
+                     user_requirements, run_meta, counters, item_ids,
                      segment_weights={str(s.get("key") or ""): int(s.get("weight") or 0)
-                                      for s in segments})
+                                      for s in segments},
+                     finding_mismatch_idx=finding_idx,
+                     conclusion_mismatch_idx=conc_idx)
 
 
 # ---------- 结构校验（程序否决权：仅限事实校验与结构非法） ----------
@@ -321,11 +342,36 @@ def _span_ok(span: Any) -> bool:
 # ---------- 引文逐字校验（硬约束 6） ----------
 
 
+def _has_redline_finding(payload: dict[str, Any]) -> bool:
+    """额外发现中存在红线档（硬约束 10 跨字段自洽面——codex P2 #339）。"""
+    return any(isinstance(f, dict) and f.get("severity_hint") == "红线"
+               for f in payload.get("extra_findings") or [])
+
+
+def _redline_finding_violations(payload: dict[str, Any]) -> list[str]:
+    """硬约束 10 跨字段校验：任一红线级额外发现 ⇒ tier≠未见实质风险 且
+    参考分 <90（自洽约束只往保守压）。违反入定向重问链；重问不改由
+    _self_consistency_fix 程序侧保守压+留痕（分歧并列，不整卷降级）。"""
+    if not _has_redline_finding(payload):
+        return []
+    bad: list[str] = []
+    if payload.get("tier") == "未见实质风险":
+        bad.append("存在红线级额外发现（severity_hint=红线），tier 不得为「未见实质风险」")
+    ref = payload.get("reference_score")
+    if isinstance(ref, int) and not isinstance(ref, bool) and ref >= 90:
+        bad.append("存在红线级额外发现（severity_hint=红线），参考分不得 ≥90")
+    return bad
+
+
 def _quote_mismatch_items(payload: dict[str, Any], text: str) -> list[str]:
     """模型产出 quote 的逐字校验（程序回填的 fact.quote 不校验——v0.9 收窄）。
 
-    返回不符的 item_id 列表（条目级：hardline_dispute/upgrade_evidence）；
-    extra_findings 与补充要求结论引文单独计数（见 _findings_mismatches）。"""
+    覆盖**全部**模型产出引文面（codex P2 #345：编造引文若只在 extra_findings
+    或补充要求结论里，原实现返空→不重问不标记）：
+    - 条目级 → `条目id.hardline_dispute` / `条目id.upgrade_evidence`
+    - 额外发现 → `extra:下标`
+    - 补充要求结论 → `conc:下标`
+    返回不符位置的记号列表（重问点名+重问后逐条标记都按它定位）。"""
     mismatched: list[str] = []
     for row in payload.get("items") or []:
         if not isinstance(row, dict):
@@ -336,23 +382,34 @@ def _quote_mismatch_items(payload: dict[str, Any], text: str) -> list[str]:
             if isinstance(block, dict) and isinstance(block.get("quote"), str) \
                     and block.get("quote") and block["quote"] not in text:
                 mismatched.append(f"{iid}.{key}")
+    for i, f in enumerate(payload.get("extra_findings") or []):
+        if isinstance(f, dict) and isinstance(f.get("quote"), str) \
+                and f.get("quote") and f["quote"] not in text:
+            mismatched.append(f"extra:{i}")
+    urc = payload.get("user_requirements_conclusion")
+    if isinstance(urc, dict):
+        for i, c in enumerate(urc.get("conclusions") or []):
+            if isinstance(c, dict) and isinstance(c.get("quote"), str) \
+                    and c.get("quote") and c["quote"] not in text:
+                mismatched.append(f"conc:{i}")
     return mismatched
 
 
-def _findings_mismatches(payload: dict[str, Any], text: str) -> int:
-    """extra_findings 与补充要求结论引文的不符计数（重问后仍不符→计数交用户）。"""
-    n = 0
-    for f in payload.get("extra_findings") or []:
-        if isinstance(f, dict) and isinstance(f.get("quote"), str) \
-                and f.get("quote") and f["quote"] not in text:
-            n += 1
-    urc = payload.get("user_requirements_conclusion")
-    if isinstance(urc, dict):
-        for c in urc.get("conclusions") or []:
-            if isinstance(c, dict) and isinstance(c.get("quote"), str) \
-                    and c.get("quote") and c["quote"] not in text:
-                n += 1
-    return n
+def _split_mismatch_tokens(
+    tokens: list[str],
+) -> tuple[set[str], set[int], set[int]]:
+    """不符记号 → （条目 id 集, 额外发现下标集, 结论下标集）——逐条标记用。"""
+    item_ids: set[str] = set()
+    finding_idx: set[int] = set()
+    conclusion_idx: set[int] = set()
+    for t in tokens:
+        if t.startswith("extra:"):
+            finding_idx.add(int(t[len("extra:"):]))
+        elif t.startswith("conc:"):
+            conclusion_idx.add(int(t[len("conc:"):]))
+        else:
+            item_ids.add(t.split(".", 1)[0])
+    return item_ids, finding_idx, conclusion_idx
 
 
 # ---------- 组装（落库=模型输出 Schema+程序回填的合并体） ----------
@@ -369,6 +426,8 @@ def _assemble(
     counters: dict[str, Any],
     quote_mismatch_ids: Optional[set[str]] = None,
     segment_weights: Optional[dict[str, int]] = None,
+    finding_mismatch_idx: Optional[set[int]] = None,
+    conclusion_mismatch_idx: Optional[set[int]] = None,
 ) -> dict[str, Any]:
     model_rows = {}
     for row in payload.get("items") or []:
@@ -378,9 +437,12 @@ def _assemble(
     first_output = dict(payload)  # cap 语义按首次输出计（老钱四条口径）
     _cap_semantics_counters(first_output, entries, counters)
 
-    # tier/参考分自洽（硬约束 7+要求包第 8/9 条）：不符重问一次（外层已对
-    # 结构非法重问；此处为程序侧终检）——修不了程序改数字保自洽并留痕
-    counters.update(_self_consistency_fix(payload, segment_keys, hardline_ids(entries)))
+    # tier/参考分自洽（硬约束 7+要求包第 8/9 条+硬约束 10 跨字段面——codex
+    # P2 #339：红线级额外发现时 tier 不得为未见实质风险、参考分 <90）：不符
+    # 重问一次（外层已对结构非法重问；此处为程序侧终检）——修不了程序往
+    # 保守压并留痕（自洽约束只往保守压，不防漏报防自相矛盾）
+    counters.update(_self_consistency_fix(payload, segment_keys, hardline_ids(entries),
+                                          _has_redline_finding(payload)))
 
     # 留白条目所在段不得给满分（要求包显式要求，违反计数——非硬拦；
     # 「满分」按该段配置权重计）
@@ -397,9 +459,11 @@ def _assemble(
     # 防御：组装后 id 集与清单严格相等（结构校验已保证，双保险）
     assert {it["item_id"] for it in out_items} == now_ids
 
-    extra_findings = _scrub_findings(payload.get("extra_findings") or [])
+    extra_findings = _scrub_findings(payload.get("extra_findings") or [],
+                                     finding_mismatch_idx or set())
     urc = _user_requirements_conclusion(payload.get("user_requirements_conclusion"),
-                                        user_requirements)
+                                        user_requirements,
+                                        conclusion_mismatch_idx or set())
 
     total = _sum_segments(segs_payload, segment_keys)
     reference_score = payload.get("reference_score")
@@ -546,8 +610,11 @@ def _self_consistency_fix(
     payload: dict[str, Any],
     segment_keys: list[str],
     hardline_id_list: list[str],
+    redline_finding: bool = False,
 ) -> dict[str, int]:
-    """tier 落区间 + reference_score ≤ total + 硬红线置顶参考分 <90。
+    """tier 落区间 + reference_score ≤ total + 硬红线置顶参考分 <90 + 红线级
+    额外发现保守压（硬约束 10 跨字段面，codex P2 #339：tier≠未见实质风险、
+    参考分 <90——重问不改后程序侧只往保守压并留痕，分歧并列不整卷降级）。
 
     程序侧终检：不符时改**数字**保自洽（retier_blocked_rescored 留痕改的是
     哪个——档位始终由模型定的口径不破：区间映射是签认的确定函数）。"""
@@ -560,13 +627,15 @@ def _self_consistency_fix(
     new_ref = original
     if new_ref > total:
         new_ref = total
-    if hardline_id_list and new_ref >= 90:
+    if (hardline_id_list or redline_finding) and new_ref >= 90:
         new_ref = 89
     if new_ref != original:
         payload["reference_score"] = new_ref
         fixed["retier_blocked_rescored"] += 1
     tier = payload.get("tier")
     expected = _tier_of(new_ref)
+    if redline_finding and expected == "未见实质风险":
+        expected = "有几处要留心"  # 红线级发现在场：保守压出「未见实质风险」
     if tier != expected:
         payload["tier"] = expected
         fixed["tier_score_mismatch_blocked"] += 1
@@ -644,42 +713,55 @@ def _sum_segments(segs_payload: Any, segment_keys: list[str]) -> int:
     return total
 
 
-def _scrub_findings(findings: Any) -> list[dict[str, Any]]:
-    """额外发现清洗（禁语零件复用）+形态收敛。"""
+def _scrub_findings(findings: Any, mismatch_idx: Optional[set[int]] = None) -> list[dict[str, Any]]:
+    """额外发现清洗（禁语零件复用）+形态收敛+引文不符逐条标记（codex P2
+    #345：重问后仍不符的发现带 quote_mismatch=true 交用户，不静默不删除）。"""
     out: list[dict[str, Any]] = []
-    for f in findings or []:
+    for i, f in enumerate(findings or []):
         if not isinstance(f, dict):
             continue
         span = f.get("span") if _span_ok(f.get("span")) else None
-        out.append({
+        entry = {
             "quote": scorecard.scrub_forbidden(scorecard._as_text(f.get("quote"))),
             "span": span,
             "reason": scorecard.scrub_forbidden(scorecard._as_text(f.get("reason"))),
             "severity_hint": f.get("severity_hint"),
-        })
+        }
+        if i in (mismatch_idx or set()):
+            entry["quote_mismatch"] = True
+        out.append(entry)
     return out
 
 
-def _user_requirements_conclusion(raw: Any, user_requirements: str) -> dict[str, Any]:
-    """补充要求结论组装；「无」态（硬约束 9）：conclusions=[] 且无标记。"""
+def _user_requirements_conclusion(
+    raw: Any,
+    user_requirements: str,
+    mismatch_idx: Optional[set[int]] = None,
+) -> dict[str, Any]:
+    """补充要求结论组装；「无」态（硬约束 9）：conclusions=[] 且无标记。
+    引文不符逐条标记（codex P2 #345）：quote 保留+quote_mismatch=true。"""
     text = (user_requirements or "").strip()
     if not text:
         return {"requirements_text": "", "answer_given": False,
                 "unanswered_note": None, "conclusions": []}
     block = raw if isinstance(raw, dict) else {}
     conclusions: list[dict[str, Any]] = []
-    for c in block.get("conclusions") or []:
+    for i, c in enumerate(block.get("conclusions") or []):
         if not isinstance(c, dict):
             continue
         body = scorecard.scrub_forbidden(scorecard._as_text(c.get("text")))
         if not body:
             continue
-        item_ids = [str(i) for i in c.get("source_item_ids") or [] if i]
+        item_ids = [str(i2) for i2 in c.get("source_item_ids") or [] if i2]
         entry: dict[str, Any] = {"text": body, "tag": scorecard._as_text(c.get("tag"))}
         if item_ids:
             entry["source_item_ids"] = item_ids
         elif _span_ok(c.get("span")):
             entry["span"] = list(c["span"])
+        if isinstance(c.get("quote"), str) and c.get("quote"):
+            entry["quote"] = scorecard.scrub_forbidden(c["quote"])
+            if i in (mismatch_idx or set()):
+                entry["quote_mismatch"] = True
         conclusions.append(entry)
     return {
         "requirements_text": text,

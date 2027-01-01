@@ -694,6 +694,78 @@ def test_multi_hit_and_blank_reach_judgment_with_real_fixtures():
     assert blank_facts, "tisvc 夹具应产出 blank 事实（技术服务期限栏留白）"
 
 
+def test_roster_rule_notes_reach_prompt():
+    """codex P2 #349（真 bug 实锤复现后修）：规则原话注释必须随名册进提示词
+    （键匹配修复前查找键与存储键永不相交、note 全量静默丢失）。真实配置
+    payment 条 need_attention 规则自带 note（背靠背+法释〔2024〕11号）。"""
+    from app.prompts.model_judgment import build_roster_block
+    from app.services.checklist import load_checklist
+    cfg = load_checklist("procurement")
+    inv = {"entries": [_hit_entry("payment", status="需关注", rule_class="hardline")]}
+    roster = build_roster_block(inv, cfg)
+    assert "该写法规则原话：" in roster, "命中写法的规则原话必须进名册（必达）"
+    assert "背靠背" in roster, "payment#r0 的 note 原文必须可达"
+
+
+def test_extra_redline_finding_forces_conservative_tier():
+    """codex P2 #339：红线级额外发现 + tier=未见实质风险 + 参考分 ≥90——
+    跨字段校验入校验链（定向重问一次），重问不改程序往保守压+留痕
+    （硬约束 10：自洽约束只往保守压，不整卷降级）。"""
+    entry = _hit_entry("payment", status="通过", rule_class="heuristic")
+    findings = [{"quote": "货款验收合格后支付", "span": [7, 17],
+                 "reason": "现金流硬伤", "severity_hint": "红线"}]
+    scores = {k: 13 for k in _SEG_WEIGHTS}  # total=91，自洽区间内
+    payload = _good_payload([_payload_item("payment", "通过")],
+                            reference_score=92, tier="未见实质风险",
+                            extra_findings=findings, segments=_segments(scores))
+    out = _run([entry], [payload, payload])
+    assert out["_probe"]["calls"] == 2, "跨字段违规必须触发定向重问一次"
+    assert out["degraded"] is False, "重问不改=保守压留痕，不整卷降级"
+    assert out["tier"] != "未见实质风险", "红线在案不得轻判未见实质风险"
+    assert out["reference_score"] <= 89, "红线在案参考分必须 <90"
+    assert out["counters"]["retier_blocked_rescored"] >= 1, "程序保守压必须留痕"
+
+
+def test_findings_and_conclusion_quote_mismatch_flagged():
+    """codex P2 #345：编造引文只在 extra_findings/补充要求结论里——也必须
+    触发逐字校验+重问；重问不改则逐条 quote_mismatch 标记（不静默不删除）。"""
+    entry = _hit_entry("payment", status="通过", rule_class="heuristic")
+    bad_findings = [{"quote": "完全编造的引文不存在", "span": [0, 4],
+                     "reason": "风险说明", "severity_hint": "需关注"}]
+    bad_conclusions = [{"text": "付款节奏正常", "quote": "另一条编造引文也不存在",
+                        "source_item_ids": ["payment"], "tag": "应补充要求"}]
+    bad = _good_payload([_payload_item("payment", "通过")],
+                        reference_score=75, tier="有几处要留心",
+                        extra_findings=bad_findings,
+                        user_requirements_conclusion={
+                            "answer_given": True, "conclusions": bad_conclusions})
+    out = _run([entry], [bad, bad], user_requirements="付款节奏是否合理？")
+    assert out["_probe"]["calls"] == 2, "发现/结论引文不符必须触发定向重问一次"
+    assert out["counters"]["quote_mismatch_rejected"] == 2, "两处不符事件各自计数"
+    assert out["counters"]["quote_mismatch_unresolved"] == 2, "重问后仍不符逐条计数"
+    assert out["extra_findings"][0]["quote_mismatch"] is True, "发现级逐条标记"
+    assert out["user_requirements_conclusion"]["conclusions"][0]["quote_mismatch"] is True, \
+        "结论级逐条标记"
+    assert out["degraded"] is False, "引文不符不整卷降级"
+    assert len(out["extra_findings"]) == 1, "不丢发现"
+    assert len(out["user_requirements_conclusion"]["conclusions"]) == 1, "不丢结论"
+
+    # 修好路径：重问后引文逐字达标 → 无标记
+    good_findings = [{"quote": "货款验收合格后支付", "span": [7, 17],
+                      "reason": "风险说明", "severity_hint": "需关注"}]
+    good_conclusions = [{"text": "付款节奏正常", "quote": "货款验收合格后支付",
+                         "source_item_ids": ["payment"], "tag": "应补充要求"}]
+    good = _good_payload([_payload_item("payment", "通过")],
+                         reference_score=75, tier="有几处要留心",
+                         extra_findings=good_findings,
+                         user_requirements_conclusion={
+                             "answer_given": True, "conclusions": good_conclusions})
+    out2 = _run([entry], [bad, good], user_requirements="付款节奏是否合理？")
+    assert out2["counters"]["quote_mismatch_unresolved"] == 0
+    assert "quote_mismatch" not in out2["extra_findings"][0]
+    assert "quote_mismatch" not in out2["user_requirements_conclusion"]["conclusions"][0]
+
+
 def test_tisvc_blank_quote_is_blank_line_not_missing_wording():
     """老钱 P8 条件①：tisvc 样卷（tisvc-most-2001 第 118 行「技术服务期限：」
     留白）blank 事实 quote=留白栏目原文行；文案不含「缺失」类措辞——留白如实
