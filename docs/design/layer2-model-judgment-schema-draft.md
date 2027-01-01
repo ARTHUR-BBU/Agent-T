@@ -77,7 +77,7 @@
                 "hardline_na_by_model": 0,  // 模型对硬红线命中判「本类不适用」次数
                 "quote_mismatch_unresolved": 0,  // 引文不符重问一次后仍未修正的条目数
                 "cap_semantics_violation_clean": 0, "cap_semantics_violation_core": 0,
-                "quote_mismatch_rejected": 0,
+                "quote_mismatch_rejected": 0,   // 仅记重问前首次不符次数（触发重问的事件数）；与 quote_mismatch_unresolved（重问后仍未修正）配套，两键并存口径以此注为准
                 "blank_segment_full_score_violation": 0 }   // 要求包显式要求「留白条目所在段不得给满分」的违反计数
 }
 ```
