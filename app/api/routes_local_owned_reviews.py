@@ -47,7 +47,10 @@ _DETAIL_FIELDS = ("filename", "category", "category_label", "status", "stage", "
                   # 卡 B 层 2-S1：层 1 事实清单随详情透出（开关默认关=行内无此键
                   # 透出 None 零变化；与 worker _RESULT_KEYS、jobs _RESULT_FIELDS
                   # 同源同值——#234 判例：缺一处用户面即不可见）
-                  "fact_inventory")
+                  "fact_inventory",
+                  # 卡 B 层 2-S2：模型判定（Schema v0.16）同 S1 口径——层 2 视图
+                  # 切换前（S3）不对用户展示，透出仅供盲评与内部对照
+                  "model_judgment")
 
 
 def _detail_fields_view(data) -> dict:
@@ -59,6 +62,8 @@ def _detail_fields_view(data) -> dict:
     view = {key: data.get(key) for key in _DETAIL_FIELDS}
     if view.get("fact_inventory") is None:
         view.pop("fact_inventory", None)
+    if view.get("model_judgment") is None:
+        view.pop("model_judgment", None)
     view["user_requirements_conclusions"] = collect_marked_conclusions(data.get("scorecard"))
     return view
 

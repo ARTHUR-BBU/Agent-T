@@ -22,6 +22,7 @@ from app.services import scorecard_prompts
 from app.services.reason_codes import Reason
 from app.services import quality as quality_service
 from app.services import fact_inventory as fact_inventory_service
+from app.services import model_judgment as judgment_service
 from app.services import stance as stance_service
 from app.services import objection as objection_service
 from app.services import objection_recheck
@@ -76,6 +77,12 @@ class ReviewState(TypedDict, total=False):
     # ENABLED 默认关=本键恒缺省（零行为变化）；唯一消费方是 S2 判定调用
     # （禁进现有评分提示词——盲评基线零改动）
     fact_inventory: dict[str, Any]
+    # 卡 B 层 2-S2（战略令第九节）：模型判定（model_judgment.run_model_
+    # judgment 产物，Schema v0.16）——#234 判例同款：必须显式声明，否则
+    # LangGraph 静默丢弃未声明键。开关 MODEL_JUDGMENT_ENABLED 默认关=
+    # 本键恒缺省（零行为变化，生产不置位）；层 2 视图切换前不对用户展示
+    # （硬约束 11，只用于盲评与内部对照），唯一后续消费方是 S3 切换
+    model_judgment: dict[str, Any]
     # 阶段 1.1：条款索引（clause_index.build_clause_index 产物），由 node_parse
     # 基于入库同款全文构建，坐标锚定该 text；纯展示增强，error 路径不产出
     clause_index: Any
@@ -212,6 +219,49 @@ def _scan_consistency(state: ReviewState) -> list[dict[str, Any]]:
         return scan_clauses(state.get("text") or "")
     except Exception:  # noqa: BLE001 — 扫描故障不吞主流程
         return []
+
+
+def node_model_judgment(state: ReviewState) -> ReviewState:
+    """卡 B 层 2-S2：模型判定节点（战略令第九节——档位/分数/总评由模型定）。
+
+    铁律：只新增 model_judgment 键，**不写回 items/scorecard 任何键**（老钱
+    P8 条件②：映射严格视图层——引擎结果、金标断言、分数路径零改动；若层 2
+    视图结论回流影响档位或分数，必须重新过老钱目签认）。开关默认关=本节点
+    直通零行为变化；层 1 清单缺席（S1 开关未开/构建失败）=无判定对象，同样
+    直通。判定内部失败走自家降级链（rule_fallback），绝不影响现行评分主链。"""
+    if state.get("error") or not judgment_service.is_model_judgment_enabled():
+        return {}
+    inventory = state.get("fact_inventory")
+    if not isinstance(inventory, dict) or not (inventory.get("entries") or []):
+        return {}
+    snapshot = state.get("rule_snapshot")
+    try:
+        # LLM 调用账本关联（宪法 P0-D1 同款）+费用闸节点键（llm_client 按
+        # llm_call_log.current_node() 取 model_judgment 的输出上限）
+        from app.services.llm_call_log import record_node
+        from app.prompts import model_judgment as judgment_prompts
+        with record_node("model_judgment", state.get("review_id"),
+                         prompt_version=judgment_prompts.PROMPT_VERSION):
+            out = judgment_service.run_model_judgment(
+                text=state.get("text") or "",
+                fact_inventory=inventory,
+                items=state.get("items") or [],
+                category=state.get("category") or "procurement",
+                configuration=snapshot.configuration() if snapshot else None,
+                stance=state.get("stance") or "neutral",
+                rule_version_hash=getattr(snapshot, "content_version", "") or "",
+                user_requirements=state.get("user_requirements") or "",
+                budget=state.get("budget"),
+                review_id=state.get("review_id"),
+            )
+    except OwnedTransportError:
+        raise
+    except Exception:  # noqa: BLE001 — 判定缺席不吞规则主链产物（先建后删）
+        logging.getLogger(__name__).exception("Model judgment failed; skipping key")
+        return {}
+    if out is None:
+        return {}
+    return cast(ReviewState, {"model_judgment": out})
 
 
 def node_model_review(state: ReviewState) -> ReviewState:
@@ -441,12 +491,16 @@ def build_graph():
     g = StateGraph(ReviewState)
     g.add_node("parse", node_parse)
     g.add_node("checklist", node_checklist)
+    # 卡 B 层 2-S2：判定节点插在 checklist 与 model_review 之间——消费层 1
+    # 清单；开关关=节点直通（返回空 dict），图拓扑变化对结果零影响
+    g.add_node("model_judgment", node_model_judgment)
     g.add_node("model_review", node_model_review)
     g.add_node("quality", node_quality)
     g.add_node("objection", node_objection)
     g.set_entry_point("parse")
     g.add_edge("parse", "checklist")
-    g.add_edge("checklist", "model_review")
+    g.add_edge("checklist", "model_judgment")
+    g.add_edge("model_judgment", "model_review")
     g.add_edge("model_review", "quality")
     g.add_edge("quality", "objection")
     g.add_edge("objection", END)
@@ -578,6 +632,10 @@ def run_review(
     _fact_inventory = final.get("fact_inventory")
     if _fact_inventory is not None:
         result["fact_inventory"] = _fact_inventory
+    # 卡 B 层 2-S2：判定键同口径——开关关=键不出现（返回结构逐键同改前）
+    _model_judgment = final.get("model_judgment")
+    if _model_judgment is not None:
+        result["model_judgment"] = _model_judgment
     return result
 
 
