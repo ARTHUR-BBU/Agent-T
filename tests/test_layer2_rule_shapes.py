@@ -17,8 +17,10 @@
 """
 from __future__ import annotations
 
+import pytest
 
 from app.services.checklist import load_checklist, run_checklist
+from tests.test_model_judgment import _good_payload, _payload_item, _run
 
 
 def _statuses(text: str, category: str, item_id: str) -> str:
@@ -89,6 +91,57 @@ def test_nda_breach_fixed_penalty_no_cap_pos():
     assert _statuses(text, "nda", "breach") == "需关注"
 
 
+# --- codex P2 #5119712169 回归钉：原累计词组与短词形**并存不替换** ---
+# 教训：S2.5.2 加 N2 短词形时替换了原「(每|按)+次/日/天/月+违约金+累计」
+# 全形态词组，「按日支付违约金1000元，累计计算」倒退成 pass（原有面零回退
+# +新增面命中，两侧都要实证——词表增删两侧都查）。
+
+def test_nda_breach_daily_cumulative_no_regression_pos():
+    """按日违约金+累计计算=原有全形态词组命中面（倒退案例回归钉）。"""
+    assert _statuses("乙方按日支付违约金1000元，累计计算。",
+                     "nda", "breach") == "需关注"
+
+
+def test_nda_breach_monthly_cumulative_pos():
+    """按月违约金+累计计算=原有全形态词组命中面第二形态。"""
+    assert _statuses("乙方按月支付违约金5000元，累计计算。",
+                     "nda", "breach") == "需关注"
+
+
+def test_nda_breach_short_form_cross_sentence_pos():
+    """N2 真实措辞族（短词形新增面）：跨句「按次累计计算」单句正则够不着，
+    短词形单独收——原全形态词组够不着本卷，证明是并存新增而非重叠。"""
+    text = ("乙方每违反一次保密义务，应支付违约金伍拾万元整。"
+            "违约金按次累计计算。")
+    assert _statuses(text, "nda", "breach") == "需关注"
+
+
+def test_ts_breach_short_form_cross_sentence_pos():
+    """ts 侧同款短词形并存（与 nda 对齐）：N2 跨句措辞命中需关注。"""
+    text = ("乙方每违反一次服务义务，应支付违约金伍拾万元整。"
+            "违约金按次累计计算。")
+    assert _statuses(text, "technical_service", "breach") == "需关注"
+
+
+def test_nda_breach_capped_neg():
+    """pass 正例（nda 侧）：封顶族 unless 放行——并存不扩误伤面。"""
+    assert _statuses("违约金累计不超过合同总额的20%。",
+                     "nda", "breach") == "通过"
+
+
+def test_ts_breach_perdiem_batch_value_not_hardline():
+    """短词形「次」必须语义锚定（pc23 判例回归钉）：「每日按逾期批次货款
+    0.1%」是正常逾期条款——裸间隔窗会让「批次」的「次」顶替「每次」误命中
+    hardline（8db9e2a CI 红实证）。断言引擎条目 rule_class 非 hardline，
+    不钉档位（逾期违约金 heuristic 词族命中需关注属正常）。"""
+    text = "乙方逾期交货的，每日按逾期批次货款的 0.1% 支付违约金。"
+    cfg = load_checklist("technical_service")
+    engine = run_checklist(text, "technical_service", configuration=cfg)
+    breach = next(i for i in engine["items"] if i.get("id") == "breach")
+    assert breach.get("rule_class") != "hardline", \
+        "按日批次比例逾期条款不得误命中 N2 按次定额形态（pc23 判例）"
+
+
 # ---------- E 族：主体/标的=权利证据而非保证句（lease lessor_title） ----------
 
 def test_lease_lessor_title_guarantee_sentence_pos():
@@ -151,3 +204,48 @@ def test_prompt_requirement_pack_contains_six_families_and_iron_line():
         "[0,0]",
     ):
         assert anchor in system, f"要求包缺形态锚点: {anchor}"
+
+
+# ---------- S2.5.2：G 族验收标准在场性 + 写法级分母 present 键 ----------
+
+def test_prompt_family_g_acceptance_criteria_in_pack():
+    """G 族（X3.acceptance 3/3 系统性残留，老钱标注唯一可议形态）：验收标准
+    在场性与可测性入要求包——拟制验收救程序不救标准要写明。"""
+    from app.prompts.model_judgment import build_system_prompt
+    system = build_system_prompt([{"key": "A", "name": "主体", "weight": 12}], [])
+    for anchor in ("在场性与可测性", "可测验收指标", "拟制验收", "视为通过"):
+        assert anchor in system, f"G 族缺锚点: {anchor}"
+
+
+def test_facts_carry_present_key_rule_level_denominator_nonzero():
+    """S2.5.2 关键修复（上轮遗留）：组装 facts 必带 present 键——比对工具
+    compare_blind.py 写法级分母按 rule_class=hardline 且 present is True
+    计数，组装层曾丢键致 33 run 分母全 0（老钱：修好非 0 之前写法级硬护栏
+    =零覆盖）。P1 真实语料实测分母非 0。"""
+    from pathlib import Path
+
+    from app.services.checklist import load_checklist, run_checklist
+    from app.services.fact_inventory import build_fact_inventory
+
+    p1 = Path(r"F:/合同审查Agent/Agent-T/.scratch-laneC/test-corpus/P1.txt")
+    if not p1.exists():
+        pytest.skip("P1 语料不在本机（CI 环境）")
+    text = p1.read_text(encoding="utf-8")
+    cfg = load_checklist("procurement")
+    engine = run_checklist(text, "procurement", configuration=cfg)
+    inv = build_fact_inventory(text, engine["items"], cfg)
+    rows = []
+    for e in inv["entries"]:
+        status = "需关注" if e["engine_status"] in ("需关注", "红线") else "通过"
+        rows.append(_payload_item(str(e["id"]), status))
+    out = _run(inv["entries"], [_good_payload(rows, reference_score=55,
+                                              tier="有实质风险")],
+               configuration=cfg)
+    assert out["degraded"] is False
+    hard_present = [f for it in out["items"] for f in it["facts"]
+                    if f.get("rule_class") == "hardline" and f.get("present") is True]
+    assert hard_present, "写法级分母必须非 0（present 键必达——compare 口径）"
+    # P1 正文 4.5 审批不计逾期形态在案（意见书第 1 条写法级证据）
+    assert any(it["item_id"] == "payment" for it in out["items"]
+               for f in it["facts"]
+               if f.get("rule_class") == "hardline" and f.get("present") is True)

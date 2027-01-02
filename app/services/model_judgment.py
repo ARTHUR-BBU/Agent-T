@@ -632,6 +632,10 @@ def _assemble_item(
         "rule_class": str(f.get("rule_class") or ""),
         "rule_id": f.get("rule_id"),
         "primary": bool(f.get("primary")),
+        # present 必达（S2.5.2 修复：比对工具 compare_blind.py 写法级分母按
+        # 「rule_class=hardline 且 present is True」计数——组装层曾丢此键，
+        # 33 run 分母全 0=写法级硬护栏零覆盖，老钱明裁 S3 前置必修）
+        "present": bool(f.get("present")),
     } for f in facts_in]
 
     rule_status = entry.get("engine_status")
@@ -957,6 +961,7 @@ def _rule_fallback(
                 "rule_class": str(f.get("rule_class") or ""),
                 "rule_id": f.get("rule_id"),
                 "primary": bool(f.get("primary")),
+                "present": bool(f.get("present")),  # present 必达（同上：比对分母口径）
             } for f in facts],
             "rule_status": entry.get("engine_status"),
             "rule_status_mapped": mapped,
