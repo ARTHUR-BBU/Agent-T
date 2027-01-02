@@ -17,8 +17,10 @@
 """
 from __future__ import annotations
 
+import pytest
 
 from app.services.checklist import load_checklist, run_checklist
+from tests.test_model_judgment import _good_payload, _payload_item, _run
 
 
 def _statuses(text: str, category: str, item_id: str) -> str:
@@ -151,3 +153,48 @@ def test_prompt_requirement_pack_contains_six_families_and_iron_line():
         "[0,0]",
     ):
         assert anchor in system, f"要求包缺形态锚点: {anchor}"
+
+
+# ---------- S2.5.2：G 族验收标准在场性 + 写法级分母 present 键 ----------
+
+def test_prompt_family_g_acceptance_criteria_in_pack():
+    """G 族（X3.acceptance 3/3 系统性残留，老钱标注唯一可议形态）：验收标准
+    在场性与可测性入要求包——拟制验收救程序不救标准要写明。"""
+    from app.prompts.model_judgment import build_system_prompt
+    system = build_system_prompt([{"key": "A", "name": "主体", "weight": 12}], [])
+    for anchor in ("在场性与可测性", "可测验收指标", "拟制验收", "视为通过"):
+        assert anchor in system, f"G 族缺锚点: {anchor}"
+
+
+def test_facts_carry_present_key_rule_level_denominator_nonzero():
+    """S2.5.2 关键修复（上轮遗留）：组装 facts 必带 present 键——比对工具
+    compare_blind.py 写法级分母按 rule_class=hardline 且 present is True
+    计数，组装层曾丢键致 33 run 分母全 0（老钱：修好非 0 之前写法级硬护栏
+    =零覆盖）。P1 真实语料实测分母非 0。"""
+    from pathlib import Path
+
+    from app.services.checklist import load_checklist, run_checklist
+    from app.services.fact_inventory import build_fact_inventory
+
+    p1 = Path(r"F:/合同审查Agent/Agent-T/.scratch-laneC/test-corpus/P1.txt")
+    if not p1.exists():
+        pytest.skip("P1 语料不在本机（CI 环境）")
+    text = p1.read_text(encoding="utf-8")
+    cfg = load_checklist("procurement")
+    engine = run_checklist(text, "procurement", configuration=cfg)
+    inv = build_fact_inventory(text, engine["items"], cfg)
+    rows = []
+    for e in inv["entries"]:
+        status = "需关注" if e["engine_status"] in ("需关注", "红线") else "通过"
+        rows.append(_payload_item(str(e["id"]), status))
+    out = _run(inv["entries"], [_good_payload(rows, reference_score=55,
+                                              tier="有实质风险")],
+               configuration=cfg)
+    assert out["degraded"] is False
+    hard_present = [f for it in out["items"] for f in it["facts"]
+                    if f.get("rule_class") == "hardline" and f.get("present") is True]
+    assert hard_present, "写法级分母必须非 0（present 键必达——compare 口径）"
+    # P1 正文 4.5 审批不计逾期形态在案（意见书第 1 条写法级证据）
+    assert any(it["item_id"] == "payment" for it in out["items"]
+               for f in it["facts"]
+               if f.get("rule_class") == "hardline" and f.get("present") is True)
