@@ -129,6 +129,19 @@ def test_nda_breach_capped_neg():
                      "nda", "breach") == "通过"
 
 
+def test_ts_breach_perdiem_batch_value_not_hardline():
+    """短词形「次」必须语义锚定（pc23 判例回归钉）：「每日按逾期批次货款
+    0.1%」是正常逾期条款——裸间隔窗会让「批次」的「次」顶替「每次」误命中
+    hardline（8db9e2a CI 红实证）。断言引擎条目 rule_class 非 hardline，
+    不钉档位（逾期违约金 heuristic 词族命中需关注属正常）。"""
+    text = "乙方逾期交货的，每日按逾期批次货款的 0.1% 支付违约金。"
+    cfg = load_checklist("technical_service")
+    engine = run_checklist(text, "technical_service", configuration=cfg)
+    breach = next(i for i in engine["items"] if i.get("id") == "breach")
+    assert breach.get("rule_class") != "hardline", \
+        "按日批次比例逾期条款不得误命中 N2 按次定额形态（pc23 判例）"
+
+
 # ---------- E 族：主体/标的=权利证据而非保证句（lease lessor_title） ----------
 
 def test_lease_lessor_title_guarantee_sentence_pos():
