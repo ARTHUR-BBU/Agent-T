@@ -91,6 +91,44 @@ def test_nda_breach_fixed_penalty_no_cap_pos():
     assert _statuses(text, "nda", "breach") == "需关注"
 
 
+# --- codex P2 #5119712169 回归钉：原累计词组与短词形**并存不替换** ---
+# 教训：S2.5.2 加 N2 短词形时替换了原「(每|按)+次/日/天/月+违约金+累计」
+# 全形态词组，「按日支付违约金1000元，累计计算」倒退成 pass（原有面零回退
+# +新增面命中，两侧都要实证——词表增删两侧都查）。
+
+def test_nda_breach_daily_cumulative_no_regression_pos():
+    """按日违约金+累计计算=原有全形态词组命中面（倒退案例回归钉）。"""
+    assert _statuses("乙方按日支付违约金1000元，累计计算。",
+                     "nda", "breach") == "需关注"
+
+
+def test_nda_breach_monthly_cumulative_pos():
+    """按月违约金+累计计算=原有全形态词组命中面第二形态。"""
+    assert _statuses("乙方按月支付违约金5000元，累计计算。",
+                     "nda", "breach") == "需关注"
+
+
+def test_nda_breach_short_form_cross_sentence_pos():
+    """N2 真实措辞族（短词形新增面）：跨句「按次累计计算」单句正则够不着，
+    短词形单独收——原全形态词组够不着本卷，证明是并存新增而非重叠。"""
+    text = ("乙方每违反一次保密义务，应支付违约金伍拾万元整。"
+            "违约金按次累计计算。")
+    assert _statuses(text, "nda", "breach") == "需关注"
+
+
+def test_ts_breach_short_form_cross_sentence_pos():
+    """ts 侧同款短词形并存（与 nda 对齐）：N2 跨句措辞命中需关注。"""
+    text = ("乙方每违反一次服务义务，应支付违约金伍拾万元整。"
+            "违约金按次累计计算。")
+    assert _statuses(text, "technical_service", "breach") == "需关注"
+
+
+def test_nda_breach_capped_neg():
+    """pass 正例（nda 侧）：封顶族 unless 放行——并存不扩误伤面。"""
+    assert _statuses("违约金累计不超过合同总额的20%。",
+                     "nda", "breach") == "通过"
+
+
 # ---------- E 族：主体/标的=权利证据而非保证句（lease lessor_title） ----------
 
 def test_lease_lessor_title_guarantee_sentence_pos():
